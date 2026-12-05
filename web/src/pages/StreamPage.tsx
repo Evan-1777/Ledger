@@ -1,263 +1,708 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
-import { CalendarIcon, EditIcon, RefundIcon, TrashIcon } from '../components/Icons';
-import { TypeTile, Amount, Panel, SkeletonList, EmptyState, IconButton, Chip } from '../components/primitives';
-import { Transaction } from '../lib/api';
-import { formatMoney, formatPercent } from '../lib/format.ts';
-import { getDayInfo, buildMetaParts, formatAmount, isRefunded } from './streamUtils';
+import { api } from '../lib/api';
+import type { Transaction, TransactionQuery } from '../lib/api';
+import { formatAmount, formatMoney, resolveTone } from '../lib/format';
+import {
+  buildQuerySummary,
+  formatTime,
+  groupTransactionsByDay,
+  isRefunded,
+  isUnfilteredQuery,
+} from './streamUtils';
+import { useLedger } from '../state/LedgerContext';
+import { useAppShell } from '../components/AppShell';
+import {
+  AmountText,
+  Badge,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  GroupedCard,
+  IconButton,
+  OverflowMenu,
+  ProgressRail,
+  SegmentedControl,
+  SheetDialog,
+  Skeleton,
+  SkeletonList,
+  TypeTile,
+} from '../components/primitives';
+import {
+  CloseIcon,
+  FilterIcon,
+  RefundIcon,
+  SearchIcon,
+  StreamIcon,
+  UndoIcon,
+} from '../components/Icons';
 
-interface StreamPageProps {
-  transactions: Transaction[];
-  /** Unfiltered source (limit=100) dedicated to the month headline, immune to the bottom filter */
-  monthTransactions: Transaction[];
-  loading: boolean;
-  onEdit: (tx: Transaction) => void;
-  onDelete: (id: number) => void;
-  onToggleRefund: (tx: Transaction) => void;
-  onAddRecord: () => void;
+const FILTER_TYPES = [
+  { key: 'all', label: '全部' },
+  { key: 'expense', label: '支出' },
+  { key: 'income', label: '收入' },
+  { key: 'transfer', label: '转账' },
+  { key: 'repayment', label: '还款' },
+];
+
+interface FilterDraft {
+  type: NonNullable<TransactionQuery['type']>;
+  categoryId?: number;
+  tagId?: number;
+  paymentMethodId?: number;
 }
 
-/** Local-timezone `YYYY-MM-DD` key from an ISO timestamp */
-function toDateKey(iso: string): string | null {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+export const StreamPage: FC = () => {
+  const ledger = useLedger();
+  const shell = useAppShell();
+  const {
+    categories,
+    paymentMethods,
+    transactions,
+    transactionQuery,
+    transactionsLoading,
+    transactionsLoaded,
+    transactionsError,
+    statsSummary,
+    statsLoading,
+    statsLoaded,
+    setTransactionQuery,
+    refreshTransactions,
+    onTransactionMutated,
+    showToast,
+  } = ledger;
 
-interface MonthHeadline {
-  expense: number;
-  income: number;
-  balance: number;
-  ratio: number | null;
-  label: string;
-}
+  const [searchInput, setSearchInput] = useState(transactionQuery.q ?? '');
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryRef = useRef(transactionQuery);
+  queryRef.current = transactionQuery;
 
-/** Current-calendar-month aggregation, strictly excluding transfer & repayment and refunded bills */
-function computeMonthHeadline(transactions: Transaction[]): MonthHeadline {
-  const now = new Date();
-  const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  let expense = 0;
-  let income = 0;
-  transactions.forEach((tx) => {
-    if (isRefunded(tx)) return;
-    const key = toDateKey(tx.transacted_at);
-    if (!key || !key.startsWith(monthPrefix)) return;
-    if (tx.type === 'expense' || (!tx.type && tx.amount_cents < 0)) {
-      expense += Math.abs(tx.amount);
-    } else if (tx.type === 'income' || (!tx.type && tx.amount_cents > 0)) {
-      income += tx.amount;
-    }
-  });
-  const denom = expense + income;
-  return {
-    expense,
-    income,
-    balance: income - expense,
-    ratio: denom > 0 ? (expense / denom) * 100 : null,
-    label: `${now.getMonth() + 1}月支出`,
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draft, setDraft] = useState<FilterDraft>({ type: 'all' });
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const [pendingRefundIds, setPendingRefundIds] = useState<ReadonlySet<number>>(() => new Set());
+  const [pendingDelete, setPendingDelete] = useState<Transaction | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Sync local search input when query.q changes externally (e.g. clear filters or cross-page navigation)
+  useEffect(() => {
+    const externalQ = transactionQuery.q ?? '';
+    setSearchInput((prev) => (prev === externalQ ? prev : externalQ));
+  }, [transactionQuery.q]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      const trimmed = value.trim();
+      const current = queryRef.current;
+      if ((current.q ?? '') === trimmed) return;
+      setTransactionQuery({
+        ...current,
+        q: trimmed || undefined,
+      });
+    }, 300);
   };
-}
 
-export const StreamPage: FC<StreamPageProps> = ({
-  transactions,
-  monthTransactions,
-  loading,
-  onEdit,
-  onDelete,
-  onToggleRefund,
-  onAddRecord,
-}) => {
-  if (loading) {
-    return (
-      <div className="flex flex-col gap-4">
-        {/* Headline placeholder keeps the layout rhythm */}
-        <div className="flex items-end justify-between mb-1">
-          <div className="flex gap-5">
-            <div className="w-24 h-9 rounded bg-[var(--surface-sunken)] animate-pulse-soft" />
-            <div className="w-20 h-7 rounded bg-[var(--surface-sunken)] animate-pulse-soft" />
-          </div>
-          <div className="w-[132px] h-1 rounded-full bg-[var(--surface-sunken)] animate-pulse-soft" />
-        </div>
-        <SkeletonList groups={2} />
-      </div>
-    );
-  }
+  const handleClearSearch = () => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    setSearchInput('');
+    if (queryRef.current.q) {
+      const { q: _removed, ...rest } = queryRef.current;
+      setTransactionQuery(rest);
+    }
+    shell.streamSearchInputRef.current?.focus();
+  };
 
-  const headline = computeMonthHeadline(monthTransactions);
+  const openFilterSheet = () => {
+    setDraft({
+      type: transactionQuery.type ?? 'all',
+      categoryId: transactionQuery.categoryId,
+      tagId: transactionQuery.tagId,
+      paymentMethodId: transactionQuery.paymentMethodId,
+    });
+    setFilterOpen(true);
+  };
 
-  // Group transactions by local date
-  const groups: { [dateKey: string]: Transaction[] } = {};
-  transactions.forEach((tx) => {
-    const key = toDateKey(tx.transacted_at) ?? '其他';
-    if (!groups[key]) groups[key] = [];
-    groups[key].push(tx);
-  });
-  const sortedKeys = Object.keys(groups).sort((a, b) => b.localeCompare(a));
+  const applyFilterDraft = () => {
+    const next: TransactionQuery = {
+      type: draft.type === 'all' ? undefined : draft.type,
+      categoryId: draft.categoryId,
+      tagId: draft.categoryId ? draft.tagId : undefined,
+      paymentMethodId: draft.paymentMethodId,
+      q: transactionQuery.q,
+    };
+    setTransactionQuery(next);
+    setFilterOpen(false);
+  };
 
-  if (transactions.length === 0) {
-    return (
-      <EmptyState
-        icon={<CalendarIcon size={22} />}
-        title="本月还没有记账"
-        subtitle="从第一笔开始，流水会按日自动归集"
-        action={{ label: '记一笔', onClick: onAddRecord }}
-      />
-    );
-  }
+  const resetFilterDraft = () => {
+    setDraft({ type: 'all' });
+    setTransactionQuery(transactionQuery.q ? { q: transactionQuery.q } : {});
+    setFilterOpen(false);
+  };
+
+  const clearAllFilters = () => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    setSearchInput('');
+    setTransactionQuery({});
+  };
+
+  const excludedCategoryIds = useMemo(
+    () => new Set(categories.filter((c) => c.exclude_from_stats).map((c) => c.id)),
+    [categories]
+  );
+
+  const dayGroups = useMemo(
+    () => groupTransactionsByDay(transactions, excludedCategoryIds),
+    [transactions, excludedCategoryIds]
+  );
+
+  const unfiltered = isUnfilteredQuery(transactionQuery);
+  const hasActiveFilterDimensions = Boolean(
+    (transactionQuery.type && transactionQuery.type !== 'all') ||
+      transactionQuery.categoryId ||
+      transactionQuery.tagId ||
+      transactionQuery.paymentMethodId
+  );
+
+  const summaryParts = useMemo(
+    () => buildQuerySummary(transactionQuery, categories, paymentMethods),
+    [transactionQuery, categories, paymentMethods]
+  );
+
+  // Categories available in the filter sheet according to draft.type
+  const draftCategories = useMemo(() => {
+    if (draft.type === 'transfer' || draft.type === 'repayment') return [];
+    if (draft.type === 'expense') return categories.filter((c) => c.type === 'expense');
+    if (draft.type === 'income') return categories.filter((c) => c.type === 'income');
+    return categories.filter((c) => c.type !== 'system');
+  }, [categories, draft.type]);
+
+  const draftSelectedCategory = useMemo(
+    () => draftCategories.find((c) => c.id === draft.categoryId) ?? null,
+    [draftCategories, draft.categoryId]
+  );
+
+  const handleToggleRefund = async (tx: Transaction) => {
+    if (pendingRefundIds.has(tx.id)) return;
+    setPendingRefundIds((prev) => {
+      const next = new Set(prev);
+      next.add(tx.id);
+      return next;
+    });
+    try {
+      if (isRefunded(tx)) {
+        await api.cancelRefundTransaction(tx.id);
+        showToast('success', '已撤销退款');
+      } else {
+        await api.refundTransaction(tx.id);
+        showToast('success', '已标记退款');
+      }
+      await onTransactionMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '操作失败');
+    } finally {
+      setPendingRefundIds((prev) => {
+        const next = new Set(prev);
+        next.delete(tx.id);
+        return next;
+      });
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      await api.deleteTransaction(pendingDelete.id);
+      showToast('success', '账单已删除');
+      setPendingDelete(null);
+      await onTransactionMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '删除失败');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const monthExpense = statsSummary?.month_expense ?? 0;
+  const monthIncome = statsSummary?.month_income ?? 0;
+  const monthBalance = statsSummary?.month_balance ?? monthIncome - monthExpense;
+  const monthFlowTotal = monthExpense + monthIncome;
+  const expenseRatio = monthFlowTotal > 0 ? (monthExpense / monthFlowTotal) * 100 : 0;
 
   return (
-    <div className="flex flex-col pb-4">
-      {/* Month Headline — canvas-level, no card chrome */}
-      <div className="flex items-end justify-between gap-4 flex-wrap mb-[18px]">
-        <div className="flex gap-[22px] items-end">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs text-[var(--fg-3)]">{headline.label}</span>
-            <Amount value={formatMoney(headline.expense, { sign: 'none' })} tone="expense" size="lg" className="!text-[22px]" />
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs text-[var(--fg-3)]">收入</span>
-            <Amount value={formatMoney(headline.income, { sign: 'none' })} tone="income" className="!text-[17px] !font-semibold" />
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs text-[var(--fg-3)]">结余</span>
-            <span
-              className={`num text-[17px] font-semibold ${
-                headline.balance >= 0 ? 'text-[var(--fg)]' : 'text-[var(--expense-text)]'
-              }`}
-            >
-              {headline.balance >= 0
-                ? formatMoney(headline.balance, { sign: 'none' })
-                : formatMoney(headline.balance)}
-            </span>
-          </div>
-        </div>
-        {/* Expense/Income ratio rail — hidden when there is nothing to divide */}
-        {headline.ratio !== null && (
-          <div
-            className="w-[132px] h-1 rounded-[var(--r-nano)] overflow-hidden flex bg-[var(--income)] mb-1.5"
-            title="收支比例"
-            role="img"
-            aria-label={`支出占收支合计 ${formatPercent(headline.ratio)}`}
+    <div className="space-y-4">
+      {/* Top search + filter bar */}
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--label-tertiary)]"
           >
-            <i className="block h-full bg-[var(--expense)]" style={{ width: `${headline.ratio}%` }} />
-          </div>
-        )}
+            <SearchIcon size={16} />
+          </span>
+          <input
+            ref={shell.streamSearchInputRef}
+            type="search"
+            value={searchInput}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            placeholder="搜索用途、分类或备注"
+            aria-label="搜索流水"
+            className="w-full h-11 lg:h-10 pl-9 pr-9 rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] focus:border-[var(--accent)] outline-none transition-colors"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              aria-label="清除搜索"
+              onClick={handleClearSearch}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[var(--label-secondary)] hover:bg-[var(--bg-fill)] transition-colors cursor-pointer"
+            >
+              <CloseIcon size={14} />
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          aria-label="筛选流水"
+          aria-pressed={hasActiveFilterDimensions}
+          onClick={openFilterSheet}
+          className={`relative h-11 lg:h-10 px-3.5 rounded-2xl border inline-flex items-center gap-1.5 text-[14px] font-medium transition-colors cursor-pointer flex-shrink-0 ${
+            hasActiveFilterDimensions
+              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+              : 'bg-[var(--bg-surface)] border-[var(--separator)] text-[var(--label-primary)] hover:bg-[var(--bg-fill)]'
+          }`}
+        >
+          <FilterIcon size={16} />
+          <span className="hidden sm:inline">筛选</span>
+          {hasActiveFilterDimensions && (
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full bg-[var(--accent)]"
+            />
+          )}
+        </button>
       </div>
 
-      {/* Day Surfaces */}
-      <div className="flex flex-col gap-4">
-        {sortedKeys.map((dateKey) => {
-          const items = groups[dateKey];
-          const dayInfo = getDayInfo(dateKey);
+      {/* Active filter summary strip */}
+      {!unfiltered && (
+        <div
+          role="region"
+          aria-label="当前筛选条件"
+          className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--separator)]"
+        >
+          <div className="min-w-0 text-[13px] font-medium text-[var(--accent)] truncate">
+            {summaryParts.join(' · ')}
+          </div>
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="text-[13px] font-semibold text-[var(--accent)] hover:opacity-80 flex-shrink-0 cursor-pointer"
+          >
+            清除
+          </button>
+        </div>
+      )}
 
-          // Day subtotals strictly exclude transfer & repayment and refunded bills
-          let groupExpense = 0;
-          let groupIncome = 0;
-          items.forEach((item) => {
-            if (isRefunded(item)) return;
-            if (item.type === 'expense' || (!item.type && item.amount_cents < 0)) {
-              groupExpense += Math.abs(item.amount);
-            } else if (item.type === 'income' || (!item.type && item.amount_cents > 0)) {
-              groupIncome += item.amount;
-            }
-          });
-
-          return (
-            <Panel key={dateKey} className="overflow-hidden">
-              {/* Day Header */}
-              <div className="flex items-baseline justify-between gap-3 flex-wrap px-3.5 py-[9px] bg-[var(--surface-sunken)] border-b border-[var(--line)]">
-                <div className="flex items-baseline gap-1.5">
-                  <b className="text-[13px] font-[650] tracking-[-.01em] text-[var(--fg)]">{dayInfo.primary}</b>
-                  {dayInfo.sub && <em className="not-italic text-[11.5px] text-[var(--fg-muted)]">{dayInfo.sub}</em>}
+      {/* Independent current-month headline card */}
+      <GroupedCard className="p-4 sm:p-5">
+        {statsLoading && !statsLoaded && !statsSummary ? (
+          <div className="space-y-3">
+            <Skeleton className="h-3.5 w-20" />
+            <Skeleton className="h-8 w-36" />
+            <Skeleton className="h-2 w-full rounded-full" />
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex items-baseline justify-between gap-3 flex-wrap">
+              <div>
+                <div className="text-[12.5px] font-medium text-[var(--label-secondary)]">
+                  本月结余
                 </div>
-                <div className="flex gap-3.5 text-xs text-[var(--fg-3)] whitespace-nowrap">
-                  {groupExpense > 0 && (
-                    <span>
-                      支出{' '}
-                      <b className="num font-semibold text-[var(--expense-text)]">
-                        {formatMoney(groupExpense, { sign: 'none' })}
-                      </b>
+                <div
+                  className={`mt-0.5 text-[28px] leading-[1.15] font-bold tracking-[-0.02em] tabular-nums ${
+                    monthBalance < 0
+                      ? 'text-[var(--tone-expense)]'
+                      : 'text-[var(--label-primary)]'
+                  }`}
+                >
+                  {formatMoney(monthBalance, {
+                    sign: monthBalance < 0 ? 'auto' : 'none',
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-5">
+                <div className="text-right">
+                  <div className="text-[12px] text-[var(--label-secondary)]">本月支出</div>
+                  <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--tone-expense)]">
+                    {formatMoney(monthExpense, { sign: 'none' })}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[12px] text-[var(--label-secondary)]">本月收入</div>
+                  <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--tone-income)]">
+                    {formatMoney(monthIncome, { sign: 'none' })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <ProgressRail
+              value={monthFlowTotal > 0 ? expenseRatio : 0}
+              color="var(--tone-expense)"
+            />
+          </div>
+        )}
+      </GroupedCard>
+
+      {/* Main list 4 states */}
+      {transactionsLoading && !transactionsLoaded && transactions.length === 0 ? (
+        <SkeletonList groups={2} />
+      ) : transactionsError && transactions.length === 0 ? (
+        <ErrorState
+          title="流水加载失败"
+          message={transactionsError}
+          onRetry={() => void refreshTransactions()}
+        />
+      ) : dayGroups.length === 0 ? (
+        unfiltered ? (
+          <EmptyState
+            icon={<StreamIcon size={24} />}
+            title="暂无账目记录"
+            action={{ label: '记一笔', onClick: () => shell.openNewRecord() }}
+          />
+        ) : (
+          <EmptyState
+            icon={<SearchIcon size={24} />}
+            title="没有匹配的账目"
+            action={{ label: '清除筛选', onClick: clearAllFilters }}
+          />
+        )
+      ) : (
+        <div className="space-y-3.5">
+          {dayGroups.map((group) => (
+            <section key={group.dateKey} aria-label={group.dayInfo.primary}>
+              <div className="flex items-baseline justify-between gap-2 px-1.5 mb-1.5">
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <h2 className="m-0 text-[13.5px] font-semibold text-[var(--label-primary)]">
+                    {group.dayInfo.primary}
+                  </h2>
+                  {group.dayInfo.sub && (
+                    <span className="text-[12px] text-[var(--label-tertiary)]">
+                      {group.dayInfo.sub}
                     </span>
                   )}
-                  {groupIncome > 0 && (
-                    <span>
-                      收入{' '}
-                      <b className="num font-semibold text-[var(--income-text)]">
-                        {formatMoney(groupIncome, { sign: 'none' })}
-                      </b>
+                </div>
+
+                <div className="flex items-center gap-3 text-[12px] font-medium tabular-nums flex-shrink-0">
+                  {group.expenseTotal > 0 && (
+                    <span className="text-[var(--label-secondary)]">
+                      支 {formatMoney(group.expenseTotal, { sign: 'none' })}
+                    </span>
+                  )}
+                  {group.incomeTotal > 0 && (
+                    <span className="text-[var(--tone-income)]">
+                      收 {formatMoney(group.incomeTotal, { sign: 'none' })}
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Rows */}
-              <div>
-                {items.map((item, idx) => {
-                  const metaParts = buildMetaParts(item);
-                  const { formattedText } = formatAmount(item.amount, item.type, item.amount_cents);
-                  const refunded = isRefunded(item);
-                  const refundable = item.type === 'expense' || item.type === 'income';
+              <GroupedCard className="divide-y divide-[var(--separator)]">
+                {group.items.map((tx) => {
+                  const refunded = isRefunded(tx);
+                  const canRefund = tx.type === 'expense' || tx.type === 'income';
+                  const refundBusy = pendingRefundIds.has(tx.id);
+                  const title = tx.description?.trim() || tx.category_name || '未命名账单';
+                  const timeStr = formatTime(tx.transacted_at);
+                  const isTransferOrRepay = tx.type === 'transfer' || tx.type === 'repayment';
+
+                  const metaPieces: string[] = [];
+                  if (isTransferOrRepay) {
+                    if (tx.source_payment_method_name && tx.payment_method_name) {
+                      metaPieces.push(`${tx.source_payment_method_name} → ${tx.payment_method_name}`);
+                    } else if (tx.payment_method_name) {
+                      metaPieces.push(
+                        `${tx.type === 'transfer' ? '转入' : '还入'} ${tx.payment_method_name}`
+                      );
+                    }
+                  } else {
+                    if (tx.category_name) metaPieces.push(tx.category_name);
+                    if (tx.tag_name) metaPieces.push(tx.tag_name);
+                  }
+                  if (timeStr) metaPieces.push(timeStr);
+
+                  const auxText =
+                    tx.type === 'transfer' && tx.fee && tx.fee > 0
+                      ? `手续费 ¥${tx.fee.toFixed(2)}`
+                      : !isTransferOrRepay
+                        ? tx.payment_method_name
+                        : '';
 
                   return (
                     <div
-                      key={item.id}
-                      className={`group flex items-center gap-3 px-3.5 py-2 transition-colors duration-[var(--d1)] [transition-timing-function:var(--ease-std)] hover:bg-[var(--surface-hover)] ${
-                        idx > 0 ? 'border-t border-[var(--line)]' : ''
+                      key={tx.id}
+                      onClick={() => shell.openEditRecord(tx)}
+                      className={`group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-fill)] cursor-pointer ${
+                        refunded ? 'opacity-65' : ''
                       }`}
                     >
-                      <TypeTile type={item.type} />
+                      <TypeTile type={resolveTone(tx.type)} />
 
-                      {/* Title & Meta */}
-                      <div className="flex-1 min-w-0 flex flex-col">
-                        <div className="text-sm font-medium text-[var(--fg)] truncate">{item.description}</div>
-                        <div className="text-xs text-[var(--fg-3)] truncate mt-px">
-                          {metaParts.map((part, pIdx) => (
-                            <span key={pIdx}>
-                              {pIdx > 0 && <span className="text-[var(--fg-muted)] px-1">·</span>}
-                              {part}
-                            </span>
-                          ))}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
+                            {title}
+                          </span>
+                          {refunded && <Badge tone="neutral">已退款</Badge>}
+                        </div>
+                        <div className="mt-0.5 text-[12.5px] text-[var(--label-secondary)] truncate">
+                          {metaPieces.join(' · ')}
                         </div>
                       </div>
 
-                      {/* Amount — the refund badge lives here: this column already owns the width, so the badge never competes with the title */}
-                      <div className="flex flex-col items-end gap-0.5 min-w-[76px] min-[640px]:min-w-[88px] flex-shrink-0">
-                        <Amount
-                          value={formattedText}
-                          type={item.type}
-                          className={`text-right whitespace-nowrap !text-[14px] min-[640px]:!text-[15px] ${
-                            refunded ? 'line-through opacity-55' : ''
-                          }`}
-                        />
-                        {refunded && <Chip>已退款</Chip>}
-                      </div>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <div className="text-right">
+                          <AmountText
+                            value={formatAmount(tx.amount, tx.type, tx.amount_cents).formattedText}
+                            type={tx.type}
+                            size="sm"
+                            strikethrough={refunded}
+                          />
+                          {auxText && (
+                            <div className="text-[11.5px] text-[var(--label-tertiary)] truncate max-w-[96px]">
+                              {auxText}
+                            </div>
+                          )}
+                        </div>
 
-                      {/* Row Actions */}
-                      <div className="flex gap-0.5 flex-shrink-0 opacity-100 min-[640px]:opacity-55 min-[640px]:group-hover:opacity-100 min-[640px]:group-focus-within:opacity-100 transition-opacity duration-[var(--d1)]">
-                        {refundable && (
+                        {canRefund && (
                           <IconButton
-                            label={refunded ? '取消退款' : '退款'}
-                            size={28}
-                            onClick={() => onToggleRefund(item)}
+                            label={refunded ? '撤销退款' : '退款'}
+                            disabled={refundBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleRefund(tx);
+                            }}
                           >
-                            <RefundIcon size={14} />
+                            {refunded ? <UndoIcon size={16} /> : <RefundIcon size={16} />}
                           </IconButton>
                         )}
-                        <IconButton label="编辑" size={28} onClick={() => onEdit(item)}>
-                          <EditIcon size={14} />
-                        </IconButton>
-                        <IconButton label="删除" tone="danger" size={28} onClick={() => onDelete(item.id)}>
-                          <TrashIcon size={14} />
-                        </IconButton>
+
+                        <OverflowMenu
+                          label={`更多操作：${title}`}
+                          open={openMenuId === tx.id}
+                          onOpenChange={(next) => setOpenMenuId(next ? tx.id : null)}
+                          items={[
+                            {
+                              label: '编辑',
+                              onSelect: () => shell.openEditRecord(tx),
+                            },
+                            ...(canRefund
+                              ? [
+                                  {
+                                    label: refunded ? '撤销退款' : '标记退款',
+                                    disabled: refundBusy,
+                                    onSelect: () => void handleToggleRefund(tx),
+                                  },
+                                ]
+                              : []),
+                            'divider',
+                            {
+                              label: '删除',
+                              tone: 'danger',
+                              onSelect: () => setPendingDelete(tx),
+                            },
+                          ]}
+                        />
                       </div>
                     </div>
                   );
                 })}
+              </GroupedCard>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* 5-dim draft filter SheetDialog */}
+      <SheetDialog
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        title="筛选流水"
+        footer={
+          <div className="flex items-center gap-2.5">
+            <Button type="button" variant="secondary" onClick={resetFilterDraft}>
+              重置
+            </Button>
+            <Button type="button" variant="primary" fullWidth onClick={applyFilterDraft}>
+              应用筛选
+            </Button>
+          </div>
+        }
+      >
+        <div className="px-5 py-4 space-y-5">
+          {/* Type */}
+          <div className="space-y-2">
+            <div className="text-[13px] font-semibold text-[var(--label-secondary)]">交易类型</div>
+            <SegmentedControl
+              items={FILTER_TYPES}
+              value={draft.type}
+              onChange={(next) => {
+                const nextType = next as FilterDraft['type'];
+                setDraft((prev) => {
+                  const keepCat =
+                    prev.categoryId &&
+                    categories.some(
+                      (c) =>
+                        c.id === prev.categoryId &&
+                        (nextType === 'all' ? c.type !== 'system' : c.type === nextType)
+                    );
+                  return {
+                    ...prev,
+                    type: nextType,
+                    categoryId: keepCat ? prev.categoryId : undefined,
+                    tagId: keepCat ? prev.tagId : undefined,
+                  };
+                });
+              }}
+              ariaLabel="筛选交易类型"
+              className="w-full"
+            />
+          </div>
+
+          {/* Category (hidden for transfer/repayment) */}
+          {draftCategories.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[13px] font-semibold text-[var(--label-secondary)]">分类</div>
+              <div className="flex flex-wrap gap-2">
+                <FilterChip
+                  active={!draft.categoryId}
+                  label="全部分类"
+                  onClick={() =>
+                    setDraft((prev) => ({ ...prev, categoryId: undefined, tagId: undefined }))
+                  }
+                />
+                {draftCategories.map((cat) => (
+                  <FilterChip
+                    key={cat.id}
+                    active={draft.categoryId === cat.id}
+                    label={cat.name}
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        categoryId: cat.id,
+                        tagId: prev.categoryId === cat.id ? prev.tagId : undefined,
+                      }))
+                    }
+                  />
+                ))}
               </div>
-            </Panel>
-          );
-        })}
-      </div>
+            </div>
+          )}
+
+          {/* Progressive Tag disclosure */}
+          {draftSelectedCategory && draftSelectedCategory.tags.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[13px] font-semibold text-[var(--label-secondary)]">
+                细分标签 · {draftSelectedCategory.name}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <FilterChip
+                  active={!draft.tagId}
+                  label="全部标签"
+                  onClick={() => setDraft((prev) => ({ ...prev, tagId: undefined }))}
+                />
+                {draftSelectedCategory.tags.map((tag) => (
+                  <FilterChip
+                    key={tag.id}
+                    active={draft.tagId === tag.id}
+                    label={tag.name}
+                    onClick={() => setDraft((prev) => ({ ...prev, tagId: tag.id }))}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Payment channel (bilateral) */}
+          <div className="space-y-2">
+            <div className="text-[13px] font-semibold text-[var(--label-secondary)]">支付渠道</div>
+            <div className="flex flex-wrap gap-2">
+              <FilterChip
+                active={!draft.paymentMethodId}
+                label="全部渠道"
+                onClick={() => setDraft((prev) => ({ ...prev, paymentMethodId: undefined }))}
+              />
+              {paymentMethods.map((pm) => (
+                <FilterChip
+                  key={pm.id}
+                  active={draft.paymentMethodId === pm.id}
+                  label={pm.name}
+                  onClick={() => setDraft((prev) => ({ ...prev, paymentMethodId: pm.id }))}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      </SheetDialog>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="删除账单"
+        description="删除后不可恢复，关联账户余额与统计将同步重算。"
+        detail={
+          pendingDelete
+            ? `${pendingDelete.description || pendingDelete.category_name} ¥${Math.abs(
+                pendingDelete.amount
+              ).toFixed(2)}`
+            : undefined
+        }
+        confirmLabel="删除"
+        cancelLabel="取消"
+        tone="danger"
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 };
+
+interface FilterChipProps {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}
+
+const FilterChip: FC<FilterChipProps> = ({ label, active, onClick }) => (
+  <button
+    type="button"
+    aria-pressed={active}
+    onClick={onClick}
+    className={`px-3 py-1.5 rounded-full text-[13px] font-medium border transition-colors cursor-pointer ${
+      active
+        ? 'bg-[var(--accent-fill)] text-white border-transparent'
+        : 'bg-[var(--bg-fill)] text-[var(--label-primary)] border-transparent hover:bg-[var(--bg-fill-hover)]'
+    }`}
+  >
+    {label}
+  </button>
+);

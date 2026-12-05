@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import assert from 'node:assert/strict';
 import { deriveAssets } from '../src/pages/assetsUtils.ts';
 import type { AssetSummary } from '../src/lib/api.ts';

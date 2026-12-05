@@ -1,181 +1,169 @@
 @import "tailwindcss";
 
-:root {
-  /* Follows the in-app theme (driven by the .dark-mode class), not the OS preference */
+:root,
+:root[data-theme="light"] {
   color-scheme: light;
 
-  /* ===== Layer surfaces ===== */
-  --canvas: #f4f5f7;
-  --canvas-glow: radial-gradient(1100px 520px at 50% -10%, rgba(0, 120, 212, 0.075), transparent 62%);
-  --surface: #ffffff;
-  --surface-sunken: #f0f1f4;
-  --surface-hover: #f2f3f6;
-  --glass: rgba(255, 255, 255, 0.72);
-  --overlay: rgba(8, 12, 20, 0.44);
+  /* Layer 0: Canvas */
+  --bg-canvas: #F2F2F7;
 
-  /* ===== Lines ===== */
-  --line: rgba(15, 23, 42, 0.075);
-  --line-strong: rgba(15, 23, 42, 0.14);
-  --highlight-top: transparent;
+  /* Layer 1: Grouped surfaces */
+  --bg-surface: #FFFFFF;
+  --bg-surface-secondary: #F9F9FB;
+  --bg-fill: rgba(120, 120, 128, 0.12);
+  --bg-fill-hover: rgba(120, 120, 128, 0.18);
 
-  /* ===== Foreground ===== */
-  --fg: #101828;
-  --fg-2: #475467;
-  --fg-3: #6b7684;
-  --fg-muted: #98a2b3;
+  /* Layer 2: Liquid Glass (navigation & floating controls only) */
+  --bg-glass: rgba(249, 249, 251, 0.78);
+  --glass-border: rgba(60, 60, 67, 0.12);
+  --glass-blur: blur(24px) saturate(1.4);
 
-  /* ===== Brand ===== */
-  --brand: #0078d4;
-  --brand-hover: #106ebe;
-  --brand-pressed: #005a9e;
-  --brand-text: #0063b1;
-  --brand-soft: #e9f3fc;
-  --brand-line: #b9dcf7;
-  --brand-glow: rgba(0, 120, 212, 0.34);
+  /* Layer 3: Modal & overlay */
+  --bg-elevated: #FFFFFF;
+  --scrim: rgba(0, 0, 0, 0.32);
 
-  /* ===== Semantic — money direction ===== */
-  --expense: #e5484d;      --expense-text: #c22f3d;  --expense-soft: #fdedee;  --expense-line: #f7c9cb;
-  --income: #2fa96b;       --income-text: #1f8a55;   --income-soft: #e7f6ef;   --income-line: #b6e3ca;
-  --transfer-text: #0071bd; --transfer-soft: #e6f2fd; --transfer-line: #b7d9f7;
-  --repay-text: #7840c4;   --repay-soft: #f3ebfb;    --repay-line: #dac6f5;
+  /* Labels & hairline separators (WCAG AA >= 4.5:1 on surface/canvas) */
+  --label-primary: #1C1C1E;
+  --label-secondary: #5C5C60;
+  --label-tertiary: #6C6C70;
+  --separator: rgba(60, 60, 67, 0.14);
 
-  /* ===== Chart palettes ===== */
-  --donut-1: #0f6cbd;
-  --donut-2: #2f88dc;
-  --donut-3: #57a6ee;
-  --donut-4: #85c1f6;
-  --donut-5: #bcdcfb;
+  /* Accent & semantic finance tones */
+  --accent: #0066CC;
+  --accent-fill: #0066CC;
+  --accent-soft: rgba(0, 102, 204, 0.12);
 
-  /* ===== Radii ===== */
-  --r-nano: 2px;
-  --r-xs: 6px;
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
-  --r-xl: 20px;
-  --r-pill: 999px;
+  --tone-expense: #C92A2A;
+  --tone-expense-soft: rgba(201, 42, 42, 0.10);
+  --tone-income: #157A3C;
+  --tone-income-soft: rgba(21, 122, 60, 0.10);
+  --tone-transfer: #0066CC;
+  --tone-transfer-soft: rgba(0, 102, 204, 0.10);
+  --tone-repay: #6D3EC6;
+  --tone-repay-soft: rgba(109, 62, 198, 0.10);
+  --tone-warning: #B45309;
+  --tone-warning-soft: rgba(180, 83, 9, 0.12);
 
-  /* ===== Elevation ===== */
-  --e1: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.06);
-  --e3: 0 8px 14px -4px rgba(16, 24, 40, 0.07), 0 2px 6px -2px rgba(16, 24, 40, 0.04);
-  --e4: 0 24px 48px -12px rgba(16, 24, 40, 0.22);
+  /* Chart categorical scales */
+  --chart-1: #0066CC;
+  --chart-2: #3478F6;
+  --chart-3: #5856D6;
+  --chart-4: #AF52DE;
+  --chart-5: #0099A8;
+  --chart-6: #D97706;
 
-  /* ===== Motion ===== */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-std: cubic-bezier(0.2, 0, 0, 1);
-  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
-  --d1: 120ms;
-  --d2: 180ms;
-  --d3: 260ms;
+  /* Elevation */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-glass: 0 8px 24px -8px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-elevated: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
 
-  /* ===== Typography ===== */
-  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "PingFang SC",
-    "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  /* Layout safe areas & keyboard inset */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --kb-inset: 0px;
+  --tabbar-h: 64px;
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
 }
 
-.dark-mode {
+:root[data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #0b0f17;
-  --canvas-glow: radial-gradient(1100px 520px at 50% -10%, rgba(71, 158, 245, 0.1), transparent 62%);
-  --surface: #151a24;
-  --surface-sunken: #10151f;
-  --surface-hover: #1f2632;
-  --glass: rgba(21, 26, 36, 0.72);
-  --overlay: rgba(4, 7, 12, 0.56);
+  --bg-canvas: #000000;
 
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.15);
-  --highlight-top: rgba(255, 255, 255, 0.06);
+  --bg-surface: #1C1C1E;
+  --bg-surface-secondary: #2C2C2E;
+  --bg-fill: rgba(120, 120, 128, 0.24);
+  --bg-fill-hover: rgba(120, 120, 128, 0.34);
 
-  --fg: #f4f6fa;
-  --fg-2: #c3cad6;
-  --fg-3: #8f9aab;
-  --fg-muted: #6b7686;
+  --bg-glass: rgba(28, 28, 30, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.12);
 
-  --brand: #479ef5;
-  --brand-hover: #62abf7;
-  --brand-pressed: #2f8ce6;
-  --brand-text: #79b7f8;
-  --brand-soft: rgba(71, 158, 245, 0.15);
-  --brand-line: rgba(71, 158, 245, 0.36);
-  --brand-glow: rgba(71, 158, 245, 0.4);
+  --bg-elevated: #2C2C2E;
+  --scrim: rgba(0, 0, 0, 0.58);
 
-  --expense: #f4737d;  --expense-text: #ff8f94;  --expense-soft: rgba(229, 72, 77, 0.16);  --expense-line: rgba(229, 72, 77, 0.32);
-  --income: #4ade80;   --income-text: #5fe096;   --income-soft: rgba(47, 169, 107, 0.16);  --income-line: rgba(47, 169, 107, 0.32);
-  --transfer-text: #69c0fc; --transfer-soft: rgba(0, 135, 224, 0.18); --transfer-line: rgba(0, 135, 224, 0.34);
-  --repay-text: #c6aaf2;   --repay-soft: rgba(142, 92, 214, 0.18);   --repay-line: rgba(142, 92, 214, 0.34);
+  --label-primary: #F5F5F7;
+  --label-secondary: #A1A1A6;
+  --label-tertiary: #8E8E93;
+  --separator: rgba(84, 84, 88, 0.45);
 
-  --e1: 0 1px 2px rgba(0, 0, 0, 0.45);
-  --e3: 0 10px 22px rgba(0, 0, 0, 0.55);
-  --e4: 0 24px 48px rgba(0, 0, 0, 0.72);
-}
+  --accent: #409CFF;
+  --accent-fill: #0066CC;
+  --accent-soft: rgba(64, 156, 255, 0.18);
 
-body {
-  font-family: var(--font);
-  font-size: 14px;
-  line-height: 1.5;
-  background-color: var(--canvas);
-  color: var(--fg);
-  min-height: 100vh;
-  margin: 0;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  transition: background-color var(--d2) var(--ease-std), color var(--d2) var(--ease-std);
-}
+  --tone-expense: #FF6B6B;
+  --tone-expense-soft: rgba(255, 107, 107, 0.18);
+  --tone-income: #34D399;
+  --tone-income-soft: rgba(52, 211, 153, 0.18);
+  --tone-transfer: #409CFF;
+  --tone-transfer-soft: rgba(64, 156, 255, 0.18);
+  --tone-repay: #A78BFA;
+  --tone-repay-soft: rgba(167, 139, 250, 0.18);
+  --tone-warning: #FBBF24;
+  --tone-warning-soft: rgba(251, 191, 36, 0.18);
 
-/* ===== Global utilities ===== */
-/* Layered under components so per-element `tracking-*` utilities can override the letter-spacing */
-@layer components {
-  .num {
-    font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
-  }
-}
+  --chart-1: #409CFF;
+  --chart-2: #64D2FF;
+  --chart-3: #8E8CFF;
+  --chart-4: #DA8FFF;
+  --chart-5: #34D399;
+  --chart-6: #FBBF24;
 
-/* Temporary class applied by App during theme toggle to smooth color changes */
-.theme-switching,
-.theme-switching * {
-  transition: background-color 200ms var(--ease-std), color 200ms var(--ease-std),
-    border-color 200ms var(--ease-std) !important;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-glass: 0 10px 28px -8px rgba(0, 0, 0, 0.56);
+  --shadow-elevated: 0 24px 48px -12px rgba(0, 0, 0, 0.72);
 }
 
 @layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background-color: var(--bg-canvas);
+    color: var(--label-primary);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
   :focus-visible {
-    outline: 2px solid var(--brand);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--label-primary);
   }
 }
 
-::selection {
-  background: var(--brand-soft);
-  color: var(--fg);
+@layer components {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .glass-surface {
+    background-color: var(--bg-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border-color: var(--glass-border);
+  }
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-
-/* ===== Keyframes & entrance classes ===== */
-@keyframes rise {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-
-@keyframes pop {
-  from { opacity: 0; transform: scale(0.955) translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-
-@keyframes fade {
+@keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
-@keyframes slide {
-  from { transform: translateX(100%); }
-  to { transform: none; }
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes slideUp {
@@ -183,29 +171,60 @@ body {
   to { transform: none; }
 }
 
+@keyframes slideRight {
+  from { transform: translateX(100%); }
+  to { transform: none; }
+}
+
 @keyframes toastIn {
-  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  from { opacity: 0; transform: translateY(-10px) scale(0.96); }
   to { opacity: 1; transform: none; }
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-
-.animate-rise { animation: rise var(--d3) var(--ease-out) both; }
-.animate-pop { animation: pop var(--d3) var(--ease-spring) both; }
-.animate-fade { animation: fade var(--d2) var(--ease-out) both; }
-.animate-slide { animation: slide var(--d3) var(--ease-spring) both; }
-.animate-slide-up { animation: slideUp var(--d3) var(--ease-spring) both; }
-.animate-toast-in { animation: toastIn var(--d3) var(--ease-spring) both; }
-.animate-pulse-soft { animation: pulse 1.4s var(--ease-std) infinite; }
+.animate-fade-in { animation: fadeIn 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+.animate-scale-in { animation: scaleIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-slide-up { animation: slideUp 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-slide-right { animation: slideRight 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-toast-in { animation: toastIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme="light"],
+  :root[data-theme="dark"] {
+    --bg-glass: var(--bg-surface);
+    --glass-blur: none;
+  }
+
+  .glass-surface {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="light"] {
+    --label-secondary: #3A3A3C;
+    --label-tertiary: #48484A;
+    --separator: rgba(28, 28, 30, 0.32);
+    --glass-border: rgba(28, 28, 30, 0.28);
+  }
+
+  :root[data-theme="dark"] {
+    --label-secondary: #D1D1D6;
+    --label-tertiary: #AEAEB2;
+    --separator: rgba(255, 255, 255, 0.32);
+    --glass-border: rgba(255, 255, 255, 0.28);
   }
 }

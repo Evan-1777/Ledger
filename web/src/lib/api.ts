@@ -1,3 +1,14 @@
+import {
+  ApiError,
+  httpRequest,
+  onUnauthorized,
+  setHttpAuthToken,
+  setHttpServerUrl,
+} from '../native/http';
+import { tokenStorage } from '../native/storage';
+
+export { ApiError, onUnauthorized, setHttpAuthToken, setHttpServerUrl };
+
 export interface PaymentMethod {
   id: number;
   name: string;
@@ -21,6 +32,7 @@ export interface Category {
   name: string;
   sort_order: number;
   type: 'expense' | 'income' | 'system';
+  exclude_from_stats?: boolean;
   created_at: string;
   tags: Tag[];
 }
@@ -44,6 +56,15 @@ export interface Transaction {
   transacted_at: string;
   created_at: string;
   refunded_at?: string | null;
+}
+
+export interface TransactionQuery {
+  type?: 'all' | 'expense' | 'income' | 'repayment' | 'transfer';
+  categoryId?: number;
+  tagId?: number;
+  paymentMethodId?: number;
+  q?: string;
+  limit?: number;
 }
 
 export interface TagStat {
@@ -128,103 +149,91 @@ export interface AssetSummary {
   liability_channels: LiabilityChannelStat[];
 }
 
-// 仅声明 Web 已消费的字段；服务端其余统计字段按需补充。
 export interface StatsSummary {
   week_expense: number;
+  week_income: number;
   month_expense: number;
-  last_month_expense: number;
   month_income: number;
+  last_month_expense: number;
+  last_month_income: number;
   month_balance: number;
   savings_rate: number;
   category_distribution: CategoryStat[];
+  income_category_distribution: CategoryStat[];
   payment_distribution: PaymentMethodStat[];
+  income_payment_distribution: PaymentMethodStat[];
   monthly_trends: MonthlyTrend[];
   asset_summary: AssetSummary;
 }
 
+export interface RangeStats {
+  days: number;
+  expense: number;
+  income: number;
+  balance: number;
+  previous_expense: number;
+  previous_income: number;
+  expense_count: number;
+  income_count: number;
+  category_distribution: CategoryStat[];
+  income_category_distribution: CategoryStat[];
+  payment_distribution: PaymentMethodStat[];
+  income_payment_distribution: PaymentMethodStat[];
+  monthly_trends: MonthlyTrend[];
+}
+
+export interface StatsQuery {
+  start?: string;
+  end?: string;
+  categoryId?: number;
+  tagId?: number;
+}
+
+/** Legacy compatibility bridge for Phase 1–2 transition; SessionContext supersedes this in Phase 2 */
 type AuthCallback = (authenticated: boolean) => void;
-let authListener: AuthCallback | null = null;
+let legacyAuthUnsub: (() => void) | null = null;
 
-export function onAuthStateChange(listener: AuthCallback) {
-  authListener = listener;
-}
-
-function notifyAuthState(authenticated: boolean) {
-  if (authListener) {
-    authListener(authenticated);
-  }
-}
-
-export function getToken(): string | null {
-  return localStorage.getItem('ledger_token');
-}
-
-export function setToken(token: string) {
-  localStorage.setItem('ledger_token', token);
-  notifyAuthState(true);
-}
-
-export function removeToken() {
-  localStorage.removeItem('ledger_token');
-  notifyAuthState(false);
-}
-
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const headers = new Headers(options.headers || {});
-  headers.set('Content-Type', 'application/json');
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-
-  const response = await fetch(endpoint, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 401) {
-    notifyAuthState(false);
-    throw new Error('未授权或登录已过期，请输入管理员密码');
-  }
-
-  const data = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    const errorMsg = data?.error || `请求失败 (${response.status})`;
-    throw new Error(errorMsg);
-  }
-
-  return data as T;
+export function onAuthStateChange(listener: AuthCallback): () => void {
+  legacyAuthUnsub?.();
+  legacyAuthUnsub = onUnauthorized(() => listener(false));
+  return () => {
+    legacyAuthUnsub?.();
+    legacyAuthUnsub = null;
+  };
 }
 
 export const api = {
-  async login(password: string): Promise<{ token: string; expires_at: number }> {
-    const res = await request<{ token: string; expires_at: number }>('/api/auth/login', {
+  async login(
+    password: string,
+    baseUrlOverride?: string | null
+  ): Promise<{ token: string; expires_at: number }> {
+    return httpRequest<{ token: string; expires_at: number }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: { password },
+      auth: false,
+      notifyOnUnauthorized: false,
+      baseUrlOverride,
     });
-    setToken(res.token);
-    return res;
   },
 
+  /** Strict auth check: resolves true on 200; rethrows ApiError (401 vs network) without swallowing */
   async checkAuth(): Promise<boolean> {
-    try {
-      await request<{ status: string }>('/api/auth/check');
-      notifyAuthState(true);
-      return true;
-    } catch {
-      notifyAuthState(false);
-      return false;
-    }
+    await httpRequest<{ status: string }>('/api/auth/check', {
+      method: 'GET',
+      auth: true,
+      notifyOnUnauthorized: false,
+    });
+    return true;
   },
 
-  logout() {
-    removeToken();
+  async logout(): Promise<void> {
+    setHttpAuthToken(null);
+    await tokenStorage.removeToken();
   },
 
   // Payment Methods
   getPaymentMethods(): Promise<PaymentMethod[]> {
-    return request<PaymentMethod[]>('/api/payment-methods');
+    return httpRequest<PaymentMethod[]>('/api/payment-methods');
   },
 
   createPaymentMethod(
@@ -234,9 +243,9 @@ export const api = {
     initial_balance: number = 0,
     credit_limit: number = 0
   ): Promise<PaymentMethod> {
-    return request<PaymentMethod>('/api/payment-methods', {
+    return httpRequest<PaymentMethod>('/api/payment-methods', {
       method: 'POST',
-      body: JSON.stringify({ name, sort_order, type, initial_balance, credit_limit }),
+      body: { name, sort_order, type, initial_balance, credit_limit },
     });
   },
 
@@ -248,77 +257,108 @@ export const api = {
     initial_balance?: number,
     credit_limit?: number
   ): Promise<PaymentMethod> {
-    return request<PaymentMethod>(`/api/payment-methods/${id}`, {
+    return httpRequest<PaymentMethod>(`/api/payment-methods/${id}`, {
       method: 'PUT',
-      body: JSON.stringify({ name, sort_order, type, initial_balance, credit_limit }),
+      body: { name, sort_order, type, initial_balance, credit_limit },
     });
   },
 
   deletePaymentMethod(id: number): Promise<{ success: boolean }> {
-    return request<{ success: boolean }>(`/api/payment-methods/${id}`, {
+    return httpRequest<{ success: boolean }>(`/api/payment-methods/${id}`, {
       method: 'DELETE',
     });
   },
 
   // Categories
   getCategories(): Promise<Category[]> {
-    return request<Category[]>('/api/categories');
+    return httpRequest<Category[]>('/api/categories');
   },
 
-  createCategory(name: string, sort_order: number, type: 'expense' | 'income' = 'expense'): Promise<Category> {
-    return request<Category>('/api/categories', {
+  createCategory(
+    name: string,
+    sort_order: number,
+    type: 'expense' | 'income' = 'expense',
+    exclude_from_stats?: boolean
+  ): Promise<Category> {
+    const body: Record<string, unknown> = { name, sort_order, type };
+    if (exclude_from_stats !== undefined) {
+      body.exclude_from_stats = exclude_from_stats;
+    }
+    return httpRequest<Category>('/api/categories', {
       method: 'POST',
-      body: JSON.stringify({ name, sort_order, type }),
+      body,
     });
   },
 
-  updateCategory(id: number, name: string, sort_order: number, type?: 'expense' | 'income'): Promise<Category> {
-    return request<Category>(`/api/categories/${id}`, {
+  updateCategory(
+    id: number,
+    name: string,
+    sort_order: number,
+    type?: 'expense' | 'income',
+    exclude_from_stats?: boolean
+  ): Promise<Category> {
+    const body: Record<string, unknown> = { name, sort_order };
+    if (type !== undefined) body.type = type;
+    if (exclude_from_stats !== undefined) body.exclude_from_stats = exclude_from_stats;
+    return httpRequest<Category>(`/api/categories/${id}`, {
       method: 'PUT',
-      body: JSON.stringify({ name, sort_order, type }),
+      body,
     });
   },
 
   deleteCategory(id: number): Promise<{ success: boolean }> {
-    return request<{ success: boolean }>(`/api/categories/${id}`, {
+    return httpRequest<{ success: boolean }>(`/api/categories/${id}`, {
       method: 'DELETE',
     });
   },
 
   // Tags
   getTags(categoryId?: number): Promise<Tag[]> {
-    const query = categoryId ? `?category_id=${categoryId}` : '';
-    return request<Tag[]>(`/api/tags${query}`);
+    return httpRequest<Tag[]>('/api/tags', {
+      query: categoryId ? { category_id: categoryId } : undefined,
+    });
   },
 
   createTag(categoryId: number, name: string, sort_order: number): Promise<Tag> {
-    return request<Tag>('/api/tags', {
+    return httpRequest<Tag>('/api/tags', {
       method: 'POST',
-      body: JSON.stringify({ category_id: categoryId, name, sort_order }),
+      body: { category_id: categoryId, name, sort_order },
     });
   },
 
   updateTag(id: number, name: string, sort_order: number): Promise<Tag> {
-    return request<Tag>(`/api/tags/${id}`, {
+    return httpRequest<Tag>(`/api/tags/${id}`, {
       method: 'PUT',
-      body: JSON.stringify({ name, sort_order }),
+      body: { name, sort_order },
     });
   },
 
   deleteTag(id: number): Promise<{ success: boolean }> {
-    return request<{ success: boolean }>(`/api/tags/${id}`, {
+    return httpRequest<{ success: boolean }>(`/api/tags/${id}`, {
       method: 'DELETE',
     });
   },
 
   // Transactions
-  getTransactions(type?: 'all' | 'expense' | 'income' | 'repayment' | 'transfer', limit = 100): Promise<Transaction[]> {
-    const params = new URLSearchParams();
-    if (type && type !== 'all') {
-      params.set('type', type);
-    }
-    params.set('limit', String(limit));
-    return request<Transaction[]>(`/api/transactions?${params.toString()}`);
+  getTransactions(
+    queryOrType?: TransactionQuery | 'all' | 'expense' | 'income' | 'repayment' | 'transfer',
+    legacyLimit = 100
+  ): Promise<Transaction[]> {
+    const q: TransactionQuery =
+      typeof queryOrType === 'string'
+        ? { type: queryOrType, limit: legacyLimit }
+        : { limit: legacyLimit, ...queryOrType };
+
+    return httpRequest<Transaction[]>('/api/transactions', {
+      query: {
+        type: q.type && q.type !== 'all' ? q.type : undefined,
+        category_id: q.categoryId,
+        tag_id: q.tagId,
+        payment_method_id: q.paymentMethodId,
+        q: q.q?.trim() || undefined,
+        limit: q.limit ?? 100,
+      },
+    });
   },
 
   createTransaction(data: {
@@ -332,9 +372,9 @@ export const api = {
     tag_id: number;
     transacted_at?: string;
   }): Promise<Transaction> {
-    return request<Transaction>('/api/transactions', {
+    return httpRequest<Transaction>('/api/transactions', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: data,
     });
   },
 
@@ -352,82 +392,93 @@ export const api = {
       transacted_at?: string;
     }
   ): Promise<Transaction> {
-    return request<Transaction>(`/api/transactions/${id}`, {
+    return httpRequest<Transaction>(`/api/transactions/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: data,
     });
   },
 
   deleteTransaction(id: number): Promise<{ success: boolean }> {
-    return request<{ success: boolean }>(`/api/transactions/${id}`, {
+    return httpRequest<{ success: boolean }>(`/api/transactions/${id}`, {
       method: 'DELETE',
     });
   },
 
   refundTransaction(id: number): Promise<Transaction> {
-    return request<Transaction>(`/api/transactions/${id}/refund`, {
+    return httpRequest<Transaction>(`/api/transactions/${id}/refund`, {
       method: 'POST',
     });
   },
 
   cancelRefundTransaction(id: number): Promise<Transaction> {
-    return request<Transaction>(`/api/transactions/${id}/refund`, {
+    return httpRequest<Transaction>(`/api/transactions/${id}/refund`, {
       method: 'DELETE',
     });
   },
 
   // Subscription groups
   getSubscriptionGroups(): Promise<SubscriptionGroup[]> {
-    return request<SubscriptionGroup[]>('/api/subscription-groups');
+    return httpRequest<SubscriptionGroup[]>('/api/subscription-groups');
   },
 
   createSubscriptionGroup(name: string, sort_order: number): Promise<SubscriptionGroup> {
-    return request<SubscriptionGroup>('/api/subscription-groups', {
+    return httpRequest<SubscriptionGroup>('/api/subscription-groups', {
       method: 'POST',
-      body: JSON.stringify({ name, sort_order }),
+      body: { name, sort_order },
     });
   },
 
   updateSubscriptionGroup(id: number, name: string, sort_order: number): Promise<SubscriptionGroup> {
-    return request<SubscriptionGroup>(`/api/subscription-groups/${id}`, {
+    return httpRequest<SubscriptionGroup>(`/api/subscription-groups/${id}`, {
       method: 'PUT',
-      body: JSON.stringify({ name, sort_order }),
+      body: { name, sort_order },
     });
   },
 
   deleteSubscriptionGroup(id: number): Promise<{ success: boolean }> {
-    return request<{ success: boolean }>(`/api/subscription-groups/${id}`, {
+    return httpRequest<{ success: boolean }>(`/api/subscription-groups/${id}`, {
       method: 'DELETE',
     });
   },
 
   // Subscriptions
   getSubscriptions(): Promise<Subscription[]> {
-    return request<Subscription[]>('/api/subscriptions');
+    return httpRequest<Subscription[]>('/api/subscriptions');
   },
 
   createSubscription(data: SubscriptionInput): Promise<Subscription> {
-    return request<Subscription>('/api/subscriptions', {
+    return httpRequest<Subscription>('/api/subscriptions', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: data,
     });
   },
 
   updateSubscription(id: number, data: SubscriptionInput): Promise<Subscription> {
-    return request<Subscription>(`/api/subscriptions/${id}`, {
+    return httpRequest<Subscription>(`/api/subscriptions/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: data,
     });
   },
 
   deleteSubscription(id: number): Promise<{ success: boolean }> {
-    return request<{ success: boolean }>(`/api/subscriptions/${id}`, {
+    return httpRequest<{ success: boolean }>(`/api/subscriptions/${id}`, {
       method: 'DELETE',
     });
   },
 
   // Stats
   getStatsSummary(): Promise<StatsSummary> {
-    return request<StatsSummary>('/api/stats/summary');
+    return httpRequest<StatsSummary>('/api/stats/summary');
+  },
+
+  getStatsRange(query?: StatsQuery): Promise<RangeStats> {
+    return httpRequest<RangeStats>('/api/stats/range', {
+      query: {
+        start: query?.start,
+        end: query?.end,
+        category_id: query?.categoryId,
+        tag_id: query?.tagId,
+      },
+    });
   },
 };

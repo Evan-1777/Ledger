@@ -7,11 +7,11 @@ on:
     tags:
       - 'v*'
     paths:
-      - 'app/**'
+      - 'web/**'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
-      - 'app/**'
+      - 'web/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -23,36 +23,44 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: app
+        working-directory: web
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Test
+        env:
+          NODE_OPTIONS: '--max-old-space-size=2048'
+        run: npm test
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.44.6'
-          channel: stable
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed lib test
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x android/gradlew
 
       - name: Detect signing secrets
         env:
@@ -79,21 +87,21 @@ jobs:
           keyAlias=$KEY_ALIAS
           keyPassword=$KEY_PASSWORD
           EOF
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk ledger-release.apk
+          (cd android && ./gradlew assembleRelease)
+          cp android/app/build/outputs/apk/release/app-release.apk ledger-release.apk
 
       - name: Build debug APK
         if: env.HAS_KEYSTORE != 'true'
         run: |
-          flutter build apk --debug
-          cp build/app/outputs/flutter-apk/app-debug.apk ledger-debug.apk
+          (cd android && ./gradlew assembleDebug)
+          cp android/app/build/outputs/apk/debug/app-debug.apk ledger-debug.apk
 
       - name: Upload release APK
         if: env.HAS_KEYSTORE == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ledger-release
-          path: app/ledger-release.apk
+          path: web/ledger-release.apk
           if-no-files-found: error
 
       - name: Upload debug APK
@@ -101,7 +109,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ledger-debug
-          path: app/ledger-debug.apk
+          path: web/ledger-debug.apk
           if-no-files-found: error
 
       - name: Remove signing files
@@ -122,9 +130,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Verify tag matches app version
-        working-directory: app
+        working-directory: web
         run: |
-          version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' pubspec.yaml)
+          version=$(sed -n 's/^[[:space:]]*versionName[[:space:]]*"\([^"]*\)".*/\1/p' android/app/build.gradle | head -n 1)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "Tag $GITHUB_REF_NAME does not match app version $version." >&2
             exit 1

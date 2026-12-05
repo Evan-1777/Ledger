@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-server test dev-server dev-web clean app-format app-analyze app-test app-web app-dev
+.PHONY: all build build-web build-server cap-sync test dev-server dev-web clean app-format app-analyze app-test app-web app-dev
 
 FLUTTER ?= flutter
 DART ?= dart
@@ -20,6 +20,10 @@ build-server:
 
 # Complete pipeline: build frontend then compile single binary
 build: build-web build-server
+
+# Build frontend and sync assets/plugins into Capacitor Android project
+cap-sync:
+	@cd web && npm run build && npx cap sync android
 
 # Run backend unit tests and frontend type checking & tests
 test:

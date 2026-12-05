@@ -1,41 +1,87 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FC, ReactNode } from 'react';
 import {
+  AlertIcon,
+  CheckIcon,
+  CloseIcon,
   ExpenseIcon,
   IncomeIcon,
-  TransferIcon,
-  RepaymentIcon,
   MoreHorizontalIcon,
+  RepaymentIcon,
+  TransferIcon,
 } from './Icons';
+import { useOverlayRegistration } from './OverlayStack';
 import { resolveTone } from '../lib/format.ts';
 import type { AmountTone } from '../lib/format.ts';
 
-/* ============================== Panel ============================== */
+/* ============================== Body scroll lock refcount ============================== */
 
-interface PanelProps {
-  variant?: 'plain' | 'hero';
+let scrollLockCount = 0;
+let savedBodyOverflow = '';
+
+function lockBodyScroll(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  if (scrollLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  scrollLockCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    scrollLockCount = Math.max(0, scrollLockCount - 1);
+    if (scrollLockCount === 0) {
+      document.body.style.overflow = savedBodyOverflow;
+    }
+  };
+}
+
+function focusFirstElement(container: HTMLElement | null) {
+  if (!container) return;
+  const focusable = container.querySelector<HTMLElement>(
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+  if (focusable) {
+    focusable.focus();
+  } else {
+    container.focus();
+  }
+}
+
+/* ============================== GroupedCard (+ Panel alias) ============================== */
+
+export interface GroupedCardProps {
+  variant?: 'plain' | 'hero' | 'grouped';
   className?: string;
   children: ReactNode;
 }
 
-export const Panel: FC<PanelProps> = ({ variant = 'plain', className = '', children }) => {
+export const GroupedCard: FC<GroupedCardProps> = ({
+  variant = 'grouped',
+  className = '',
+  children,
+}) => {
   const base =
     variant === 'hero'
-      ? 'bg-[var(--surface)] border border-[var(--brand-line)] shadow-[var(--e3),inset_0_1px_0_var(--highlight-top)] rounded-[var(--r-xl)]'
-      : 'bg-[var(--surface)] border border-[var(--line)] shadow-[var(--e1),inset_0_1px_0_var(--highlight-top)] rounded-[var(--r-lg)]';
+      ? 'bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] rounded-[20px]'
+      : 'bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] rounded-2xl';
   return <div className={`${base} ${className}`}>{children}</div>;
 };
 
+export const Panel = GroupedCard;
+
 /* ============================== IconButton ============================== */
 
-interface IconButtonProps {
+export interface IconButtonProps {
   label: string;
-  tone?: 'neutral' | 'danger';
+  tone?: 'neutral' | 'danger' | 'accent';
   size?: number;
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   pressed?: boolean;
+  className?: string;
   ref?: React.Ref<HTMLButtonElement>;
   children: ReactNode;
 }
@@ -43,69 +89,93 @@ interface IconButtonProps {
 export const IconButton: FC<IconButtonProps> = ({
   label,
   tone = 'neutral',
-  size = 34,
+  size,
   onClick,
   disabled,
   pressed,
+  className = '',
   ref,
   children,
-}) => (
-  <button
-    ref={ref}
-    type="button"
-    aria-label={label}
-    aria-pressed={pressed}
-    title={label}
-    disabled={disabled}
-    onClick={onClick}
-    style={{ width: size, height: size }}
-    className={`rounded-[var(--r-sm)] flex items-center justify-center cursor-pointer transition-all duration-[var(--d1)] disabled:opacity-30 disabled:cursor-not-allowed active:scale-[.94] ${
-      tone === 'danger'
-        ? 'text-[var(--fg-3)] hover:text-[var(--expense-text)] hover:bg-[var(--expense-soft)]'
-        : 'text-[var(--fg-3)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)]'
-    }`}
-  >
-    {children}
-  </button>
-);
+}) => {
+  const toneClass =
+    tone === 'danger'
+      ? 'text-[var(--label-secondary)] hover:text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)]'
+      : tone === 'accent'
+        ? 'text-[var(--accent)] hover:bg-[var(--accent-soft)]'
+        : 'text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]';
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      style={size ? { width: size, height: size } : undefined}
+      className={`${
+        size ? '' : 'min-w-[44px] min-h-[44px] lg:min-w-[32px] lg:min-h-[32px]'
+      } rounded-xl inline-flex items-center justify-center cursor-pointer transition-colors duration-150 disabled:opacity-35 disabled:cursor-not-allowed active:scale-[0.95] ${toneClass} ${className}`}
+    >
+      {children}
+    </button>
+  );
+};
 
 /* ============================== Button ============================== */
 
-type ButtonVariant = 'primary' | 'subtle' | 'ghost' | 'danger';
-type ButtonSize = 'sm' | 'md' | 'lg';
+export type ButtonVariant =
+  | 'primary'
+  | 'secondary'
+  | 'tinted'
+  | 'ghost'
+  | 'destructive'
+  | 'subtle'
+  | 'danger';
+export type ButtonSize = 'sm' | 'md' | 'lg';
 
-interface ButtonProps {
+export interface ButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   type?: 'button' | 'submit';
+  form?: string;
+  fullWidth?: boolean;
   disabled?: boolean;
+  loading?: boolean;
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   className?: string;
-  /** React 19: ref passes through as a plain prop */
   ref?: React.Ref<HTMLButtonElement>;
   children: ReactNode;
 }
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary:
-    'bg-[var(--brand)] text-white hover:bg-[var(--brand-hover)] shadow-[0_2px_8px_var(--brand-glow)]',
+  primary: 'bg-[var(--accent-fill)] text-white hover:brightness-110 shadow-[var(--shadow-card)]',
+  secondary:
+    'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
   subtle:
-    'bg-[var(--surface-sunken)] text-[var(--fg-2)] border border-[var(--line)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]',
-  ghost: 'bg-transparent text-[var(--fg-2)] hover:bg-[var(--surface-hover)]',
-  danger: 'bg-[var(--expense)] text-white hover:brightness-95',
+    'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
+  tinted:
+    'bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-95',
+  ghost: 'bg-transparent text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]',
+  destructive: 'bg-[var(--tone-expense)] text-white hover:brightness-105',
+  danger: 'bg-[var(--tone-expense)] text-white hover:brightness-105',
 };
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
-  sm: 'px-3 py-1.5 text-xs',
-  md: 'px-4 py-2 text-[13px]',
-  lg: 'px-5 py-2.5 text-sm',
+  sm: 'min-h-[36px] lg:min-h-[32px] px-3 py-1.5 text-[13px] rounded-xl',
+  md: 'min-h-[44px] lg:min-h-[36px] px-4 py-2 text-[14px] rounded-xl',
+  lg: 'min-h-[48px] lg:min-h-[42px] px-5 py-2.5 text-[15px] rounded-[14px]',
 };
 
 export const Button: FC<ButtonProps> = ({
   variant = 'primary',
   size = 'md',
   type = 'button',
+  form,
+  fullWidth,
   disabled,
+  loading,
   onClick,
   className = '',
   ref,
@@ -114,9 +184,11 @@ export const Button: FC<ButtonProps> = ({
   <button
     ref={ref}
     type={type}
-    disabled={disabled}
+    form={form}
+    disabled={disabled || loading}
+    aria-busy={loading || undefined}
     onClick={onClick}
-    className={`inline-flex items-center justify-center gap-1.5 rounded-[var(--r-sm)] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-[.97] transition-all duration-[var(--d1)] ${BUTTON_VARIANT[variant]} ${BUTTON_SIZE[size]} ${className}`}
+    className={`inline-flex items-center justify-center gap-1.5 font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all duration-150 ${fullWidth ? 'w-full' : ''} ${BUTTON_VARIANT[variant]} ${BUTTON_SIZE[size]} ${className}`}
   >
     {children}
   </button>
@@ -130,14 +202,12 @@ export interface SegmentedItem {
   icon?: ReactNode;
 }
 
-interface SegmentedControlProps {
+export interface SegmentedControlProps {
   items: SegmentedItem[];
   value: string;
   onChange: (key: string) => void;
   ariaLabel?: string;
-  /** compact: hide text labels below the breakpoint, icons only ('sm' = 640px, 'xs' = 400px) */
   compact?: boolean | 'xs';
-  /** Blocks interaction entirely (e.g. edit-mode type lock); dimming stays the caller's job */
   disabled?: boolean;
   className?: string;
 }
@@ -151,48 +221,78 @@ export const SegmentedControl: FC<SegmentedControlProps> = ({
   disabled = false,
   className = '',
 }) => {
-  const activeIndex = Math.max(
+  const activeIdx = Math.max(
     0,
-    items.findIndex((it) => it.key === value)
+    items.findIndex((i) => i.key === value)
   );
-  const n = items.length;
-  const labelClass =
-    compact === true ? 'hidden min-[640px]:inline' : compact === 'xs' ? 'hidden min-[400px]:inline' : undefined;
+  const btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (disabled || items.length === 0) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % items.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = items.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      onChange(items[nextIdx].key);
+      btnRefs.current[nextIdx]?.focus();
+    }
+  };
+
+  const labelVis =
+    compact === 'xs'
+      ? 'hidden min-[400px]:inline'
+      : compact
+        ? 'hidden sm:inline'
+        : '';
 
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`relative grid gap-[2px] p-[3px] bg-[var(--surface-sunken)] border border-[var(--line)] rounded-[var(--r-pill)] ${className}`}
-      style={{ gridAutoFlow: 'column', gridAutoColumns: '1fr' }}
+      aria-disabled={disabled || undefined}
+      className={`relative grid p-[3px] rounded-xl bg-[var(--bg-fill)] select-none ${
+        disabled ? 'opacity-60' : ''
+      } ${className}`}
+      style={{ gridTemplateColumns: `repeat(${Math.max(items.length, 1)}, minmax(0, 1fr))` }}
     >
-      {/* Shared-position sliding indicator */}
-      <div
-        aria-hidden
-        className="absolute top-[3px] bottom-[3px] left-[3px] rounded-[var(--r-pill)] bg-[var(--surface)] shadow-[var(--e1)] transition-transform duration-[var(--d2)] [transition-timing-function:var(--ease-out)]"
-        style={{
-          width: `calc((100% - ${2 * 3 + (n - 1) * 2}px) / ${n})`,
-          transform: `translateX(calc(${activeIndex} * (100% + 2px)))`,
-        }}
-      />
-      {items.map((it) => {
-        const selected = it.key === value;
+      {items.length > 0 && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[9px] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] transition-transform duration-200"
+          style={{
+            width: `calc((100% - 6px) / ${items.length})`,
+            transform: `translateX(${activeIdx * 100}%)`,
+          }}
+        />
+      )}
+      {items.map((item, idx) => {
+        const selected = item.key === value;
         return (
           <button
-            key={it.key}
+            key={item.key}
+            ref={(el) => {
+              btnRefs.current[idx] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={selected}
-            // Text may be display:none under `compact`, which removes it from the a11y tree
-            aria-label={typeof it.label === 'string' ? it.label : undefined}
+            tabIndex={selected ? 0 : -1}
             disabled={disabled}
-            onClick={() => onChange(it.key)}
-            className={`relative z-[1] flex items-center justify-center gap-1.5 min-h-[32px] px-2.5 rounded-[var(--r-pill)] text-[13px] cursor-pointer whitespace-nowrap transition-colors duration-[var(--d1)] [transition-timing-function:var(--ease-std)] disabled:cursor-not-allowed ${
-              selected ? 'text-[var(--fg)] font-semibold' : 'text-[var(--fg-3)] font-medium hover:text-[var(--fg)]'
+            onClick={() => !disabled && onChange(item.key)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
+            className={`relative z-10 inline-flex items-center justify-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-[9px] text-[13px] font-semibold transition-colors duration-150 ${
+              disabled ? 'cursor-not-allowed' : 'cursor-pointer'
+            } ${
+              selected
+                ? 'text-[var(--label-primary)]'
+                : 'text-[var(--label-secondary)] hover:text-[var(--label-primary)]'
             }`}
           >
-            {it.icon}
-            <span className={labelClass}>{it.label}</span>
+            {item.icon}
+            <span className={`truncate ${labelVis}`}>{item.label}</span>
           </button>
         );
       })}
@@ -200,130 +300,178 @@ export const SegmentedControl: FC<SegmentedControlProps> = ({
   );
 };
 
-/* ============================== Chip ============================== */
+/* ============================== Badge & Chip ============================== */
 
-interface ChipProps {
-  tone?: 'neutral' | 'brand';
+export type BadgeTone =
+  | 'neutral'
+  | 'brand'
+  | 'accent'
+  | 'expense'
+  | 'income'
+  | 'transfer'
+  | 'repay'
+  | 'warning';
+
+export interface BadgeProps {
+  tone?: BadgeTone;
   className?: string;
   children: ReactNode;
 }
 
-export const Chip: FC<ChipProps> = ({ tone = 'neutral', className = '', children }) => (
+const BADGE_TONE: Record<BadgeTone, string> = {
+  neutral: 'bg-[var(--bg-fill)] text-[var(--label-secondary)]',
+  brand: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+  accent: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+  expense: 'bg-[var(--tone-expense-soft)] text-[var(--tone-expense)]',
+  income: 'bg-[var(--tone-income-soft)] text-[var(--tone-income)]',
+  transfer: 'bg-[var(--tone-transfer-soft)] text-[var(--tone-transfer)]',
+  repay: 'bg-[var(--tone-repay-soft)] text-[var(--tone-repay)]',
+  warning: 'bg-[var(--tone-warning-soft)] text-[var(--tone-warning)]',
+};
+
+export const Badge: FC<BadgeProps> = ({ tone = 'neutral', className = '', children }) => (
   <span
-    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-pill)] text-[11.5px] font-semibold ${
-      tone === 'brand'
-        ? 'bg-[var(--brand-soft)] border border-[var(--brand-line)] text-[var(--brand-text)]'
-        : 'bg-[var(--surface-sunken)] border border-[var(--line)] text-[var(--fg-2)]'
-    } ${className}`}
+    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-semibold leading-4 ${BADGE_TONE[tone]} ${className}`}
   >
     {children}
   </span>
 );
 
-/* ============================== Amount ============================== */
+export const Chip = Badge;
 
-type AmountSize = 'hero' | 'lg' | 'md' | 'sm';
+/* ============================== AmountText (+ Amount alias) ============================== */
+
+export type AmountSize = 'hero' | 'lg' | 'md' | 'sm';
 
 const AMOUNT_SIZE: Record<AmountSize, string> = {
-  hero: 'text-[34px] min-[720px]:text-[40px] font-[680] tracking-[-.028em]',
-  lg: 'text-[19px] font-semibold tracking-[-.02em]',
-  md: 'text-[15px] font-semibold',
-  sm: 'text-[12.5px] font-semibold',
+  hero: 'text-[34px] sm:text-[40px] font-bold tracking-[-0.03em] leading-none',
+  lg: 'text-[20px] font-semibold tracking-[-0.02em]',
+  md: 'text-[15px] font-semibold tracking-[-0.01em]',
+  sm: 'text-[13px] font-semibold',
 };
 
-const AMOUNT_TONE: Record<AmountTone, string> = {
-  expense: 'text-[var(--expense-text)]',
-  income: 'text-[var(--income-text)]',
-  transfer: 'text-[var(--transfer-text)]',
-  repay: 'text-[var(--repay-text)]',
+const AMOUNT_TONE: Record<AmountTone | 'neutral', string> = {
+  expense: 'text-[var(--tone-expense)]',
+  income: 'text-[var(--tone-income)]',
+  transfer: 'text-[var(--tone-transfer)]',
+  repay: 'text-[var(--tone-repay)]',
+  neutral: 'text-[var(--label-primary)]',
 };
 
-interface AmountProps {
+export interface AmountTextProps {
   value: string;
-  tone?: AmountTone;
+  tone?: AmountTone | 'neutral';
   size?: AmountSize;
+  type?: string | null;
+  strikethrough?: boolean;
+  masked?: boolean;
+  className?: string;
+}
+
+export const AmountText: FC<AmountTextProps> = ({
+  value,
+  tone,
+  size = 'md',
+  type,
+  strikethrough = false,
+  masked = false,
+  className = '',
+}) => {
+  const resolvedTone = tone ?? resolveTone(type);
+  return (
+    <span
+      className={`tabular-nums ${AMOUNT_SIZE[size]} ${
+        strikethrough
+          ? 'line-through text-[var(--label-tertiary)]'
+          : AMOUNT_TONE[resolvedTone]
+      } ${className}`}
+    >
+      {masked ? '••••' : value}
+    </span>
+  );
+};
+
+export const Amount = AmountText;
+
+/* ============================== TypeTile ============================== */
+
+export interface TypeTileProps {
   type?: string | null;
   className?: string;
 }
 
-export const Amount: FC<AmountProps> = ({ value, tone, size = 'md', type, className = '' }) => {
-  const resolvedTone = tone ?? resolveTone(type);
-  return <span className={`num ${AMOUNT_SIZE[size]} ${AMOUNT_TONE[resolvedTone]} ${className}`}>{value}</span>;
-};
-
-/* ============================== TypeTile ============================== */
-
-interface TypeTileProps {
-  type?: string | null;
-}
-
-export const TypeTile: FC<TypeTileProps> = ({ type }) => {
+export const TypeTile: FC<TypeTileProps> = ({ type, className = '' }) => {
   const style: Record<AmountTone, string> = {
-    expense: 'bg-[var(--expense-soft)] text-[var(--expense-text)]',
-    income: 'bg-[var(--income-soft)] text-[var(--income-text)]',
-    transfer: 'bg-[var(--transfer-soft)] text-[var(--transfer-text)]',
-    repay: 'bg-[var(--repay-soft)] text-[var(--repay-text)]',
+    expense: 'bg-[var(--tone-expense-soft)] text-[var(--tone-expense)]',
+    income: 'bg-[var(--tone-income-soft)] text-[var(--tone-income)]',
+    transfer: 'bg-[var(--tone-transfer-soft)] text-[var(--tone-transfer)]',
+    repay: 'bg-[var(--tone-repay-soft)] text-[var(--tone-repay)]',
   };
   const tone = resolveTone(type);
   const icon =
     tone === 'expense' ? (
-      <ExpenseIcon size={16} />
+      <ExpenseIcon size={17} />
     ) : tone === 'income' ? (
-      <IncomeIcon size={16} />
+      <IncomeIcon size={17} />
     ) : tone === 'transfer' ? (
-      <TransferIcon size={16} />
+      <TransferIcon size={17} />
     ) : (
-      <RepaymentIcon size={16} />
+      <RepaymentIcon size={17} />
     );
+
   return (
     <div
-      aria-hidden
-      className={`w-8 h-8 rounded-[var(--r-sm)] flex items-center justify-center flex-shrink-0 ${style[tone]}`}
+      aria-hidden="true"
+      className={`w-9 h-9 rounded-[11px] flex items-center justify-center flex-shrink-0 ${style[tone]} ${className}`}
     >
       {icon}
     </div>
   );
 };
 
-/* ============================== Rail ============================== */
+/* ============================== ProgressRail (+ Rail alias) ============================== */
 
-interface RailProps {
+export interface ProgressRailProps {
   value: number;
   color: string;
   className?: string;
 }
 
-export const Rail: FC<RailProps> = ({ value, color, className = '' }) => (
+export const ProgressRail: FC<ProgressRailProps> = ({ value, color, className = '' }) => (
   <div
-    aria-hidden
-    className={`h-1 rounded-[var(--r-nano)] bg-[var(--surface-sunken)] overflow-hidden ${className}`}
+    aria-hidden="true"
+    className={`h-1.5 rounded-full bg-[var(--bg-fill)] overflow-hidden ${className}`}
   >
     <div
-      className="h-full rounded-[var(--r-nano)] transition-[width] duration-[var(--d3)] [transition-timing-function:var(--ease-out)]"
+      className="h-full rounded-full transition-[width] duration-300"
       style={{ width: `${Math.min(Math.max(value, 0), 100)}%`, background: color }}
     />
   </div>
 );
 
-/* ============================== Skeleton ============================== */
+export const Rail = ProgressRail;
+
+/* ============================== Skeleton & SkeletonList ============================== */
 
 export const Skeleton: FC<{ className?: string }> = ({ className = '' }) => (
-  <div aria-hidden className={`animate-pulse-soft bg-[var(--surface-sunken)] rounded-[var(--r-xs)] ${className}`} />
+  <div
+    aria-hidden="true"
+    className={`animate-pulse bg-[var(--bg-fill)] rounded-lg ${className}`}
+  />
 );
 
-/** Day-group skeleton mirroring the real stream structure */
 export const SkeletonList: FC<{ groups?: number }> = ({ groups = 2 }) => (
-  <div aria-hidden className="flex flex-col gap-4">
+  <div aria-hidden="true" className="flex flex-col gap-4">
     {Array.from({ length: groups }).map((_, g) => (
-      <div key={g} className="bg-[var(--surface)] border border-[var(--line)] rounded-[var(--r-lg)] shadow-[var(--e1)] overflow-hidden">
-        <div className="flex items-center justify-between px-3.5 py-[9px] bg-[var(--surface-sunken)] border-b border-[var(--line)]">
+      <GroupedCard key={g} className="overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-[var(--bg-surface-secondary)] border-b border-[var(--separator)]">
           <Skeleton className="h-3.5 w-24" />
           <Skeleton className="h-3 w-28" />
         </div>
-        <div>
+        <div className="divide-y divide-[var(--separator)]">
           {Array.from({ length: 3 }).map((_, r) => (
-            <div key={r} className="flex items-center gap-3 px-3.5 py-2.5">
-              <Skeleton className="w-8 h-8 rounded-[var(--r-sm)] flex-shrink-0" />
+            <div key={r} className="flex items-center gap-3 px-4 py-3">
+              <Skeleton className="w-9 h-9 rounded-[11px] flex-shrink-0" />
               <div className="flex-1 flex flex-col gap-1.5">
                 <Skeleton className="h-3.5 w-2/5" />
                 <Skeleton className="h-3 w-3/5" />
@@ -332,14 +480,14 @@ export const SkeletonList: FC<{ groups?: number }> = ({ groups = 2 }) => (
             </div>
           ))}
         </div>
-      </div>
+      </GroupedCard>
     ))}
   </div>
 );
 
-/* ============================== EmptyState ============================== */
+/* ============================== EmptyState & ErrorState ============================== */
 
-interface EmptyStateProps {
+export interface EmptyStateProps {
   icon?: ReactNode;
   title: string;
   subtitle?: string;
@@ -347,14 +495,16 @@ interface EmptyStateProps {
 }
 
 export const EmptyState: FC<EmptyStateProps> = ({ icon, title, subtitle, action }) => (
-  <div className="flex flex-col items-center text-center gap-1 px-4 py-14">
-    <div className="w-[52px] h-[52px] rounded-full bg-[var(--surface-sunken)] border border-[var(--line)] text-[var(--fg-muted)] flex items-center justify-center mb-2">
-      {icon}
-    </div>
-    <b className="text-sm font-semibold text-[var(--fg)]">{title}</b>
-    {subtitle && <span className="text-[12.5px] text-[var(--fg-3)]">{subtitle}</span>}
+  <div className="flex flex-col items-center text-center gap-1.5 px-4 py-14">
+    {icon && (
+      <div className="w-12 h-12 rounded-full bg-[var(--bg-fill)] text-[var(--label-tertiary)] flex items-center justify-center mb-1.5">
+        {icon}
+      </div>
+    )}
+    <p className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">{title}</p>
+    {subtitle && <p className="m-0 text-[13px] text-[var(--label-secondary)]">{subtitle}</p>}
     {action && (
-      <div className="mt-4">
+      <div className="mt-3">
         <Button variant="primary" size="md" onClick={action.onClick}>
           {action.label}
         </Button>
@@ -362,6 +512,185 @@ export const EmptyState: FC<EmptyStateProps> = ({ icon, title, subtitle, action 
     )}
   </div>
 );
+
+export interface ErrorStateProps {
+  title?: string;
+  message: string;
+  onRetry?: () => void;
+  retryLabel?: string;
+}
+
+export const ErrorState: FC<ErrorStateProps> = ({
+  title = '加载失败',
+  message,
+  onRetry,
+  retryLabel = '重试',
+}) => (
+  <div role="alert" className="flex flex-col items-center text-center gap-1.5 px-4 py-14">
+    <div className="w-12 h-12 rounded-full bg-[var(--tone-expense-soft)] text-[var(--tone-expense)] flex items-center justify-center mb-1.5">
+      <AlertIcon size={22} />
+    </div>
+    <p className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">{title}</p>
+    <p className="m-0 text-[13px] text-[var(--label-secondary)] max-w-xs">{message}</p>
+    {onRetry && (
+      <div className="mt-3">
+        <Button variant="tinted" size="md" onClick={onRetry}>
+          {retryLabel}
+        </Button>
+      </div>
+    )}
+  </div>
+);
+
+/* ============================== SheetDialog ============================== */
+
+export interface SheetDialogProps {
+  open: boolean;
+  onClose: () => void;
+  title?: string;
+  variant?: 'dialog' | 'drawer';
+  locked?: boolean;
+  headerRight?: ReactNode;
+  footer?: ReactNode;
+  className?: string;
+  ariaLabel?: string;
+  children: ReactNode;
+}
+
+export const SheetDialog: FC<SheetDialogProps> = ({
+  open,
+  onClose,
+  title,
+  variant = 'dialog',
+  locked = false,
+  headerRight,
+  footer,
+  className = '',
+  ariaLabel,
+  children,
+}) => {
+  const id = useId();
+  const titleId = `${id}-title`;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragStartYRef = useRef<number | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+
+  useOverlayRegistration({
+    id: `sheet-${id}`,
+    active: open,
+    locked,
+    onDismiss: onClose,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const prevActive = document.activeElement as HTMLElement | null;
+    const unlock = lockBodyScroll();
+    const raf = requestAnimationFrame(() => focusFirstElement(panelRef.current));
+    return () => {
+      cancelAnimationFrame(raf);
+      unlock();
+      if (prevActive && prevActive.isConnected) {
+        prevActive.focus();
+      }
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (locked) return;
+    dragStartYRef.current = e.clientY;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartYRef.current === null || locked) return;
+    const delta = Math.max(0, e.clientY - dragStartYRef.current);
+    setDragOffsetY(delta);
+  };
+
+  const handleDragEnd = () => {
+    if (dragStartYRef.current === null) return;
+    const shouldClose = dragOffsetY > 72 && !locked;
+    dragStartYRef.current = null;
+    setDragOffsetY(0);
+    if (shouldClose) onClose();
+  };
+
+  const isDrawer = variant === 'drawer';
+
+  return createPortal(
+    <div
+      className={`fixed inset-0 z-[1200] flex ${
+        isDrawer
+          ? 'items-end lg:items-stretch lg:justify-end'
+          : 'items-end lg:items-center lg:justify-center lg:p-6'
+      }`}
+    >
+      <div
+        aria-hidden="true"
+        onClick={() => !locked && onClose()}
+        className="fixed inset-0 bg-[var(--scrim)] animate-fade-in"
+      />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-label={!title ? ariaLabel : undefined}
+        tabIndex={-1}
+        style={{
+          transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
+          paddingBottom: 'calc(var(--safe-bottom) + var(--kb-inset))',
+        }}
+        className={`relative z-10 w-full flex flex-col bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated)] overflow-hidden outline-none ${
+          isDrawer
+            ? 'max-h-[92dvh] rounded-t-[24px] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[440px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:animate-slide-right'
+            : 'max-h-[92dvh] rounded-t-[24px] animate-slide-up lg:max-w-[480px] lg:rounded-[20px] lg:animate-scale-in'
+        } ${className}`}
+      >
+        {/* Mobile swipe grabber */}
+        <div
+          aria-hidden="true"
+          onPointerDown={handleDragStart}
+          onPointerMove={handleDragMove}
+          onPointerUp={handleDragEnd}
+          onPointerCancel={handleDragEnd}
+          className="lg:hidden flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing flex-shrink-0"
+        >
+          <span className="w-9 h-1 rounded-full bg-[var(--separator)]" />
+        </div>
+
+        {(title || headerRight) && (
+          <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-[var(--separator)] flex-shrink-0">
+            <h2
+              id={titleId}
+              className="m-0 text-[17px] font-semibold text-[var(--label-primary)] truncate"
+            >
+              {title}
+            </h2>
+            <div className="flex items-center gap-1 flex-shrink-0">
+              {headerRight}
+              <IconButton label="关闭" disabled={locked} onClick={onClose}>
+                <CloseIcon size={18} />
+              </IconButton>
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">{children}</div>
+
+        {footer && (
+          <div className="px-5 py-3 border-t border-[var(--separator)] bg-[var(--bg-elevated)] flex-shrink-0">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+};
 
 /* ============================== ConfirmDialog ============================== */
 
@@ -385,64 +714,89 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
   detail,
   confirmLabel = '确认',
   cancelLabel = '取消',
-  tone = 'neutral',
+  tone = 'danger',
   loading = false,
   onConfirm,
   onCancel,
 }) => {
+  const id = useId();
+  const titleId = `${id}-title`;
+  const descId = `${id}-desc`;
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const triggerRef = useRef<HTMLElement | null>(null);
 
-  // Focus only on open transitions — re-focusing on every render would steal typing focus;
-  // Restore focus to trigger element on close if still connected to DOM
-  useEffect(() => {
-    if (open) {
-      triggerRef.current = document.activeElement as HTMLElement | null;
-      cancelRef.current?.focus();
-    } else {
-      if (triggerRef.current && triggerRef.current.isConnected) {
-        triggerRef.current.focus();
-      }
-      triggerRef.current = null;
-    }
-  }, [open]);
+  useOverlayRegistration({
+    id: `confirm-${id}`,
+    active: open,
+    locked: loading,
+    onDismiss: onCancel,
+  });
 
   useEffect(() => {
     if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+    const prevActive = document.activeElement as HTMLElement | null;
+    const unlock = lockBodyScroll();
+    const raf = requestAnimationFrame(() => cancelRef.current?.focus());
+    return () => {
+      cancelAnimationFrame(raf);
+      unlock();
+      if (prevActive && prevActive.isConnected) {
+        prevActive.focus();
+      }
     };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onCancel]);
+  }, [open]);
 
   if (!open) return null;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[1200] bg-[var(--overlay)] backdrop-blur-[4px] flex items-center justify-center p-3 animate-fade"
-      onClick={onCancel}
-    >
+    <div className="fixed inset-0 z-[1400] flex items-center justify-center p-5">
+      <div
+        aria-hidden="true"
+        onClick={() => !loading && onCancel()}
+        className="fixed inset-0 bg-[var(--scrim)] animate-fade-in"
+      />
       <div
         role="alertdialog"
         aria-modal="true"
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[400px] bg-[var(--surface)] border border-[var(--line)] rounded-[var(--r-xl)] shadow-[var(--e4),inset_0_1px_0_var(--highlight-top)] animate-pop"
+        aria-labelledby={titleId}
+        aria-describedby={description || detail ? descId : undefined}
+        className="relative z-10 w-full max-w-[340px] rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated)] p-5 animate-scale-in"
       >
-        <div className="px-[18px] py-3.5 border-b border-[var(--line)] flex items-center">
-          <b className="text-[15px] font-semibold text-[var(--fg)]">{title}</b>
-        </div>
-        <div className="px-[18px] py-4 flex flex-col gap-1.5">
-          {description && <div className="text-[13.5px] leading-relaxed text-[var(--fg)]">{description}</div>}
-          {detail && <div className="text-[12.5px] text-[var(--fg-3)]">{detail}</div>}
-        </div>
-        <div className="px-[18px] py-3 border-t border-[var(--line)] flex justify-end gap-2">
-          <Button variant="ghost" size="md" onClick={onCancel} disabled={loading} ref={cancelRef}>
+        <h3 id={titleId} className="m-0 text-[17px] font-semibold text-[var(--label-primary)]">
+          {title}
+        </h3>
+        {(description || detail) && (
+          <div id={descId} className="mt-2 flex flex-col gap-1.5">
+            {description && (
+              <p className="m-0 text-[14px] text-[var(--label-secondary)] leading-relaxed">
+                {description}
+              </p>
+            )}
+            {detail && (
+              <p className="m-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-secondary)] text-[13px] text-[var(--label-primary)] break-all">
+                {detail}
+              </p>
+            )}
+          </div>
+        )}
+        <div className="mt-5 flex items-center justify-end gap-2.5">
+          <Button
+            ref={cancelRef}
+            variant="secondary"
+            size="md"
+            disabled={loading}
+            onClick={onCancel}
+            className="flex-1"
+          >
             {cancelLabel}
           </Button>
-          <Button variant={tone === 'danger' ? 'danger' : 'primary'} size="md" onClick={onConfirm} disabled={loading}>
-            {loading ? '处理中…' : confirmLabel}
+          <Button
+            variant={tone === 'danger' ? 'destructive' : 'primary'}
+            size="md"
+            loading={loading}
+            onClick={onConfirm}
+            className="flex-1"
+          >
+            {confirmLabel}
           </Button>
         </div>
       </div>
@@ -462,7 +816,7 @@ export type OverflowMenuItem =
     }
   | 'divider';
 
-interface OverflowMenuProps {
+export interface OverflowMenuProps {
   label: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -477,116 +831,206 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
   items,
   className = '',
 }) => {
+  const id = useId();
   const containerRef = useRef<HTMLDivElement>(null);
-  const firstItemRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [openUpward, setOpenUpward] = useState(false);
+
+  useOverlayRegistration({
+    id: `menu-${id}`,
+    active: open,
+    locked: false,
+    onDismiss: () => {
+      onOpenChange(false);
+      triggerRef.current?.focus();
+    },
+  });
 
   useEffect(() => {
     if (!open) return;
+    if (triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect();
+      const estimatedHeight = items.length * 40 + 16;
+      setOpenUpward(window.innerHeight - rect.bottom < estimatedHeight && rect.top > estimatedHeight);
+    }
+    const raf = requestAnimationFrame(() => {
+      const first = menuRef.current?.querySelector<HTMLButtonElement>(
+        'button[role="menuitem"]:not([disabled])'
+      );
+      first?.focus();
+    });
 
-    const handlePointerDown = (e: PointerEvent) => {
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         onOpenChange(false);
       }
     };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+    };
+  }, [open, items.length, onOpenChange]);
 
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [open, onOpenChange]);
-
-  useEffect(() => {
-    if (open) {
-      firstItemRef.current?.focus();
-    }
-  }, [open]);
-
-  // Arrow/Home/End navigation among enabled items — role="menu" requires it.
-  // Escape stays out of the atom: the host's Esc arbitration chain owns it.
-  const enabledItems = () =>
-    Array.from(containerRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? []);
-
-  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
-    const nodes = enabledItems();
-    if (nodes.length === 0) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const buttons = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not([disabled])') ?? []
+    );
+    if (buttons.length === 0) return;
+    const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
-      const delta = e.key === 'ArrowDown' ? 1 : -1;
-      const idx = nodes.indexOf(document.activeElement as HTMLButtonElement);
-      const next = idx === -1 ? (delta > 0 ? 0 : nodes.length - 1) : (idx + delta + nodes.length) % nodes.length;
-      nodes[next].focus();
+      buttons[(currentIdx + 1) % buttons.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      buttons[(currentIdx - 1 + buttons.length) % buttons.length].focus();
     } else if (e.key === 'Home') {
       e.preventDefault();
-      nodes[0].focus();
+      buttons[0].focus();
     } else if (e.key === 'End') {
       e.preventDefault();
-      nodes[nodes.length - 1].focus();
+      buttons[buttons.length - 1].focus();
     }
   };
 
-  // ponytail: no viewport flip or Portal positioning; inside scrollable containers (e.g. drawer with overflow-y-auto), menu expands with scroll area and bottom items must be scrolled into view
   return (
-    <div ref={containerRef} onKeyDown={handleMenuKeyDown} className={`relative inline-block ${className}`}>
-      <button
-        type="button"
-        aria-label={`${label} 更多操作`}
-        aria-haspopup="menu"
-        aria-expanded={open}
+    <div ref={containerRef} className={`relative inline-flex ${className}`}>
+      <IconButton
+        ref={triggerRef}
+        label={label}
+        pressed={open}
         onClick={(e) => {
           e.stopPropagation();
           onOpenChange(!open);
         }}
-        className={`w-8 h-8 rounded-[var(--r-sm)] flex items-center justify-center flex-shrink-0 cursor-pointer transition-all duration-[var(--d1)] active:scale-[.94] ${
-          open
-            ? 'bg-[var(--surface-sunken)] text-[var(--fg)]'
-            : 'text-[var(--fg-3)] hover:text-[var(--fg)] hover:bg-[var(--surface-sunken)]'
-        }`}
       >
-        <MoreHorizontalIcon size={16} />
-      </button>
+        <MoreHorizontalIcon size={18} />
+      </IconButton>
 
       {open && (
         <div
+          ref={menuRef}
           role="menu"
-          aria-label={`${label} 操作菜单`}
+          aria-label={label}
+          onKeyDown={handleMenuKeyDown}
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 top-full mt-1 z-[50] min-w-[140px] p-1 bg-[var(--surface)] border border-[var(--line)] rounded-[var(--r-md)] shadow-[var(--e4)] animate-pop"
+          className={`absolute right-0 z-[1100] min-w-[160px] py-1.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated)] animate-scale-in ${
+            openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          }`}
         >
-          {(() => {
-            let hasFocusedFirst = false;
-            return items.map((item, idx) => {
-              if (item === 'divider') {
-                return <hr key={`div-${idx}`} className="border-0 h-px bg-[var(--line)] my-1 mx-0.5" />;
-              }
-
-              const isFirstAvailable = !item.disabled && !hasFocusedFirst;
-              if (isFirstAvailable) {
-                hasFocusedFirst = true;
-              }
-
-              return (
-                <button
-                  key={`${item.label}-${idx}`}
-                  ref={isFirstAvailable ? firstItemRef : undefined}
-                  role="menuitem"
-                  type="button"
-                  disabled={item.disabled}
-                  onClick={() => {
-                    onOpenChange(false);
-                    item.onSelect();
-                  }}
-                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--r-sm)] text-[13px] text-left cursor-pointer transition-colors disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent ${
-                    item.tone === 'danger'
-                      ? 'text-[var(--expense-text)] hover:bg-[var(--expense-soft)]'
-                      : 'text-[var(--fg)] hover:bg-[var(--surface-hover)]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            });
-          })()}
+          {items.map((item, idx) =>
+            item === 'divider' ? (
+              <div key={`div-${idx}`} role="separator" className="my-1 h-px bg-[var(--separator)]" />
+            ) : (
+              <button
+                key={item.label}
+                type="button"
+                role="menuitem"
+                disabled={item.disabled}
+                onClick={() => {
+                  onOpenChange(false);
+                  item.onSelect();
+                }}
+                className={`w-full px-3.5 py-2.5 text-left text-[14px] font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  item.tone === 'danger'
+                    ? 'text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)]'
+                    : 'text-[var(--label-primary)] hover:bg-[var(--bg-fill)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            )
+          )}
         </div>
       )}
     </div>
   );
 };
 
+/* ============================== PickerSheet ============================== */
+
+export interface PickerOption<T extends string | number = string | number> {
+  value: T;
+  label: string;
+  subtitle?: string;
+  disabled?: boolean;
+}
+
+export interface PickerSheetProps<T extends string | number = string | number> {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  options: PickerOption<T>[];
+  value: T | null | undefined;
+  onSelect: (value: T) => void;
+  emptyLabel?: string;
+  footer?: ReactNode;
+}
+
+export function PickerSheet<T extends string | number = string | number>({
+  open,
+  onClose,
+  title,
+  options,
+  value,
+  onSelect,
+  emptyLabel = '暂无可选项',
+  footer,
+}: PickerSheetProps<T>) {
+  return (
+    <SheetDialog open={open} onClose={onClose} title={title} variant="dialog" footer={footer}>
+      {options.length === 0 ? (
+        <div className="px-5 py-10 text-center text-[14px] text-[var(--label-secondary)]">
+          {emptyLabel}
+        </div>
+      ) : (
+        <div role="listbox" aria-label={title} className="divide-y divide-[var(--separator)]">
+          {options.map((opt) => {
+            const selected = opt.value === value;
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                disabled={opt.disabled}
+                onClick={() => {
+                  onSelect(opt.value);
+                  onClose();
+                }}
+                className={`w-full min-h-[48px] px-5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  selected ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--bg-fill)]'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={`text-[15px] truncate ${
+                      selected
+                        ? 'font-semibold text-[var(--accent)]'
+                        : 'font-medium text-[var(--label-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </div>
+                  {opt.subtitle && (
+                    <div className="text-[12.5px] text-[var(--label-secondary)] truncate mt-0.5">
+                      {opt.subtitle}
+                    </div>
+                  )}
+                </div>
+                {selected && (
+                  <span className="text-[var(--accent)] flex-shrink-0">
+                    <CheckIcon size={18} />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </SheetDialog>
+  );
+}

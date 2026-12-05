@@ -13,6 +13,8 @@ data/
 temp/
 web/node_modules/
 web/dist/
+web/android/
+web/.capacitor/
 app/
 .pub-cache/
 .DS_Store

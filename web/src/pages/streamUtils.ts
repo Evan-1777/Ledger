@@ -1,3 +1,5 @@
+import type { Category, PaymentMethod, Transaction, TransactionQuery } from '../lib/api';
+
 export const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
 export interface DayInfo {
@@ -107,6 +109,104 @@ export function buildMetaParts(item: MetaItemInput): string[] {
 
 export function isRefunded(item: { refunded_at?: string | null }): boolean {
   return Boolean(item.refunded_at);
+}
+
+export function toLocalDateKey(isoStr: string): string {
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export interface TransactionDayGroup {
+  dateKey: string;
+  dayInfo: DayInfo;
+  items: Transaction[];
+  expenseTotal: number;
+  incomeTotal: number;
+}
+
+export function groupTransactionsByDay(
+  transactions: Transaction[],
+  excludedCategoryIds: ReadonlySet<number> = new Set(),
+  baseDate: Date = new Date()
+): TransactionDayGroup[] {
+  const groups = new Map<string, TransactionDayGroup>();
+
+  for (const tx of transactions) {
+    const key = toLocalDateKey(tx.transacted_at);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        dateKey: key,
+        dayInfo: getDayInfo(key, baseDate),
+        items: [],
+        expenseTotal: 0,
+        incomeTotal: 0,
+      };
+      groups.set(key, group);
+    }
+    group.items.push(tx);
+
+    if (isRefunded(tx) || excludedCategoryIds.has(tx.category_id)) {
+      continue;
+    }
+    const absAmount = Math.abs(tx.amount);
+    if (tx.type === 'expense') {
+      group.expenseTotal = Math.round((group.expenseTotal + absAmount) * 100) / 100;
+    } else if (tx.type === 'income') {
+      group.incomeTotal = Math.round((group.incomeTotal + absAmount) * 100) / 100;
+    }
+  }
+
+  return Array.from(groups.values());
+}
+
+export function isUnfilteredQuery(query: TransactionQuery): boolean {
+  return (
+    (!query.type || query.type === 'all') &&
+    !query.categoryId &&
+    !query.tagId &&
+    !query.paymentMethodId &&
+    !(query.q && query.q.trim().length > 0)
+  );
+}
+
+const TYPE_LABELS: Record<string, string> = {
+  expense: '支出',
+  income: '收入',
+  transfer: '转账',
+  repayment: '还款',
+};
+
+export function buildQuerySummary(
+  query: TransactionQuery,
+  categories: Category[],
+  paymentMethods: PaymentMethod[]
+): string[] {
+  const parts: string[] = [];
+  if (query.type && query.type !== 'all') {
+    parts.push(TYPE_LABELS[query.type] ?? query.type);
+  }
+  if (query.categoryId) {
+    const cat = categories.find((c) => c.id === query.categoryId);
+    if (cat) {
+      parts.push(cat.name);
+      if (query.tagId) {
+        const tag = cat.tags.find((t) => t.id === query.tagId);
+        if (tag) parts.push(tag.name);
+      }
+    }
+  }
+  if (query.paymentMethodId) {
+    const pm = paymentMethods.find((p) => p.id === query.paymentMethodId);
+    if (pm) parts.push(pm.name);
+  }
+  const keyword = query.q?.trim();
+  if (keyword) {
+    parts.push(`搜索「${keyword}」`);
+  }
+  return parts;
 }
 
 export { formatAmount } from '../lib/format.ts';
