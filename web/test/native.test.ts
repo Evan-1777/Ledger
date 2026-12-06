@@ -22,6 +22,10 @@ import {
   writeSnapshot,
 } from '../src/lib/cache';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Keyboard } from '@capacitor/keyboard';
+import { computeResidualKeyboardInset, lifecycle } from '../src/native/lifecycle';
+
+const keyboardListeners = new Map<string, (info?: { keyboardHeight: number }) => void>();
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
@@ -30,6 +34,34 @@ vi.mock('@capacitor/core', () => ({
   CapacitorHttp: {
     request: vi.fn(),
   },
+}));
+
+vi.mock('@capacitor/keyboard', () => ({
+  Keyboard: {
+    addListener: vi.fn(async (eventName: string, cb: (info?: { keyboardHeight: number }) => void) => {
+      keyboardListeners.set(eventName, cb);
+      return {
+        remove: vi.fn(async () => {
+          keyboardListeners.delete(eventName);
+        }),
+      };
+    }),
+  },
+}));
+
+vi.mock('@capacitor/app', () => ({
+  App: {
+    addListener: vi.fn(async () => ({ remove: vi.fn(async () => {}) })),
+    exitApp: vi.fn(),
+  },
+}));
+
+vi.mock('@capacitor/status-bar', () => ({
+  StatusBar: {
+    setStyle: vi.fn(async () => {}),
+    setBackgroundColor: vi.fn(async () => {}),
+  },
+  Style: { Dark: 'DARK', Light: 'LIGHT' },
 }));
 
 describe('native/serverUrl policy', () => {
@@ -234,5 +266,153 @@ describe('lib/cache cold-start snapshot envelopes', () => {
     expect(all.config).toEqual({ categories: [], paymentMethods: [] });
     expect(all.transactions).toEqual([]);
     expect(all.stats).toBeNull();
+  });
+});
+
+describe('native/lifecycle keyboard inset reconciliation & baseline protection', () => {
+  const originalInnerHeight = window.innerHeight;
+  const originalInnerWidth = window.innerWidth;
+  const originalVisualViewport = window.visualViewport;
+
+  let vvHeight = 840;
+  let vvOffsetTop = 0;
+  const vvListeners = new Map<string, Set<() => void>>();
+
+  const setViewport = (innerH: number, nextVvH = innerH, innerW = 390) => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: innerH });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: innerW });
+    vvHeight = nextVvH;
+    vvOffsetTop = 0;
+  };
+
+  const emitVv = (type: 'resize' | 'scroll') => {
+    vvListeners.get(type)?.forEach((fn) => fn());
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    keyboardListeners.clear();
+    vvListeners.clear();
+    setViewport(840, 840, 390);
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      writable: true,
+      value: {
+        get height() {
+          return vvHeight;
+        },
+        get offsetTop() {
+          return vvOffsetTop;
+        },
+        addEventListener: (type: string, cb: () => void) => {
+          if (!vvListeners.has(type)) vvListeners.set(type, new Set());
+          vvListeners.get(type)!.add(cb);
+        },
+        removeEventListener: (type: string, cb: () => void) => {
+          vvListeners.get(type)?.delete(cb);
+        },
+      },
+    });
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    vi.mocked(Keyboard.addListener).mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: originalInnerHeight });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, writable: true, value: originalVisualViewport });
+    document.documentElement.style.removeProperty('--kb-inset');
+    delete document.documentElement.dataset.keyboardOpen;
+  });
+
+  test('computeResidualKeyboardInset subtracts window shrink from native keyboard height', () => {
+    expect(
+      computeResidualKeyboardInset({
+        baselineHeight: 840,
+        currentInnerHeight: 500,
+        visualViewportDiff: 0,
+        nativeKeyboardHeight: 340,
+      })
+    ).toBe(0);
+
+    expect(
+      computeResidualKeyboardInset({
+        baselineHeight: 840,
+        currentInnerHeight: 840,
+        visualViewportDiff: 340,
+        nativeKeyboardHeight: 340,
+      })
+    ).toBe(340);
+  });
+
+  test('adjustResize keeps data-keyboard-open="true" across vv/window resize and corrects early native event', async () => {
+    const unbind = lifecycle.bindKeyboardInset();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Native show arrives before window shrinks -> initial residual 340px
+    keyboardListeners.get('keyboardDidShow')?.({ keyboardHeight: 340 });
+    vi.advanceTimersByTime(20);
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('340px');
+    expect(document.documentElement.dataset.keyboardOpen).toBe('true');
+
+    // Window shrinks under adjustResize -> window.resize reconciles residual back to 0px while staying open
+    setViewport(500, 500);
+    window.dispatchEvent(new Event('resize'));
+    emitVv('resize');
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+    expect(document.documentElement.dataset.keyboardOpen).toBe('true');
+
+    unbind();
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+    expect(document.documentElement.dataset.keyboardOpen).toBeUndefined();
+  });
+
+  test('keyboardWillHide while still shrunk does not pollute baselineInnerHeight across cycles', async () => {
+    const unbind = lifecycle.bindKeyboardInset();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    setViewport(500, 500);
+    keyboardListeners.get('keyboardDidShow')?.({ keyboardHeight: 340 });
+    vi.advanceTimersByTime(20);
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+
+    // keyboardWillHide fires while window.innerHeight is still 500
+    expect(keyboardListeners.has('keyboardWillHide')).toBe(true);
+    keyboardListeners.get('keyboardWillHide')?.();
+    expect(document.documentElement.dataset.keyboardOpen).toBe('false');
+
+    // Viewport restores to 840 then keyboardDidHide runs
+    setViewport(840, 840);
+    keyboardListeners.get('keyboardDidHide')?.();
+    vi.advanceTimersByTime(20);
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+    expect(document.documentElement.dataset.keyboardOpen).toBe('false');
+
+    // Second open still remembers 840 baseline -> residual stays 0px
+    setViewport(500, 500);
+    keyboardListeners.get('keyboardDidShow')?.({ keyboardHeight: 340 });
+    vi.advanceTimersByTime(20);
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+    expect(document.documentElement.dataset.keyboardOpen).toBe('true');
+
+    unbind();
+  });
+
+  test('non-resizing visualViewport applies diff and clears to 0px on close', () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    const unbind = lifecycle.bindKeyboardInset();
+
+    setViewport(840, 500);
+    emitVv('resize');
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('340px');
+    expect(document.documentElement.dataset.keyboardOpen).toBe('true');
+
+    setViewport(840, 840);
+    emitVv('resize');
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+    expect(document.documentElement.dataset.keyboardOpen).toBe('false');
+
+    unbind();
   });
 });

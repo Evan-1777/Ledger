@@ -97,7 +97,7 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
                   setUrlInput(e.target.value);
                   if (loginError) clearLoginError();
                 }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface-secondary)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface-secondary)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
               />
             </div>
           )}
@@ -121,7 +121,7 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
                   setPassword(e.target.value);
                   if (loginError) clearLoginError();
                 }}
-                className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl bg-[var(--bg-surface-secondary)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)]"
+                className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl bg-[var(--bg-surface-secondary)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
               />
               <div className="absolute right-1">
                 <IconButton

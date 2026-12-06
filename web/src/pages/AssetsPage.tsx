@@ -95,7 +95,7 @@ export const AssetsPage: FC = () => {
   return (
     <div className="space-y-4">
       {/* Net Assets Hero */}
-      <GroupedCard className="p-5 space-y-4">
+      <GroupedCard variant="hero" className="p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-[12.5px] font-medium text-[var(--label-secondary)]">净资产</div>
@@ -236,7 +236,7 @@ export const AssetsPage: FC = () => {
                           {isNegative && <Badge tone="expense">透支</Badge>}
                         </div>
                         <div className="text-[12px] text-[var(--label-tertiary)] tabular-nums">
-                          {isPositive ? `占比 ${formatPercent(ch.share)}` : '不计入正余额分布'}
+                          {isPositive ? `占比 ${formatPercent(ch.share)}` : isNegative ? '负余额' : '余额为零'}
                         </div>
                       </div>
                     </div>

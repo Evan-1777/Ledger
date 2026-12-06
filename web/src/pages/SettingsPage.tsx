@@ -14,6 +14,7 @@ import {
   Button,
   ConfirmDialog,
   ErrorState,
+  FilterChip,
   GroupedCard,
   IconButton,
   OverflowMenu,
@@ -311,19 +312,24 @@ export const SettingsPage: FC = () => {
         <div className="space-y-4">
           {/* Expense / Income sub-switch + inline add */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <SegmentedControl
-              items={[
-                { key: 'expense', label: '支出分类' },
-                { key: 'income', label: '收入分类' },
-              ]}
-              value={catType}
-              onChange={(k) => {
-                setCatType(k as 'expense' | 'income');
-                setEditingCatId(null);
-              }}
-              ariaLabel="分类类型"
-              className="w-full sm:w-auto"
-            />
+            <div role="group" aria-label="分类类型" className="flex items-center gap-2">
+              <FilterChip
+                label="支出分类"
+                active={catType === 'expense'}
+                onClick={() => {
+                  setCatType('expense');
+                  setEditingCatId(null);
+                }}
+              />
+              <FilterChip
+                label="收入分类"
+                active={catType === 'income'}
+                onClick={() => {
+                  setCatType('income');
+                  setEditingCatId(null);
+                }}
+              />
+            </div>
 
             <form
               onSubmit={(e) => void handleAddCategory(e)}
@@ -335,7 +341,7 @@ export const SettingsPage: FC = () => {
                 onChange={(e) => setNewCatName(e.target.value)}
                 placeholder={`新增${catType === 'income' ? '收入' : '支出'}分类`}
                 aria-label="新增分类名称"
-                className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)]"
+                className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
               />
               <Button
                 type="submit"
@@ -365,7 +371,7 @@ export const SettingsPage: FC = () => {
                     onClick={() => {
                       if (!isEditing) setDrawerCategoryId(cat.id);
                     }}
-                    className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-fill)] cursor-pointer"
+                    className="flex items-center justify-between gap-3 px-4 py-3 first:rounded-t-2xl last:rounded-b-2xl transition-colors hover:bg-[var(--bg-fill)] cursor-pointer"
                   >
                     {isEditing ? (
                       <div
@@ -387,7 +393,7 @@ export const SettingsPage: FC = () => {
                               setEditingCatId(null);
                             }
                           }}
-                          className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg-grouped)] border border-[var(--accent)] text-[14.5px] text-[var(--label-primary)] outline-none"
+                          className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg-grouped)] border border-[var(--accent)] text-[14.5px] text-[var(--label-primary)] outline-none focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
                         />
                         <IconButton
                           label="保存重命名"
@@ -641,8 +647,8 @@ const ChannelPanel: FC<ChannelPanelProps> = ({
   onEdit,
   onDelete,
 }) => (
-  <GroupedCard className="overflow-hidden">
-    <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--separator)]">
+  <GroupedCard>
+    <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--separator)] rounded-t-2xl">
       <div className="flex items-baseline gap-2">
         <h2 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">{title}</h2>
         <span className="text-[12px] text-[var(--label-tertiary)]">{items.length} 个</span>
@@ -660,7 +666,7 @@ const ChannelPanel: FC<ChannelPanelProps> = ({
     ) : (
       <div className="divide-y divide-[var(--separator)]">
         {items.map((ch) => (
-          <div key={ch.id} className="flex items-center justify-between gap-3 px-4 py-3">
+          <div key={ch.id} className="flex items-center justify-between gap-3 px-4 py-3 last:rounded-b-2xl">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
                 {ch.name}
@@ -789,7 +795,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
               onChange={(e) => setNewTagName(e.target.value)}
               placeholder="新增细分标签"
               aria-label="新增细分标签"
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)]"
+              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
             />
             <Button
               type="submit"
@@ -807,7 +813,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
               暂无细分标签
             </div>
           ) : (
-            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] divide-y divide-[var(--separator)] overflow-hidden">
+            <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--separator)] divide-y divide-[var(--separator)] overflow-hidden">
               {category.tags.map((tag) => {
                 const isEditing = editingTagId === tag.id;
                 return (
@@ -832,7 +838,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
                               setEditingTagId(null);
                             }
                           }}
-                          className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg-grouped)] border border-[var(--accent)] text-[14px] text-[var(--label-primary)] outline-none"
+                          className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg-grouped)] border border-[var(--accent)] text-[14px] text-[var(--label-primary)] outline-none focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
                         />
                         <IconButton
                           label="保存标签名称"
@@ -974,16 +980,24 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
       title={isEdit ? '编辑渠道' : '新增渠道'}
       locked={submitting}
       footer={
-        <div className="flex items-center gap-2.5">
-          <Button type="button" variant="secondary" disabled={submitting} onClick={onClose}>
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            disabled={submitting}
+            onClick={onClose}
+            className="min-w-[100px]"
+          >
             取消
           </Button>
           <Button
             type="submit"
             form="channel-form"
             variant="primary"
-            fullWidth
+            size="lg"
             loading={submitting}
+            className="flex-1 min-w-0"
           >
             保存
           </Button>
@@ -1013,7 +1027,7 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
               setName(e.target.value);
               setError(null);
             }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)]"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
           />
         </div>
 
@@ -1049,7 +1063,7 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
               setInitialBalanceStr(e.target.value);
               setError(null);
             }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)]"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
           />
         </div>
 
@@ -1071,7 +1085,7 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
                 setCreditLimitStr(e.target.value);
                 setError(null);
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)]"
+              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
             />
           </div>
         )}
@@ -1173,7 +1187,7 @@ const NativeConnectionCard: FC<NativeConnectionCardProps> = ({
             }}
             placeholder="https://ledger.example.com"
             aria-label="服务器地址"
-            className="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)]"
+            className="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
           />
           {error && (
             <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">

@@ -63,10 +63,14 @@ export const GroupedCard: FC<GroupedCardProps> = ({
   className = '',
   children,
 }) => {
+  const shadow =
+    variant === 'plain'
+      ? 'shadow-[var(--shadow-card)]'
+      : 'shadow-[var(--shadow-card),inset_0_1px_0_var(--surface-highlight)]';
   const base =
     variant === 'hero'
-      ? 'bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] rounded-[20px]'
-      : 'bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] rounded-2xl';
+      ? `bg-[var(--bg-surface)] border border-[var(--separator)] ${shadow} rounded-[20px]`
+      : `bg-[var(--bg-surface)] border border-[var(--separator)] ${shadow} rounded-2xl`;
   return <div className={`${base} ${className}`}>{children}</div>;
 };
 
@@ -188,8 +192,14 @@ export const Button: FC<ButtonProps> = ({
     disabled={disabled || loading}
     aria-busy={loading || undefined}
     onClick={onClick}
-    className={`inline-flex items-center justify-center gap-1.5 font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all duration-150 ${fullWidth ? 'w-full' : ''} ${BUTTON_VARIANT[variant]} ${BUTTON_SIZE[size]} ${className}`}
+    className={`inline-flex items-center justify-center gap-1.5 font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all duration-150 ${fullWidth ? 'w-full min-w-0' : 'flex-shrink-0'} ${BUTTON_VARIANT[variant]} ${BUTTON_SIZE[size]} ${className}`}
   >
+    {loading && (
+      <span
+        aria-hidden="true"
+        className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin flex-shrink-0"
+      />
+    )}
     {children}
   </button>
 );
@@ -261,7 +271,7 @@ export const SegmentedControl: FC<SegmentedControlProps> = ({
       {items.length > 0 && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[9px] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] transition-transform duration-200"
+          className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[9px] bg-[var(--bg-segment-thumb)] shadow-[var(--shadow-segment)] transition-transform duration-200 ease-[var(--ease-spring)]"
           style={{
             width: `calc((100% - 6px) / ${items.length})`,
             transform: `translateX(${activeIdx * 100}%)`,
@@ -331,13 +341,42 @@ const BADGE_TONE: Record<BadgeTone, string> = {
 
 export const Badge: FC<BadgeProps> = ({ tone = 'neutral', className = '', children }) => (
   <span
-    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-semibold leading-4 ${BADGE_TONE[tone]} ${className}`}
+    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-semibold leading-4 whitespace-nowrap flex-shrink-0 ${BADGE_TONE[tone]} ${className}`}
   >
     {children}
   </span>
 );
 
 export const Chip = Badge;
+
+/* ============================== FilterChip ============================== */
+
+export interface FilterChipProps {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  className?: string;
+}
+
+export const FilterChip: FC<FilterChipProps> = ({
+  label,
+  active,
+  onClick,
+  className = '',
+}) => (
+  <button
+    type="button"
+    aria-pressed={active}
+    onClick={onClick}
+    className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-[13px] font-medium whitespace-nowrap border transition-all duration-150 cursor-pointer active:scale-[0.97] ${
+      active
+        ? 'bg-[var(--accent-fill)] text-white border-transparent shadow-[var(--shadow-card)]'
+        : 'bg-[var(--bg-fill)] text-[var(--label-primary)] border-transparent hover:bg-[var(--bg-fill-hover)]'
+    } ${className}`}
+  >
+    {label}
+  </button>
+);
 
 /* ============================== AmountText (+ Amount alias) ============================== */
 
@@ -434,20 +473,40 @@ export const TypeTile: FC<TypeTileProps> = ({ type, className = '' }) => {
 export interface ProgressRailProps {
   value: number;
   color: string;
+  secondaryColor?: string;
   className?: string;
 }
 
-export const ProgressRail: FC<ProgressRailProps> = ({ value, color, className = '' }) => (
-  <div
-    aria-hidden="true"
-    className={`h-1.5 rounded-full bg-[var(--bg-fill)] overflow-hidden ${className}`}
-  >
+export const ProgressRail: FC<ProgressRailProps> = ({
+  value,
+  color,
+  secondaryColor,
+  className = '',
+}) => {
+  const pct = Math.min(Math.max(value, 0), 100);
+  const showSecondary = Boolean(secondaryColor) && pct < 100;
+  return (
     <div
-      className="h-full rounded-full transition-[width] duration-300"
-      style={{ width: `${Math.min(Math.max(value, 0), 100)}%`, background: color }}
-    />
-  </div>
-);
+      aria-hidden="true"
+      className={`h-1.5 rounded-full bg-[var(--bg-fill)] overflow-hidden flex ${
+        pct > 0 && showSecondary ? 'gap-[2px]' : ''
+      } ${className}`}
+    >
+      {pct > 0 && (
+        <div
+          className="h-full rounded-full transition-[width] duration-300"
+          style={{ width: `${pct}%`, background: color }}
+        />
+      )}
+      {showSecondary && (
+        <div
+          className="h-full flex-1 rounded-full transition-all duration-300"
+          style={{ background: secondaryColor }}
+        />
+      )}
+    </div>
+  );
+};
 
 export const Rail = ProgressRail;
 
@@ -573,6 +632,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
   const titleId = `${id}-title`;
   const panelRef = useRef<HTMLDivElement>(null);
   const dragStartYRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
   useOverlayRegistration({
@@ -589,6 +649,10 @@ export const SheetDialog: FC<SheetDialogProps> = ({
     const raf = requestAnimationFrame(() => focusFirstElement(panelRef.current));
     return () => {
       cancelAnimationFrame(raf);
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
       unlock();
       if (prevActive && prevActive.isConnected) {
         prevActive.focus();
@@ -622,7 +686,8 @@ export const SheetDialog: FC<SheetDialogProps> = ({
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[1200] flex ${
+      style={{ bottom: 'var(--kb-inset)' }}
+      className={`fixed inset-x-0 top-0 z-[1200] flex ${
         isDrawer
           ? 'items-end lg:items-stretch lg:justify-end'
           : 'items-end lg:items-center lg:justify-center lg:p-6'
@@ -631,7 +696,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
       <div
         aria-hidden="true"
         onClick={() => !locked && onClose()}
-        className="fixed inset-0 bg-[var(--scrim)] animate-fade-in"
+        className="fixed inset-0 bg-[var(--scrim)] backdrop-blur-[2px] animate-fade-in"
       />
       <div
         ref={panelRef}
@@ -640,14 +705,24 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         aria-labelledby={title ? titleId : undefined}
         aria-label={!title ? ariaLabel : undefined}
         tabIndex={-1}
+        onFocusCapture={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (!target || !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+          if (focusTimerRef.current !== null) {
+            window.clearTimeout(focusTimerRef.current);
+          }
+          focusTimerRef.current = window.setTimeout(() => {
+            focusTimerRef.current = null;
+            target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+          }, 120);
+        }}
         style={{
           transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
-          paddingBottom: 'calc(var(--safe-bottom) + var(--kb-inset))',
         }}
-        className={`relative z-10 w-full flex flex-col bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated)] overflow-hidden outline-none ${
+        className={`sheet-surface relative z-10 w-full flex flex-col bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] overflow-hidden outline-none ${
           isDrawer
-            ? 'max-h-[92dvh] rounded-t-[24px] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[440px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:animate-slide-right'
-            : 'max-h-[92dvh] rounded-t-[24px] animate-slide-up lg:max-w-[480px] lg:rounded-[20px] lg:animate-scale-in'
+            ? 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[440px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:animate-slide-right'
+            : 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-[90dvh] lg:max-w-[480px] lg:rounded-[20px] lg:animate-scale-in'
         } ${className}`}
       >
         {/* Mobile swipe grabber */}
@@ -659,7 +734,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
           onPointerCancel={handleDragEnd}
           className="lg:hidden flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing flex-shrink-0"
         >
-          <span className="w-9 h-1 rounded-full bg-[var(--separator)]" />
+          <span className="w-9 h-1 rounded-full bg-[var(--label-tertiary)]/30" />
         </div>
 
         {(title || headerRight) && (
@@ -672,17 +747,32 @@ export const SheetDialog: FC<SheetDialogProps> = ({
             </h2>
             <div className="flex items-center gap-1 flex-shrink-0">
               {headerRight}
-              <IconButton label="关闭" disabled={locked} onClick={onClose}>
-                <CloseIcon size={18} />
+              <IconButton
+                label="关闭"
+                disabled={locked}
+                onClick={onClose}
+                className="hover:bg-transparent"
+              >
+                <span className="w-8 h-8 rounded-full bg-[var(--bg-fill)] hover:bg-[var(--bg-fill-hover)] inline-flex items-center justify-center transition-colors">
+                  <CloseIcon size={16} />
+                </span>
               </IconButton>
             </div>
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">{children}</div>
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+          style={!footer ? { paddingBottom: 'var(--sheet-safe-bottom)' } : undefined}
+        >
+          {children}
+        </div>
 
         {footer && (
-          <div className="px-5 py-3 border-t border-[var(--separator)] bg-[var(--bg-elevated)] flex-shrink-0">
+          <div
+            className="px-5 py-3 border-t border-[var(--separator)] bg-[var(--bg-elevated)] flex-shrink-0"
+            style={{ paddingBottom: 'calc(12px + var(--sheet-safe-bottom))' }}
+          >
             {footer}
           </div>
         )}
@@ -759,7 +849,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description || detail ? descId : undefined}
-        className="relative z-10 w-full max-w-[340px] rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated)] p-5 animate-scale-in"
+        className="relative z-10 w-full max-w-[340px] rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] p-5 animate-scale-in"
       >
         <h3 id={titleId} className="m-0 text-[17px] font-semibold text-[var(--label-primary)]">
           {title}
@@ -821,6 +911,7 @@ export interface OverflowMenuProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   items: OverflowMenuItem[];
+  size?: number;
   className?: string;
 }
 
@@ -829,6 +920,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
   open,
   onOpenChange,
   items,
+  size,
   className = '',
 }) => {
   const id = useId();
@@ -901,6 +993,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
       <IconButton
         ref={triggerRef}
         label={label}
+        size={size}
         pressed={open}
         onClick={(e) => {
           e.stopPropagation();
@@ -917,7 +1010,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
           aria-label={label}
           onKeyDown={handleMenuKeyDown}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute right-0 z-[1100] min-w-[160px] py-1.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated)] animate-scale-in ${
+          className={`absolute right-0 z-[1100] min-w-[160px] p-1.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] animate-scale-in ${
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >
@@ -934,7 +1027,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
                   onOpenChange(false);
                   item.onSelect();
                 }}
-                className={`w-full px-3.5 py-2.5 text-left text-[14px] font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`w-full rounded-xl px-3 py-2 text-left text-[14px] font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   item.tone === 'danger'
                     ? 'text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)]'
                     : 'text-[var(--label-primary)] hover:bg-[var(--bg-fill)]'

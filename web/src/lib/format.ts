@@ -54,6 +54,7 @@ export function resolveTone(type?: string | null): AmountTone {
     case 'transfer':
       return 'transfer';
     case 'repayment':
+    case 'repay':
       return 'repay';
     default:
       return 'expense';

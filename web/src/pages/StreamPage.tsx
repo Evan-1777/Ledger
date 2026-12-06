@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
 import { api } from '../lib/api';
 import type { Transaction, TransactionQuery } from '../lib/api';
-import { formatAmount, formatMoney, resolveTone } from '../lib/format';
+import { formatAmount, formatMoney } from '../lib/format';
 import {
   buildQuerySummary,
   formatTime,
@@ -19,6 +19,7 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  FilterChip,
   GroupedCard,
   IconButton,
   OverflowMenu,
@@ -147,10 +148,23 @@ export const StreamPage: FC = () => {
     setFilterOpen(false);
   };
 
+  const unfiltered = isUnfilteredQuery(transactionQuery);
+  const hasActiveFilterDimensions = Boolean(
+    (transactionQuery.type && transactionQuery.type !== 'all') ||
+      transactionQuery.categoryId ||
+      transactionQuery.tagId ||
+      transactionQuery.paymentMethodId
+  );
+  const hasDraftChanges =
+    draft.type !== 'all' || Boolean(draft.categoryId || draft.tagId || draft.paymentMethodId);
+  const canResetFilter = hasDraftChanges || hasActiveFilterDimensions;
+
   const resetFilterDraft = () => {
     setDraft({ type: 'all' });
-    setTransactionQuery(transactionQuery.q ? { q: transactionQuery.q } : {});
-    setFilterOpen(false);
+    if (hasActiveFilterDimensions) {
+      setTransactionQuery(transactionQuery.q ? { q: transactionQuery.q } : {});
+      setFilterOpen(false);
+    }
   };
 
   const clearAllFilters = () => {
@@ -170,14 +184,6 @@ export const StreamPage: FC = () => {
   const dayGroups = useMemo(
     () => groupTransactionsByDay(transactions, excludedCategoryIds),
     [transactions, excludedCategoryIds]
-  );
-
-  const unfiltered = isUnfilteredQuery(transactionQuery);
-  const hasActiveFilterDimensions = Boolean(
-    (transactionQuery.type && transactionQuery.type !== 'all') ||
-      transactionQuery.categoryId ||
-      transactionQuery.tagId ||
-      transactionQuery.paymentMethodId
   );
 
   const summaryParts = useMemo(
@@ -264,7 +270,7 @@ export const StreamPage: FC = () => {
             onChange={(e) => handleSearchChange(e.target.value)}
             placeholder="搜索用途、分类或备注"
             aria-label="搜索流水"
-            className="w-full h-11 lg:h-10 pl-9 pr-9 rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] focus:border-[var(--accent)] outline-none transition-colors"
+            className="w-full h-11 lg:h-10 pl-9 pr-9 rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] outline-none transition-all"
           />
           {searchInput && (
             <button
@@ -283,7 +289,7 @@ export const StreamPage: FC = () => {
           aria-label="筛选流水"
           aria-pressed={hasActiveFilterDimensions}
           onClick={openFilterSheet}
-          className={`relative h-11 lg:h-10 px-3.5 rounded-2xl border inline-flex items-center gap-1.5 text-[14px] font-medium transition-colors cursor-pointer flex-shrink-0 ${
+          className={`relative h-11 lg:h-10 px-3.5 rounded-2xl border shadow-[var(--shadow-card)] inline-flex items-center gap-1.5 text-[14px] font-medium transition-colors cursor-pointer flex-shrink-0 ${
             hasActiveFilterDimensions
               ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
               : 'bg-[var(--bg-surface)] border-[var(--separator)] text-[var(--label-primary)] hover:bg-[var(--bg-fill)]'
@@ -321,7 +327,7 @@ export const StreamPage: FC = () => {
       )}
 
       {/* Independent current-month headline card */}
-      <GroupedCard className="p-4 sm:p-5">
+      <GroupedCard variant="hero" className="p-4 sm:p-5">
         {statsLoading && !statsLoaded && !statsSummary ? (
           <div className="space-y-3">
             <Skeleton className="h-3.5 w-20" />
@@ -367,6 +373,7 @@ export const StreamPage: FC = () => {
             <ProgressRail
               value={monthFlowTotal > 0 ? expenseRatio : 0}
               color="var(--tone-expense)"
+              secondaryColor={monthFlowTotal > 0 ? 'var(--tone-income)' : undefined}
             />
           </div>
         )}
@@ -460,25 +467,24 @@ export const StreamPage: FC = () => {
                     <div
                       key={tx.id}
                       onClick={() => shell.openEditRecord(tx)}
-                      className={`group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-fill)] cursor-pointer ${
+                      className={`group flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3 first:rounded-t-2xl last:rounded-b-2xl transition-colors hover:bg-[var(--bg-fill)] active:bg-[var(--bg-fill-hover)] cursor-pointer ${
                         refunded ? 'opacity-65' : ''
                       }`}
                     >
-                      <TypeTile type={resolveTone(tx.type)} />
+                      <TypeTile type={tx.type} className="w-[34px] h-[34px] sm:w-9 sm:h-9" />
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
                             {title}
                           </span>
-                          {refunded && <Badge tone="neutral">已退款</Badge>}
                         </div>
                         <div className="mt-0.5 text-[12.5px] text-[var(--label-secondary)] truncate">
                           {metaPieces.join(' · ')}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <div className="flex items-center gap-0.5 sm:gap-1.5 flex-shrink-0">
                         <div className="text-right">
                           <AmountText
                             value={formatAmount(tx.amount, tx.type, tx.amount_cents).formattedText}
@@ -486,9 +492,14 @@ export const StreamPage: FC = () => {
                             size="sm"
                             strikethrough={refunded}
                           />
-                          {auxText && (
-                            <div className="text-[11.5px] text-[var(--label-tertiary)] truncate max-w-[96px]">
-                              {auxText}
+                          {(auxText || refunded) && (
+                            <div className="mt-0.5 flex items-center justify-end gap-1.5">
+                              {auxText && (
+                                <div className="text-[11.5px] text-[var(--label-tertiary)] truncate max-w-[96px]">
+                                  {auxText}
+                                </div>
+                              )}
+                              {refunded && <Badge tone="neutral">已退款</Badge>}
                             </div>
                           )}
                         </div>
@@ -496,6 +507,7 @@ export const StreamPage: FC = () => {
                         {canRefund && (
                           <IconButton
                             label={refunded ? '撤销退款' : '退款'}
+                            size={36}
                             disabled={refundBusy}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -508,6 +520,7 @@ export const StreamPage: FC = () => {
 
                         <OverflowMenu
                           label={`更多操作：${title}`}
+                          size={36}
                           open={openMenuId === tx.id}
                           onOpenChange={(next) => setOpenMenuId(next ? tx.id : null)}
                           items={[
@@ -548,11 +561,25 @@ export const StreamPage: FC = () => {
         onClose={() => setFilterOpen(false)}
         title="筛选流水"
         footer={
-          <div className="flex items-center gap-2.5">
-            <Button type="button" variant="secondary" onClick={resetFilterDraft}>
-              重置
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              disabled={!canResetFilter}
+              onClick={resetFilterDraft}
+              className="min-w-[100px]"
+            >
+              <UndoIcon size={15} />
+              <span>重置</span>
             </Button>
-            <Button type="button" variant="primary" fullWidth onClick={applyFilterDraft}>
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              onClick={applyFilterDraft}
+              className="flex-1 min-w-0"
+            >
               应用筛选
             </Button>
           </div>
@@ -685,24 +712,3 @@ export const StreamPage: FC = () => {
     </div>
   );
 };
-
-interface FilterChipProps {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}
-
-const FilterChip: FC<FilterChipProps> = ({ label, active, onClick }) => (
-  <button
-    type="button"
-    aria-pressed={active}
-    onClick={onClick}
-    className={`px-3 py-1.5 rounded-full text-[13px] font-medium border transition-colors cursor-pointer ${
-      active
-        ? 'bg-[var(--accent-fill)] text-white border-transparent'
-        : 'bg-[var(--bg-fill)] text-[var(--label-primary)] border-transparent hover:bg-[var(--bg-fill-hover)]'
-    }`}
-  >
-    {label}
-  </button>
-);

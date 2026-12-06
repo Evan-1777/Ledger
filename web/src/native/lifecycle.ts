@@ -3,6 +3,17 @@ import { Keyboard } from '@capacitor/keyboard';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { isNativePlatform } from './platform';
 
+export function computeResidualKeyboardInset(params: {
+  baselineHeight: number;
+  currentInnerHeight: number;
+  visualViewportDiff: number;
+  nativeKeyboardHeight: number;
+}): number {
+  const shrunk = Math.max(0, params.baselineHeight - params.currentInnerHeight);
+  const nativeResidual = Math.max(0, params.nativeKeyboardHeight - shrunk);
+  return Math.max(params.visualViewportDiff, nativeResidual);
+}
+
 export const lifecycle = {
   onForegroundResume(callback: () => void): () => void {
     if (isNativePlatform()) {
@@ -73,25 +84,84 @@ export const lifecycle = {
   },
 
   bindKeyboardInset(): () => void {
-    const setInset = (px: number) => {
-      if (typeof document !== 'undefined') {
-        document.documentElement.style.setProperty('--kb-inset', `${Math.max(0, Math.round(px))}px`);
+    const applyState = (px: number, open?: boolean) => {
+      if (typeof document === 'undefined') return;
+      document.documentElement.style.setProperty('--kb-inset', `${Math.max(0, Math.round(px))}px`);
+      if (open === undefined) {
+        delete document.documentElement.dataset.keyboardOpen;
+      } else {
+        document.documentElement.dataset.keyboardOpen = open ? 'true' : 'false';
       }
     };
 
-    const onViewportResize = () => {
+    if (typeof window === 'undefined') {
+      return () => {};
+    }
+
+    let baselineInnerHeight = window.innerHeight;
+    let lastInnerWidth = window.innerWidth;
+    let nativeKeyboardOpen = false;
+    let nativeKeyboardHeight = 0;
+    let pendingRaf: number | null = null;
+
+    const reconcile = (allowBaselineShrink = false) => {
       const vv = window.visualViewport;
-      if (!vv) return;
-      const diff = window.innerHeight - vv.height - vv.offsetTop;
-      setInset(diff > 60 ? diff : 0);
+      const vvDiff = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      const effectiveVvDiff = vvDiff > 60 ? vvDiff : 0;
+
+      if (!nativeKeyboardOpen && effectiveVvDiff === 0) {
+        if (window.innerWidth !== lastInnerWidth) {
+          lastInnerWidth = window.innerWidth;
+          baselineInnerHeight = window.innerHeight;
+        } else if (allowBaselineShrink || window.innerHeight >= baselineInnerHeight) {
+          baselineInnerHeight = window.innerHeight;
+        }
+      }
+
+      const isOpen = nativeKeyboardOpen || effectiveVvDiff > 60;
+      const inset = isOpen
+        ? nativeKeyboardOpen
+          ? computeResidualKeyboardInset({
+              baselineHeight: baselineInnerHeight,
+              currentInnerHeight: window.innerHeight,
+              visualViewportDiff: effectiveVvDiff,
+              nativeKeyboardHeight,
+            })
+          : effectiveVvDiff
+        : 0;
+
+      applyState(inset, isOpen);
     };
 
-    window.visualViewport?.addEventListener('resize', onViewportResize);
+    const scheduleReconcile = (allowBaselineShrink = false) => {
+      if (pendingRaf !== null) {
+        cancelAnimationFrame(pendingRaf);
+      }
+      pendingRaf = requestAnimationFrame(() => {
+        pendingRaf = null;
+        reconcile(allowBaselineShrink);
+      });
+    };
+
+    const onViewportChange = () => {
+      reconcile(false);
+    };
+
+    reconcile(false);
+    window.addEventListener('resize', onViewportChange);
+    window.visualViewport?.addEventListener('resize', onViewportChange);
+    window.visualViewport?.addEventListener('scroll', onViewportChange);
 
     if (!isNativePlatform()) {
       return () => {
-        window.visualViewport?.removeEventListener('resize', onViewportResize);
-        setInset(0);
+        if (pendingRaf !== null) {
+          cancelAnimationFrame(pendingRaf);
+          pendingRaf = null;
+        }
+        window.removeEventListener('resize', onViewportChange);
+        window.visualViewport?.removeEventListener('resize', onViewportChange);
+        window.visualViewport?.removeEventListener('scroll', onViewportChange);
+        applyState(0);
       };
     }
 
@@ -100,16 +170,32 @@ export const lifecycle = {
     const register = async () => {
       try {
         const show = await Keyboard.addListener('keyboardWillShow', (info) => {
-          if (active) setInset(info.keyboardHeight);
+          if (!active) return;
+          nativeKeyboardOpen = true;
+          nativeKeyboardHeight = info.keyboardHeight;
+          scheduleReconcile(false);
         });
         const didShow = await Keyboard.addListener('keyboardDidShow', (info) => {
-          if (active) setInset(info.keyboardHeight);
+          if (!active) return;
+          nativeKeyboardOpen = true;
+          nativeKeyboardHeight = info.keyboardHeight;
+          scheduleReconcile(false);
         });
         const hide = await Keyboard.addListener('keyboardWillHide', () => {
-          if (active) setInset(0);
+          if (!active) return;
+          if (pendingRaf !== null) {
+            cancelAnimationFrame(pendingRaf);
+            pendingRaf = null;
+          }
+          nativeKeyboardOpen = false;
+          nativeKeyboardHeight = 0;
+          reconcile(false);
         });
         const didHide = await Keyboard.addListener('keyboardDidHide', () => {
-          if (active) setInset(0);
+          if (!active) return;
+          nativeKeyboardOpen = false;
+          nativeKeyboardHeight = 0;
+          scheduleReconcile(true);
         });
         if (!active) {
           void Promise.all([show.remove(), didShow.remove(), hide.remove(), didHide.remove()]);
@@ -129,9 +215,15 @@ export const lifecycle = {
 
     return () => {
       active = false;
-      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      if (pendingRaf !== null) {
+        cancelAnimationFrame(pendingRaf);
+        pendingRaf = null;
+      }
+      window.removeEventListener('resize', onViewportChange);
+      window.visualViewport?.removeEventListener('resize', onViewportChange);
+      window.visualViewport?.removeEventListener('scroll', onViewportChange);
       for (const rm of removers) void rm();
-      setInset(0);
+      applyState(0);
     };
   },
 };

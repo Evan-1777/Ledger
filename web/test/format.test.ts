@@ -49,6 +49,7 @@ describe('format - resolveTone', () => {
     assert.strictEqual(resolveTone('income'), 'income');
     assert.strictEqual(resolveTone('transfer'), 'transfer');
     assert.strictEqual(resolveTone('repayment'), 'repay');
+    assert.strictEqual(resolveTone('repay'), 'repay');
   });
 
   test('falls back to expense for unknown or missing types', () => {

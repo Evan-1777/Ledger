@@ -17,6 +17,7 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  FilterChip,
   GroupedCard,
   ProgressRail,
   SegmentedControl,
@@ -24,7 +25,13 @@ import {
   Skeleton,
 } from '../components/primitives';
 import { DonutChart, TrendChart, chartColor } from '../components/Charts';
-import { AlertTriangleIcon, CalendarIcon, FilterIcon, StatsIcon } from '../components/Icons';
+import {
+  AlertTriangleIcon,
+  CalendarIcon,
+  FilterIcon,
+  StatsIcon,
+  UndoIcon,
+} from '../components/Icons';
 
 type Perspective = 'expense' | 'income';
 
@@ -92,6 +99,9 @@ export const StatsPage: FC = () => {
   );
   const hasDimensionFilter = Boolean(statsQuery.categoryId || statsQuery.tagId);
   const hasCustomFilter = preset !== 'month' || hasDimensionFilter;
+  const hasDraftFilter =
+    draft.preset !== 'month' || Boolean(draft.categoryId || draft.tagId);
+  const canResetFilter = hasDraftFilter || hasCustomFilter;
 
   const openFilterSheet = () => {
     setDraft({
@@ -149,12 +159,14 @@ export const StatsPage: FC = () => {
 
   const resetFilterDraft = () => {
     const monthRange = resolveStatsRange('month');
-    setPreset('month');
-    setSelectedCategoryId(null);
     setDraft({ preset: 'month', start: monthRange.start, end: monthRange.end });
     setDateError(null);
-    setStatsQuery({ start: monthRange.start, end: monthRange.end });
-    setFilterOpen(false);
+    if (hasCustomFilter) {
+      setPreset('month');
+      setSelectedCategoryId(null);
+      setStatsQuery({ start: monthRange.start, end: monthRange.end });
+      setFilterOpen(false);
+    }
   };
 
   const draftSelectedCategory = useMemo(
@@ -209,7 +221,7 @@ export const StatsPage: FC = () => {
           type="button"
           onClick={openFilterSheet}
           aria-label="筛选统计区间与维度"
-          className="flex-1 min-w-0 h-11 lg:h-10 px-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-fill)] transition-colors cursor-pointer"
+          className="flex-1 min-w-0 h-11 lg:h-10 px-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-fill)] active:scale-[0.99] transition-all cursor-pointer"
         >
           <span className="inline-flex items-center gap-2 min-w-0">
             <CalendarIcon size={16} className="text-[var(--accent)] flex-shrink-0" />
@@ -276,7 +288,7 @@ export const StatsPage: FC = () => {
         rangeStats && (
           <>
             {/* Balance Hero Card */}
-            <GroupedCard className="p-5 space-y-4">
+            <GroupedCard variant="hero" className="p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-[12.5px] font-medium text-[var(--label-secondary)]">
@@ -308,18 +320,22 @@ export const StatsPage: FC = () => {
                 <div>
                   <div className="text-[12px] text-[var(--label-secondary)]">区间收入</div>
                   <div className="mt-0.5 text-[16px] font-semibold tabular-nums text-[var(--tone-income)]">
-                    {formatMoney(rangeStats.income, { sign: 'none', withCurrency: false })}
+                    {formatMoney(rangeStats.income, { sign: 'none' })}
                   </div>
                 </div>
                 <div className="text-right">
                   <div className="text-[12px] text-[var(--label-secondary)]">区间支出</div>
                   <div className="mt-0.5 text-[16px] font-semibold tabular-nums text-[var(--tone-expense)]">
-                    {formatMoney(rangeStats.expense, { sign: 'none', withCurrency: false })}
+                    {formatMoney(rangeStats.expense, { sign: 'none' })}
                   </div>
                 </div>
               </div>
 
-              <ProgressRail value={expenseRatio} color="var(--tone-expense)" />
+              <ProgressRail
+                value={expenseRatio}
+                color="var(--tone-expense)"
+                secondaryColor={totalFlow > 0 ? 'var(--tone-income)' : undefined}
+              />
             </GroupedCard>
 
             {/* 4 equal-height metrics */}
@@ -365,9 +381,12 @@ export const StatsPage: FC = () => {
             {/* Charts grid: Donut + 6-month Trend */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <GroupedCard className="p-4 sm:p-5">
+                <h3 className="m-0 text-[15px] font-semibold text-[var(--label-primary)] mb-3">
+                  {perspective === 'expense' ? '支出分类构成' : '收入分类构成'}
+                </h3>
                 <DonutChart
                   items={categoryItems}
-                  title={perspective === 'expense' ? '支出分类构成' : '收入分类构成'}
+                  title="合计"
                   emptyLabel={perspective === 'expense' ? '暂无支出分类数据' : '暂无收入分类数据'}
                   total={currentTotal}
                   perspective={perspective}
@@ -382,13 +401,11 @@ export const StatsPage: FC = () => {
                 />
               </GroupedCard>
 
-              <GroupedCard className="p-4 sm:p-5 flex flex-col justify-between">
-                <div>
-                  <h3 className="m-0 text-[15px] font-semibold text-[var(--label-primary)] mb-3">
-                    近 6 个月趋势
-                  </h3>
-                  <TrendChart data={rangeStats.monthly_trends ?? []} />
-                </div>
+              <GroupedCard className="p-4 sm:p-5">
+                <h3 className="m-0 text-[15px] font-semibold text-[var(--label-primary)] mb-3">
+                  近 6 个月趋势
+                </h3>
+                <TrendChart data={rangeStats.monthly_trends ?? []} />
               </GroupedCard>
             </div>
 
@@ -437,11 +454,25 @@ export const StatsPage: FC = () => {
         onClose={() => setFilterOpen(false)}
         title="统计口径筛选"
         footer={
-          <div className="flex items-center gap-2.5">
-            <Button type="button" variant="secondary" onClick={resetFilterDraft}>
-              重置
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              disabled={!canResetFilter}
+              onClick={resetFilterDraft}
+              className="min-w-[100px]"
+            >
+              <UndoIcon size={15} />
+              <span>重置</span>
             </Button>
-            <Button type="button" variant="primary" fullWidth onClick={applyFilterDraft}>
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              onClick={applyFilterDraft}
+              className="flex-1 min-w-0"
+            >
               应用筛选
             </Button>
           </div>
@@ -453,19 +484,12 @@ export const StatsPage: FC = () => {
             <div className="text-[13px] font-semibold text-[var(--label-secondary)]">时间区间</div>
             <div className="flex flex-wrap gap-2">
               {RANGE_PRESETS.map((item) => (
-                <button
+                <FilterChip
                   key={item.key}
-                  type="button"
-                  aria-pressed={draft.preset === item.key}
+                  label={item.label}
+                  active={draft.preset === item.key}
                   onClick={() => handleSelectPreset(item.key)}
-                  className={`px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
-                    draft.preset === item.key
-                      ? 'bg-[var(--accent-fill)] text-white'
-                      : 'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]'
-                  }`}
-                >
-                  {item.label}
-                </button>
+                />
               ))}
             </div>
           </div>
@@ -486,7 +510,7 @@ export const StatsPage: FC = () => {
                       setDraft((prev) => ({ ...prev, start: e.target.value }));
                       setDateError(null);
                     }}
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] tabular-nums"
+                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -501,7 +525,7 @@ export const StatsPage: FC = () => {
                       setDraft((prev) => ({ ...prev, end: e.target.value }));
                       setDateError(null);
                     }}
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] tabular-nums"
+                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
                   />
                 </label>
               </div>
@@ -522,25 +546,18 @@ export const StatsPage: FC = () => {
             <div className="space-y-2">
               <div className="text-[13px] font-semibold text-[var(--label-secondary)]">分类维度</div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  aria-pressed={!draft.categoryId}
+                <FilterChip
+                  label="全部维度"
+                  active={!draft.categoryId}
                   onClick={() =>
                     setDraft((prev) => ({ ...prev, categoryId: undefined, tagId: undefined }))
                   }
-                  className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
-                    !draft.categoryId
-                      ? 'bg-[var(--accent-fill)] text-white'
-                      : 'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]'
-                  }`}
-                >
-                  全部维度
-                </button>
+                />
                 {nonSystemCategories.map((cat) => (
-                  <button
+                  <FilterChip
                     key={cat.id}
-                    type="button"
-                    aria-pressed={draft.categoryId === cat.id}
+                    label={cat.name}
+                    active={draft.categoryId === cat.id}
                     onClick={() =>
                       setDraft((prev) => ({
                         ...prev,
@@ -548,14 +565,7 @@ export const StatsPage: FC = () => {
                         tagId: prev.categoryId === cat.id ? prev.tagId : undefined,
                       }))
                     }
-                    className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
-                      draft.categoryId === cat.id
-                        ? 'bg-[var(--accent-fill)] text-white'
-                        : 'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]'
-                    }`}
-                  >
-                    {cat.name}
-                  </button>
+                  />
                 ))}
               </div>
             </div>
@@ -568,32 +578,18 @@ export const StatsPage: FC = () => {
                 细分标签 · {draftSelectedCategory.name}
               </div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  aria-pressed={!draft.tagId}
+                <FilterChip
+                  label="全部标签"
+                  active={!draft.tagId}
                   onClick={() => setDraft((prev) => ({ ...prev, tagId: undefined }))}
-                  className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
-                    !draft.tagId
-                      ? 'bg-[var(--accent-fill)] text-white'
-                      : 'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]'
-                  }`}
-                >
-                  全部标签
-                </button>
+                />
                 {draftSelectedCategory.tags.map((tag) => (
-                  <button
+                  <FilterChip
                     key={tag.id}
-                    type="button"
-                    aria-pressed={draft.tagId === tag.id}
+                    label={tag.name}
+                    active={draft.tagId === tag.id}
                     onClick={() => setDraft((prev) => ({ ...prev, tagId: tag.id }))}
-                    className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
-                      draft.tagId === tag.id
-                        ? 'bg-[var(--accent-fill)] text-white'
-                        : 'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]'
-                    }`}
-                  >
-                    {tag.name}
-                  </button>
+                  />
                 ))}
               </div>
             </div>

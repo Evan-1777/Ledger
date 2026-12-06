@@ -214,7 +214,11 @@ export const RecordSheet: FC = () => {
       setTransactedAt(toLocalInputValue(new Date().toISOString()));
     }
 
-    // Focus amount input after SheetDialog mounts
+    if (editingTransaction || window.matchMedia?.('(pointer: coarse)').matches) {
+      return;
+    }
+
+    // Focus amount input after SheetDialog mounts on desktop create mode
     const raf = requestAnimationFrame(() => {
       amountInputRef.current?.focus();
     });
@@ -563,13 +567,14 @@ export const RecordSheet: FC = () => {
         title={editingTransaction ? '编辑账单' : '记一笔'}
         locked={submitting}
         footer={
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <Button
               type="button"
               variant="secondary"
+              size="lg"
               disabled={submitting}
               onClick={closeRecordSheet}
-              className="flex-shrink-0"
+              className="min-w-[100px]"
             >
               取消
             </Button>
@@ -577,9 +582,10 @@ export const RecordSheet: FC = () => {
               type="submit"
               form="record-sheet-form"
               variant="primary"
-              fullWidth
+              size="lg"
               loading={submitting}
               disabled={isBlocked || submitting}
+              className="flex-1 min-w-0"
             >
               {editingTransaction ? '保存修改' : '保存'}
             </Button>
@@ -603,7 +609,7 @@ export const RecordSheet: FC = () => {
           />
 
           {/* Primary amount block */}
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--separator)] px-4 py-3.5">
+          <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--separator)] px-4 py-3.5 transition-shadow focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
             <div className="flex items-center justify-between gap-2 mb-1">
               <label
                 htmlFor="record-amount-input"
@@ -665,7 +671,7 @@ export const RecordSheet: FC = () => {
                     value={feeStr}
                     disabled={submitting}
                     onChange={(e) => handleFeeChange(e.target.value)}
-                    className="w-full bg-transparent border-0 outline-none text-[15px] font-medium text-[var(--label-primary)] tabular-nums placeholder:text-[var(--label-tertiary)]"
+                    className="w-full bg-transparent border-0 outline-none text-[16px] lg:text-[15px] font-medium text-[var(--label-primary)] tabular-nums placeholder:text-[var(--label-tertiary)]"
                   />
                 </div>
                 <button
@@ -812,7 +818,7 @@ export const RecordSheet: FC = () => {
                   setDescription(e.target.value);
                   setError(null);
                 }}
-                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] py-2.5 text-right"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[16px] lg:text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] py-2.5 text-right"
               />
             </div>
 
@@ -825,17 +831,19 @@ export const RecordSheet: FC = () => {
                 <CalendarIcon size={14} />
                 <span>时间</span>
               </label>
-              <input
-                id="record-time-input"
-                type="datetime-local"
-                value={transactedAt}
-                disabled={submitting}
-                onChange={(e) => {
-                  setTransactedAt(e.target.value);
-                  setError(null);
-                }}
-                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[14px] text-[var(--label-primary)] tabular-nums py-2.5 text-right"
-              />
+              <div className="flex-1 min-w-0 flex justify-end">
+                <input
+                  id="record-time-input"
+                  type="datetime-local"
+                  value={transactedAt}
+                  disabled={submitting}
+                  onChange={(e) => {
+                    setTransactedAt(e.target.value);
+                    setError(null);
+                  }}
+                  className="w-auto max-w-full bg-transparent border-0 outline-none text-[16px] lg:text-[15px] text-[var(--label-primary)] tabular-nums py-2.5 text-right"
+                />
+              </div>
             </div>
           </div>
 
@@ -930,7 +938,7 @@ const PickerRow: FC<PickerRowProps> = ({
     disabled={disabled}
     onClick={onClick}
     aria-label={label}
-    className="w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-fill)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+    className="w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-fill)] active:bg-[var(--bg-fill-hover)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
   >
     <span className="text-[14px] font-medium text-[var(--label-secondary)] flex-shrink-0">
       {label}
@@ -963,7 +971,7 @@ const GuardBanner: FC<GuardBannerProps> = ({ message, actionLabel, onAction }) =
   >
     <div className="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--label-primary)]">
       <AlertTriangleIcon size={16} className="text-[var(--tone-warning)] flex-shrink-0" />
-      <span className="truncate">{message}</span>
+      <span className="leading-snug">{message}</span>
     </div>
     <Button type="button" variant="secondary" size="sm" onClick={onAction} className="flex-shrink-0">
       {actionLabel}

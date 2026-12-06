@@ -8,15 +8,19 @@
   --bg-canvas: #F2F2F7;
 
   /* Layer 1: Grouped surfaces */
+  --bg-grouped: #F2F2F7;
   --bg-surface: #FFFFFF;
   --bg-surface-secondary: #F9F9FB;
+  --bg-segment-thumb: #FFFFFF;
   --bg-fill: rgba(120, 120, 128, 0.12);
   --bg-fill-hover: rgba(120, 120, 128, 0.18);
+  --surface-highlight: rgba(255, 255, 255, 0.72);
 
   /* Layer 2: Liquid Glass (navigation & floating controls only) */
-  --bg-glass: rgba(249, 249, 251, 0.78);
+  --bg-glass: rgba(249, 249, 251, 0.86);
   --glass-border: rgba(60, 60, 67, 0.12);
-  --glass-blur: blur(24px) saturate(1.4);
+  --glass-highlight: rgba(255, 255, 255, 0.86);
+  --glass-blur: blur(28px) saturate(1.6);
 
   /* Layer 3: Modal & overlay */
   --bg-elevated: #FFFFFF;
@@ -52,14 +56,17 @@
   --chart-5: #0099A8;
   --chart-6: #D97706;
 
-  /* Elevation */
+  /* Elevation & Motion */
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-segment: 0 1px 3px rgba(0, 0, 0, 0.10), 0 0.5px 1px rgba(0, 0, 0, 0.06);
   --shadow-glass: 0 8px 24px -8px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
   --shadow-elevated: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* Layout safe areas & keyboard inset */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --sheet-safe-bottom: var(--safe-bottom);
   --kb-inset: 0px;
   --tabbar-h: 64px;
 
@@ -73,13 +80,17 @@
 
   --bg-canvas: #000000;
 
+  --bg-grouped: #141416;
   --bg-surface: #1C1C1E;
   --bg-surface-secondary: #2C2C2E;
+  --bg-segment-thumb: #3A3A3C;
   --bg-fill: rgba(120, 120, 128, 0.24);
   --bg-fill-hover: rgba(120, 120, 128, 0.34);
+  --surface-highlight: rgba(255, 255, 255, 0.08);
 
-  --bg-glass: rgba(28, 28, 30, 0.78);
+  --bg-glass: rgba(24, 24, 26, 0.86);
   --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-highlight: rgba(255, 255, 255, 0.12);
 
   --bg-elevated: #2C2C2E;
   --scrim: rgba(0, 0, 0, 0.58);
@@ -90,7 +101,7 @@
   --separator: rgba(84, 84, 88, 0.45);
 
   --accent: #409CFF;
-  --accent-fill: #0066CC;
+  --accent-fill: #0070E0;
   --accent-soft: rgba(64, 156, 255, 0.18);
 
   --tone-expense: #FF6B6B;
@@ -112,8 +123,23 @@
   --chart-6: #FBBF24;
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-segment: 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
   --shadow-glass: 0 10px 28px -8px rgba(0, 0, 0, 0.56);
   --shadow-elevated: 0 24px 48px -12px rgba(0, 0, 0, 0.72);
+}
+
+:root[data-theme="dark"] .sheet-surface {
+  --bg-segment-thumb: #48484A;
+}
+
+:root[data-keyboard-open="true"] {
+  --sheet-safe-bottom: 0px;
+}
+
+:root[data-keyboard-open="true"] [data-testid="mobile-record-fab"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(16px);
 }
 
 @layer base {
@@ -153,6 +179,7 @@
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
     border-color: var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight);
   }
 }
 
@@ -204,11 +231,19 @@
   :root[data-theme="dark"] {
     --bg-glass: var(--bg-surface);
     --glass-blur: none;
+    --glass-highlight: transparent;
+    --surface-highlight: transparent;
   }
 
   .glass-surface {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  [class*="backdrop-blur"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }
 

@@ -316,13 +316,15 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     }
   }, [serverUrl]);
 
+  const showMobileFab = activeTab !== 'subscriptions' && activeTab !== 'settings';
+
   return (
     <AppShellContext.Provider value={contextValue}>
       <div className="min-h-dvh flex bg-[var(--bg-canvas)] text-[var(--label-primary)]">
         {/* Desktop Collapsible Liquid Glass Sidebar (>=1024px) */}
         <aside
           aria-label="主导航"
-          className={`hidden lg:flex flex-col flex-shrink-0 sticky top-0 h-dvh glass-surface border-r transition-[width] duration-200 ${
+          className={`hidden lg:flex flex-col flex-shrink-0 sticky top-0 h-dvh glass-surface border-r transition-[width] duration-200 ease-[var(--ease-spring)] ${
             sidebarCollapsed ? 'w-[72px]' : 'w-[240px]'
           }`}
         >
@@ -420,7 +422,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                       onClick={() => setThemeMode(opt.mode)}
                       className={`h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                         selected
-                          ? 'bg-[var(--bg-surface)] text-[var(--label-primary)] shadow-[var(--shadow-card)]'
+                          ? 'bg-[var(--bg-segment-thumb)] text-[var(--label-primary)] shadow-[var(--shadow-segment)]'
                           : 'text-[var(--label-secondary)] hover:text-[var(--label-primary)]'
                       }`}
                     >
@@ -477,10 +479,13 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
 
         {/* Main Content Canvas */}
         <main
-          className="flex-1 min-w-0 flex flex-col"
+          className={`flex-1 min-w-0 flex flex-col ${
+            showMobileFab
+              ? 'pb-[calc(var(--tabbar-h)+var(--safe-bottom)+88px)] lg:pb-10'
+              : 'pb-[calc(var(--tabbar-h)+var(--safe-bottom)+24px)] lg:pb-10'
+          }`}
           style={{
             paddingTop: 'var(--safe-top)',
-            paddingBottom: 'calc(var(--tabbar-h) + var(--safe-bottom) + 24px)',
           }}
         >
           <div className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 lg:pt-6 flex-1">
@@ -500,21 +505,21 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
           </div>
         </main>
 
-        {/* Mobile Floating Record Button (<1024px; hidden on subscriptions tab) */}
-        {activeTab !== 'subscriptions' && (
+        {/* Mobile Floating Record Button (<1024px; hidden on subscriptions & settings tabs) */}
+        {showMobileFab && (
           <button
             type="button"
             data-testid="mobile-record-fab"
             aria-label="记一笔"
+            title="记一笔"
             onClick={() => openNewRecord()}
             style={{
               right: '16px',
               bottom: 'calc(var(--tabbar-h) + var(--safe-bottom) + 12px)',
             }}
-            className="lg:hidden fixed z-[950] min-w-[52px] min-h-[52px] px-4 rounded-full bg-[var(--accent-fill)] text-white shadow-[var(--shadow-glass)] inline-flex items-center justify-center gap-1.5 text-[15px] font-semibold active:scale-[0.95] transition-transform cursor-pointer"
+            className="lg:hidden fixed z-[950] w-[52px] h-[52px] rounded-full bg-[var(--accent-fill)] text-white shadow-[var(--shadow-glass)] ring-1 ring-white/15 inline-flex items-center justify-center active:scale-[0.94] transition-all duration-200 cursor-pointer"
           >
-            <PlusIcon size={20} />
-            <span>记一笔</span>
+            <PlusIcon size={22} />
           </button>
         )}
 
@@ -541,7 +546,13 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                     : 'text-[var(--label-secondary)]'
                 }`}
               >
-                <span className="flex">{item.renderIcon(active)}</span>
+                <span
+                  className={`flex items-center justify-center px-3 py-0.5 rounded-full transition-colors ${
+                    active ? 'bg-[var(--accent-soft)]' : ''
+                  }`}
+                >
+                  {item.renderIcon(active)}
+                </span>
                 <span className="text-[11px] leading-tight">{item.label}</span>
               </button>
             );

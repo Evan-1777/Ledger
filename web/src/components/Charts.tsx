@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FC } from 'react';
 import type { CategoryStat, MonthlyTrend } from '../lib/api';
 import { formatMoney, formatPercent } from '../lib/format.ts';
@@ -300,6 +300,7 @@ export interface TrendChartProps {
 }
 
 export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个月收支趋势' }) => {
+  const trendGradId = useId();
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
   const W = 360;
@@ -341,7 +342,7 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--label-secondary)]">
+      <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-1 text-[12px] text-[var(--label-secondary)]">
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[var(--tone-expense)]" />
@@ -369,7 +370,7 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
         onMouseLeave={() => setActiveIdx(null)}
       >
         <defs>
-          <linearGradient id="hig-trend-expense-fill" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={trendGradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--tone-expense)" stopOpacity="0.22" />
             <stop offset="100%" stopColor="var(--tone-expense)" stopOpacity="0" />
           </linearGradient>
@@ -381,7 +382,7 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
           ))}
         </g>
 
-        {data.length > 1 && <path d={expenseAreaPath} fill="url(#hig-trend-expense-fill)" />}
+        {data.length > 1 && <path d={expenseAreaPath} fill={`url(#${trendGradId})`} />}
         {data.length > 1 && (
           <path
             d={linePath((t) => t.expense)}

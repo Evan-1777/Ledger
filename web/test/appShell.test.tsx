@@ -165,10 +165,16 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
 
     expect(screen.getByTestId('mobile-record-fab')).toBeInTheDocument();
 
-    // Switch to subscriptions
+    // Switch to subscriptions -> FAB hidden
     const subButtons = screen.getAllByRole('button', { name: '订阅' });
     fireEvent.click(subButtons[0]);
     expect(screen.getByTestId('active-tab')).toHaveTextContent('subscriptions');
+    expect(screen.queryByTestId('mobile-record-fab')).not.toBeInTheDocument();
+
+    // Switch to settings -> FAB stays hidden so bottom logout & forms are never covered
+    const settingsButtons = screen.getAllByRole('button', { name: '设置' });
+    fireEvent.click(settingsButtons[0]);
+    expect(screen.getByTestId('active-tab')).toHaveTextContent('settings');
     expect(screen.queryByTestId('mobile-record-fab')).not.toBeInTheDocument();
 
     // Switch to assets -> FAB returns

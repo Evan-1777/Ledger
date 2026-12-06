@@ -343,8 +343,20 @@ describe('StreamPage', () => {
 
     await user.click(screen.getByRole('button', { name: '筛选流水' }));
     const sheet = await screen.findByRole('dialog', { name: '筛选流水' });
+    const resetInitial = within(sheet).getByRole('button', { name: '重置' });
+    expect(resetInitial).toBeDisabled();
 
     const callsWhileDrafting = txSpy.mock.calls.length;
+    await user.click(within(sheet).getByRole('tab', { name: '支出' }));
+    expect(resetInitial).not.toBeDisabled();
+
+    // Draft-only reset clears draft while keeping sheet open without issuing redundant requests
+    await user.click(resetInitial);
+    expect(within(sheet).getByRole('tab', { name: '全部' })).toHaveAttribute('aria-selected', 'true');
+    expect(resetInitial).toBeDisabled();
+    expect(screen.getByRole('dialog', { name: '筛选流水' })).toBeInTheDocument();
+    expect(txSpy.mock.calls.length).toBe(callsWhileDrafting);
+
     await user.click(within(sheet).getByRole('tab', { name: '支出' }));
     await user.click(within(sheet).getByRole('button', { name: '餐饮' }));
     await user.click(within(sheet).getByRole('button', { name: '咖啡' }));
@@ -366,11 +378,18 @@ describe('StreamPage', () => {
       '支出 · 餐饮 · 咖啡 · 招行信用卡'
     );
 
-    // Reopen and reset clears dimensions
+    // Type search keyword q, then reset active filter -> clears dimensions & closes sheet while preserving q
+    await user.type(screen.getByRole('searchbox', { name: '搜索流水' }), '咖啡');
+    await waitFor(() =>
+      expect(txSpy).toHaveBeenLastCalledWith(expect.objectContaining({ q: '咖啡' }))
+    );
+
     await user.click(screen.getByRole('button', { name: '筛选流水' }));
     const sheet2 = await screen.findByRole('dialog', { name: '筛选流水' });
     await user.click(within(sheet2).getByRole('button', { name: '重置' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: '当前筛选条件' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '筛选流水' })).toBeNull());
+    expect(screen.getByRole('region', { name: '当前筛选条件' })).toHaveTextContent('搜索「咖啡」');
+    expect(txSpy).toHaveBeenLastCalledWith({ q: '咖啡' });
   });
 });
 
@@ -439,6 +458,44 @@ describe('StatsPage', () => {
         expect.objectContaining({ type: 'expense', categoryId: 1 })
       )
     );
+  });
+
+  it('disables reset on default month, clears draft without closing, and resets active filter with close', async () => {
+    const user = userEvent.setup();
+    const rangeSpy = vi.spyOn(api, 'getStatsRange').mockResolvedValue(SAMPLE_RANGE_STATS);
+
+    renderWithShell('stats');
+    await user.click(await screen.findByRole('button', { name: 'go-stats' }));
+    await waitFor(() => expect(screen.getByText('区间净结余')).toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: '筛选统计区间与维度' }));
+    const sheet = await screen.findByRole('dialog', { name: '统计口径筛选' });
+    const resetBtn = within(sheet).getByRole('button', { name: '重置' });
+    expect(resetBtn).toBeDisabled();
+
+    const callsBeforeDraft = rangeSpy.mock.calls.length;
+    await user.click(within(sheet).getByRole('button', { name: '本周' }));
+    expect(resetBtn).not.toBeDisabled();
+
+    // Draft-only reset keeps sheet open & fires no redundant stats query
+    await user.click(resetBtn);
+    expect(within(sheet).getByRole('button', { name: '本月' })).toHaveAttribute('aria-pressed', 'true');
+    expect(resetBtn).toBeDisabled();
+    expect(screen.getByRole('dialog', { name: '统计口径筛选' })).toBeInTheDocument();
+    expect(rangeSpy.mock.calls.length).toBe(callsBeforeDraft);
+
+    // Apply week, then reset active filter -> closes sheet & restores month
+    await user.click(within(sheet).getByRole('button', { name: '本周' }));
+    await user.click(within(sheet).getByRole('button', { name: '应用筛选' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '筛选统计区间与维度' })).toHaveTextContent('本周')
+    );
+
+    await user.click(screen.getByRole('button', { name: '筛选统计区间与维度' }));
+    const sheet2 = await screen.findByRole('dialog', { name: '统计口径筛选' });
+    await user.click(within(sheet2).getByRole('button', { name: '重置' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '统计口径筛选' })).toBeNull());
+    expect(screen.getByRole('button', { name: '筛选统计区间与维度' })).toHaveTextContent('本月');
   });
 });
 

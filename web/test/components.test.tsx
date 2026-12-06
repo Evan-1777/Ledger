@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { OverlayStackProvider, useOverlayStack } from '../src/components/OverlayStack';
 import type { OverlayStackAPI } from '../src/components/OverlayStack';
-import { ConfirmDialog, SheetDialog } from '../src/components/primitives';
+import { Badge, Button, ConfirmDialog, OverflowMenu, SheetDialog } from '../src/components/primitives';
 import { DonutChart } from '../src/components/Charts';
 import type { CategoryStat } from '../src/lib/api';
 
@@ -189,5 +189,57 @@ describe('DonutChart', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '返回全部' }));
     expect(screen.queryByText('餐饮 · 细分标签')).not.toBeInTheDocument();
+  });
+});
+
+describe('UI primitives contracts (SheetDialog, Button, Badge, OverflowMenu)', () => {
+  test('SheetDialog applies --kb-inset on outer wrapper rather than panel paddingBottom', () => {
+    render(
+      <OverlayStackProvider>
+        <SheetDialog open onClose={vi.fn()} title="记一笔">
+          <div>sheet-content</div>
+        </SheetDialog>
+      </OverlayStackProvider>
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '记一笔' });
+    expect(dialog.style.paddingBottom).toBe('');
+    expect(dialog.parentElement?.style.bottom).toBe('var(--kb-inset)');
+  });
+
+  test('Button prevents line wrapping and renders spinner when loading', () => {
+    const { rerender } = render(<Button>重置</Button>);
+    const btn = screen.getByRole('button', { name: '重置' });
+    expect(btn.className).toContain('whitespace-nowrap');
+    expect(btn.className).toContain('flex-shrink-0');
+
+    rerender(<Button loading>提交中</Button>);
+    const loadingBtn = screen.getByRole('button', { name: '提交中' });
+    expect(loadingBtn).toBeDisabled();
+    expect(loadingBtn).toHaveAttribute('aria-busy', 'true');
+    expect(loadingBtn.querySelector('.animate-spin')).not.toBeNull();
+  });
+
+  test('Badge enforces nowrap & non-shrinking and OverflowMenu forwards size', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <div>
+        <Badge tone="neutral">已退款</Badge>
+        <OverflowMenu
+          label="更多操作"
+          size={36}
+          open={false}
+          onOpenChange={onOpenChange}
+          items={[{ label: '编辑', onSelect: vi.fn() }]}
+        />
+      </div>
+    );
+
+    const badge = screen.getByText('已退款');
+    expect(badge.className).toContain('whitespace-nowrap');
+    expect(badge.className).toContain('flex-shrink-0');
+
+    const trigger = screen.getByRole('button', { name: '更多操作' });
+    expect(trigger).toHaveStyle({ width: '36px', height: '36px' });
   });
 });

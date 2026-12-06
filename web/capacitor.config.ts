@@ -13,7 +13,7 @@ const config: CapacitorConfig = {
     },
     Keyboard: {
       resize: 'body' as unknown as import('@capacitor/keyboard').KeyboardResize,
-      resizeOnFullScreen: true,
+      resizeOnFullScreen: false,
     },
     StatusBar: {
       overlaysWebView: false,
