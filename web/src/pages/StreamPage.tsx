@@ -5,6 +5,7 @@ import type { Transaction, TransactionQuery } from '../lib/api';
 import { formatAmount, formatMoney } from '../lib/format';
 import {
   buildQuerySummary,
+  formatEarlierDate,
   formatTime,
   groupTransactionsByDay,
   isRefunded,
@@ -63,8 +64,11 @@ export const StreamPage: FC = () => {
     transactions,
     transactionQuery,
     transactionsLoading,
-    transactionsLoaded,
     transactionsError,
+    transactionsExpanding,
+    txHasMore,
+    txLatestOlderAt,
+    loadMoreTransactions,
     statsSummary,
     statsLoading,
     statsLoaded,
@@ -246,6 +250,7 @@ export const StreamPage: FC = () => {
     }
   };
 
+  const earlierDate = txLatestOlderAt ? formatEarlierDate(txLatestOlderAt) : '';
   const monthExpense = statsSummary?.month_expense ?? 0;
   const monthIncome = statsSummary?.month_income ?? 0;
   const monthBalance = statsSummary?.month_balance ?? monthIncome - monthExpense;
@@ -379,17 +384,26 @@ export const StreamPage: FC = () => {
         )}
       </GroupedCard>
 
-      {/* Main list 4 states */}
-      {transactionsLoading && !transactionsLoaded && transactions.length === 0 ? (
-        <SkeletonList groups={2} />
-      ) : transactionsError && transactions.length === 0 ? (
+      {transactionsError && dayGroups.length === 0 ? (
         <ErrorState
           title="流水加载失败"
           message={transactionsError}
           onRetry={() => void refreshTransactions()}
         />
+      ) : dayGroups.length === 0 && (unfiltered ? txHasMore === null : transactionsLoading) ? (
+        <SkeletonList groups={2} />
       ) : dayGroups.length === 0 ? (
-        unfiltered ? (
+        unfiltered && txHasMore ? (
+          <GroupedCard className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+            <div className="min-w-0">
+              <p className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">近 30 天暂无账单</p>
+              {earlierDate && <p className="m-0 mt-1 text-[13px] text-[var(--label-secondary)]">最近一笔：{earlierDate}</p>}
+            </div>
+            <Button variant="tinted" className="min-h-11" disabled={transactionsLoading} loading={transactionsExpanding} onClick={() => void loadMoreTransactions()}>
+              查看更早
+            </Button>
+          </GroupedCard>
+        ) : unfiltered ? (
           <EmptyState
             icon={<StreamIcon size={24} />}
             title="暂无账目记录"
@@ -406,7 +420,7 @@ export const StreamPage: FC = () => {
         <div className="space-y-3.5">
           {dayGroups.map((group) => (
             <section key={group.dateKey} aria-label={group.dayInfo.primary}>
-              <div className="flex items-baseline justify-between gap-2 px-1.5 mb-1.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 px-1.5 mb-1.5">
                 <div className="flex items-baseline gap-1.5 min-w-0">
                   <h2 className="m-0 text-[13.5px] font-semibold text-[var(--label-primary)]">
                     {group.dayInfo.primary}
@@ -418,7 +432,7 @@ export const StreamPage: FC = () => {
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 text-[12px] font-medium tabular-nums flex-shrink-0">
+                <div className="flex flex-wrap items-center gap-x-3 text-[12px] font-medium tabular-nums">
                   {group.expenseTotal > 0 && (
                     <span className="text-[var(--label-secondary)]">
                       支 {formatMoney(group.expenseTotal, { sign: 'none' })}
@@ -552,6 +566,21 @@ export const StreamPage: FC = () => {
               </GroupedCard>
             </section>
           ))}
+          {unfiltered && txHasMore === true && (
+            <div className="flex justify-center pt-1">
+              <Button variant="secondary" className="min-h-11 rounded-full px-5" disabled={transactionsLoading} loading={transactionsExpanding} onClick={() => void loadMoreTransactions()}>
+                展示更多
+              </Button>
+            </div>
+          )}
+          {unfiltered && txHasMore === null && !transactionsLoading && (
+            <div className="flex justify-center">
+              <Button variant="tinted" className="min-h-11" onClick={() => void refreshTransactions()}>重试</Button>
+            </div>
+          )}
+          {unfiltered && txHasMore === false && (
+            <p role="status" className="m-0 py-3 text-center text-[12px] text-[var(--label-tertiary)]">已显示全部账单记录</p>
+          )}
         </div>
       )}
 

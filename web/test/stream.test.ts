@@ -2,11 +2,19 @@ import { test, describe } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   getDayInfo,
+  formatEarlierDate,
   formatTime,
   buildMetaParts,
   formatAmount,
   isRefunded,
 } from '../src/pages/streamUtils.ts';
+
+test('formats earlier history using the local date and includes only a different year', () => {
+  const now = new Date(2026, 0, 10);
+  assert.strictEqual(formatEarlierDate(new Date(2026, 0, 1, 1).toISOString(), now), '1月1日');
+  assert.strictEqual(formatEarlierDate(new Date(2025, 11, 31, 23).toISOString(), now), '2025年12月31日');
+  assert.strictEqual(formatEarlierDate('invalid', now), '');
+});
 
 describe('streamUtils - getDayInfo', () => {
   // Base date: 2026-10-04 (Sunday)

@@ -122,7 +122,7 @@ export interface AppShellProps {
 export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) => {
   const { serverUrl, logout } = useSession();
   const { themeMode, setThemeMode } = usePreferences();
-  const { setTransactionQuery, toasts, dismissToast } = useLedger();
+  const { setTransactionQuery, refreshExchangeRate, toasts, dismissToast } = useLedger();
   const overlayStack = useOverlayStack();
   const native = isNativePlatform();
 
@@ -207,11 +207,6 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     setRecordSheetOpen(true);
   }, []);
 
-  const closeRecordSheet = useCallback(() => {
-    setRecordSheetOpen(false);
-    setEditingTransaction(null);
-  }, []);
-
   const saveRecordDraft = useCallback((draft: RecordDraft | null) => {
     setRecordDraft(draft);
   }, []);
@@ -220,6 +215,16 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     setRecordDraft(null);
     setReturnToRecord(false);
   }, []);
+
+  const closeRecordSheet = useCallback(() => {
+    clearRecordDraft();
+    setRecordSheetOpen(false);
+    setEditingTransaction(null);
+  }, [clearRecordDraft]);
+
+  useEffect(() => {
+    if (activeTab === 'subscriptions' || activeTab === 'settings') void refreshExchangeRate();
+  }, [activeTab, refreshExchangeRate]);
 
   const resumeRecordFromSettings = useCallback(() => {
     setReturnToRecord(false);

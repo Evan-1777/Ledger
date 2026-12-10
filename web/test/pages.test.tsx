@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultRate, transactionWindow } from './fixtures';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { OverlayStackProvider } from '../src/components/OverlayStack';
@@ -258,6 +259,8 @@ describe('StreamPage', () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue(CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(CHANNELS);
     vi.spyOn(api, 'getTransactions').mockResolvedValue(SAMPLE_TXS);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow(SAMPLE_TXS));
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(SUMMARY_STATS);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue(SAMPLE_RANGE_STATS);
     vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);
@@ -280,6 +283,38 @@ describe('StreamPage', () => {
     expect(screen.getAllByRole('button', { name: '退款' })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: '撤销退款' })).toHaveLength(1);
     expect(screen.getByText('已退款')).toBeInTheDocument();
+  });
+
+  it('expands the current list without remounting its rows and confirms the history terminal', async () => {
+    const old = { ...SAMPLE_TXS[0], id: 88, description: '较早的咖啡', transacted_at: '2026-11-02T00:00:00Z' };
+    const windows = vi.spyOn(api, 'getTransactionsWindow')
+      .mockResolvedValueOnce(transactionWindow(SAMPLE_TXS, 30, 60, old.transacted_at))
+      .mockResolvedValueOnce(transactionWindow([...SAMPLE_TXS, old], 60));
+    const user = userEvent.setup();
+    renderWithShell('stream');
+    const row = await screen.findByText('拿铁咖啡');
+    const summary = screen.getByText('本月结余').parentElement?.textContent;
+    await user.click(screen.getByRole('button', { name: '展示更多' }));
+    expect(await screen.findByText('较早的咖啡')).toBeInTheDocument();
+    expect(screen.getByText('拿铁咖啡')).toBe(row);
+    expect(screen.getByText('本月结余').parentElement?.textContent).toBe(summary);
+    expect(screen.getByText('已显示全部账单记录')).toBeInTheDocument();
+    expect(windows).toHaveBeenLastCalledWith({ days: 60 });
+  });
+
+  it('shows the early-history shortcut instead of an empty ledger when 30 days have no records', async () => {
+    const old = { ...SAMPLE_TXS[0], transacted_at: '2025-03-02T12:00:00Z' };
+    const windows = vi.spyOn(api, 'getTransactionsWindow')
+      .mockResolvedValueOnce(transactionWindow([], 30, 120, old.transacted_at))
+      .mockResolvedValueOnce(transactionWindow([old], 120));
+    renderWithShell('stream');
+    const button = await screen.findByRole('button', { name: '查看更早' });
+    expect(screen.getByText('近 30 天暂无账单')).toBeInTheDocument();
+    expect(screen.getByText(/最近一笔：2025年3月2日/)).toBeInTheDocument();
+    expect(screen.queryByText('暂无账目记录')).toBeNull();
+    fireEvent.click(button);
+    expect(await screen.findByText('拿铁咖啡')).toBeInTheDocument();
+    expect(windows).toHaveBeenLastCalledWith({ days: 120 });
   });
 
   it('supports inline reversible refund toggle', async () => {
@@ -308,7 +343,7 @@ describe('StreamPage', () => {
     const txSpy = vi.spyOn(api, 'getTransactions').mockResolvedValue(SAMPLE_TXS);
 
     renderWithShell('stream');
-    await waitFor(() => expect(txSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.getTransactionsWindow).toHaveBeenCalledWith({ days: 30 }));
 
     const input = screen.getByLabelText('搜索流水');
     fireEvent.change(input, { target: { value: '咖啡' } });
@@ -317,21 +352,21 @@ describe('StreamPage', () => {
     await act(async () => {
       vi.advanceTimersByTime(200);
     });
-    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(txSpy).not.toHaveBeenCalled();
 
     // After 300ms, API called with q='咖啡'
     await act(async () => {
       vi.advanceTimersByTime(150);
     });
     await waitFor(() =>
-      expect(txSpy).toHaveBeenLastCalledWith(expect.objectContaining({ q: '咖啡' }))
+      expect(txSpy).toHaveBeenLastCalledWith(expect.objectContaining({ q: '咖啡', all: true }))
     );
 
     // Clear button clears immediately without waiting 300ms
-    const callsBeforeClear = txSpy.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: '清除搜索' }));
-    await waitFor(() => expect(txSpy.mock.calls.length).toBeGreaterThan(callsBeforeClear));
-    expect(txSpy).toHaveBeenLastCalledWith(expect.not.objectContaining({ q: '咖啡' }));
+    await waitFor(() => expect(api.getTransactionsWindow).toHaveBeenCalledTimes(2));
+    expect(api.getTransactionsWindow).toHaveBeenLastCalledWith({ days: 30 });
+    expect(txSpy).toHaveBeenCalledTimes(1);
   });
 
   it('applies and resets 5-dim draft filters without premature requests while editing draft', async () => {
@@ -339,7 +374,7 @@ describe('StreamPage', () => {
     const txSpy = vi.spyOn(api, 'getTransactions').mockResolvedValue(SAMPLE_TXS);
 
     renderWithShell('stream');
-    await waitFor(() => expect(txSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.getTransactionsWindow).toHaveBeenCalledWith({ days: 30 }));
 
     await user.click(screen.getByRole('button', { name: '筛选流水' }));
     const sheet = await screen.findByRole('dialog', { name: '筛选流水' });
@@ -381,7 +416,7 @@ describe('StreamPage', () => {
     // Type search keyword q, then reset active filter -> clears dimensions & closes sheet while preserving q
     await user.type(screen.getByRole('searchbox', { name: '搜索流水' }), '咖啡');
     await waitFor(() =>
-      expect(txSpy).toHaveBeenLastCalledWith(expect.objectContaining({ q: '咖啡' }))
+      expect(txSpy).toHaveBeenLastCalledWith(expect.objectContaining({ q: '咖啡', all: true }))
     );
 
     await user.click(screen.getByRole('button', { name: '筛选流水' }));
@@ -389,7 +424,7 @@ describe('StreamPage', () => {
     await user.click(within(sheet2).getByRole('button', { name: '重置' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '筛选流水' })).toBeNull());
     expect(screen.getByRole('region', { name: '当前筛选条件' })).toHaveTextContent('搜索「咖啡」');
-    expect(txSpy).toHaveBeenLastCalledWith({ q: '咖啡' });
+    expect(txSpy).toHaveBeenLastCalledWith({ q: '咖啡', all: true });
   });
 });
 
@@ -402,6 +437,8 @@ describe('StatsPage', () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue(CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(CHANNELS);
     vi.spyOn(api, 'getTransactions').mockResolvedValue(SAMPLE_TXS);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow(SAMPLE_TXS));
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(SUMMARY_STATS);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue(SAMPLE_RANGE_STATS);
     vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);
@@ -513,6 +550,8 @@ describe('SubscriptionsPage', () => {
       amount: 68,
       billing_day: new Date().getDate(),
       status: 'active',
+      currency: 'CNY',
+      sort_order: 1,
       created_at: NOW,
     },
     {
@@ -523,6 +562,8 @@ describe('SubscriptionsPage', () => {
       amount: 32,
       billing_day: 28,
       status: 'active',
+      currency: 'CNY',
+      sort_order: 1,
       created_at: NOW,
     },
   ];
@@ -535,8 +576,116 @@ describe('SubscriptionsPage', () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue(CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(CHANNELS);
     vi.spyOn(api, 'getTransactions').mockResolvedValue([]);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow([]));
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(SUMMARY_STATS);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue(SAMPLE_RANGE_STATS);
+  });
+
+  it('previews, creates, edits and aggregates a USD subscription using the shared rate', async () => {
+    const user = userEvent.setup();
+    let subs = initialSubs();
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue({ usd_cny: 8, source: 'manual', updated_at: NOW });
+    vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue(GROUPS);
+    vi.spyOn(api, 'getSubscriptions').mockImplementation(async () => subs);
+    const create = vi.spyOn(api, 'createSubscription').mockImplementation(async (input) => {
+      const created: Subscription = { ...input, id: 90, currency: input.currency ?? 'CNY', amount_cents: Math.round(input.amount * 100), sort_order: 2, created_at: NOW };
+      subs = [...subs, created];
+      return created;
+    });
+    renderWithShell('subscriptions');
+    await user.click(await screen.findByRole('button', { name: 'go-subscriptions' }));
+    await screen.findByText('iCloud+');
+    expect(screen.queryByText(/1 USD/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: '添加订阅' }));
+    const sheet = await screen.findByRole('dialog', { name: '添加订阅' });
+    await user.type(within(sheet).getByLabelText('订阅名称'), '照片存储');
+    await user.click(within(sheet).getByRole('tab', { name: '美元 $' }));
+    const amount = within(sheet).getByLabelText('月费用 ($)');
+    expect(within(sheet).getByText('1 USD ≈ ¥8.0000')).toBeInTheDocument();
+    await user.type(amount, '20');
+    expect(within(sheet).getByText('≈ ¥160.00')).toBeInTheDocument();
+    await user.click(within(sheet).getByRole('button', { name: '添加' }));
+    const row = await screen.findByRole('button', { name: '编辑订阅：照片存储' });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ currency: 'USD', amount: 20 }));
+    expect(row).toHaveTextContent('$20.00');
+    expect(row).toHaveTextContent('≈ ¥160.00');
+    expect(screen.getByText('¥3,120.00')).toBeInTheDocument();
+    expect(screen.getByText('1 USD ≈ ¥8.0000')).toBeInTheDocument();
+    await user.click(row);
+    const editor = await screen.findByRole('dialog', { name: '编辑订阅' });
+    expect(within(editor).getByRole('tab', { name: '美元 $' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(editor).getByLabelText('月费用 ($)')).toHaveValue('20');
+  });
+
+  it('keeps row clicks, menu dismissal, filtered pointer sorting, and touch cancellation independent', async () => {
+    const user = userEvent.setup();
+    const [base, other] = initialSubs();
+    const subs = [base, { ...base, id: 13, name: '已暂停项目', status: 'paused' as const, sort_order: 2 }, { ...base, id: 14, name: '云相册', sort_order: 3 }, other];
+    vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue(GROUPS);
+    vi.spyOn(api, 'getSubscriptions').mockResolvedValue(subs);
+    const save = vi.spyOn(api, 'reorderSubscriptions').mockResolvedValueOnce({ success: true }).mockRejectedValueOnce(new Error('断网'));
+    renderWithShell('subscriptions');
+    await user.click(await screen.findByRole('button', { name: 'go-subscriptions' }));
+    const body = await screen.findByRole('button', { name: '编辑订阅：iCloud+' });
+    const namedRows = () => Array.from(body.closest('[data-subscription-list]')!.querySelectorAll<HTMLElement>('[data-subscription-row]'));
+    const ids = () => namedRows().map((row) => Number(row.dataset.subscriptionRow));
+    const layout = () => namedRows().forEach((row, i) => vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 70, 300, 70)));
+    await user.click(screen.getByRole('button', { name: '订阅操作：iCloud+' }));
+    expect(screen.getByRole('menuitem', { name: '上移' })).toBeDisabled();
+    await user.click(body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    body.focus();
+    await user.keyboard('{Enter}');
+    const editor = await screen.findByRole('dialog', { name: '编辑订阅' });
+    await user.click(within(editor).getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(screen.getByRole('tab', { name: '使用中' }));
+    layout();
+    fireEvent.pointerDown(body, { pointerType: 'mouse', pointerId: 2, button: 0, clientX: 5, clientY: 25 });
+    fireEvent.pointerMove(window, { pointerType: 'mouse', pointerId: 2, clientX: 5, clientY: 28 });
+    expect(body.closest('[data-lifted]')).toBeNull();
+    fireEvent.pointerMove(window, { pointerType: 'mouse', pointerId: 2, clientX: 5, clientY: 750 });
+    expect(body.closest('[data-lifted]')).toHaveStyle({ transform: 'translateY(70px)' });
+    fireEvent.pointerUp(window, { pointerType: 'mouse', pointerId: 2 });
+    fireEvent.click(body, { detail: 1 });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(1, [14, 13, 11]));
+    await user.click(screen.getByRole('tab', { name: '全部' }));
+    expect(ids()).toEqual([14, 13, 11]);
+
+    layout();
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(body, { pointerType: 'touch', pointerId: 3, button: 0, clientX: 5, clientY: 170 });
+      const scroll = new Event('touchmove', { cancelable: true });
+      fireEvent(window, scroll);
+      expect(scroll.defaultPrevented).toBe(false);
+      fireEvent.pointerMove(window, { pointerType: 'touch', pointerId: 3, clientX: 5, clientY: 185 });
+      act(() => { vi.advanceTimersByTime(350); });
+      expect(body.closest('[data-lifted]')).toBeNull();
+      fireEvent.click(body, { detail: 1 });
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      fireEvent.pointerDown(body, { pointerType: 'touch', pointerId: 4, button: 0, clientX: 5, clientY: 170 });
+      expect(fireEvent.contextMenu(body)).toBe(false);
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(body.closest('[data-lifted]')).not.toBeNull();
+      const locked = new Event('touchmove', { cancelable: true });
+      fireEvent(window, locked);
+      expect(locked.defaultPrevented).toBe(true);
+      fireEvent.pointerMove(window, { pointerType: 'touch', pointerId: 4, clientX: 10, clientY: 15 });
+      fireEvent.pointerUp(window, { pointerType: 'touch', pointerId: 4 });
+      const unlocked = new Event('touchmove', { cancelable: true });
+      fireEvent(window, unlocked);
+      expect(unlocked.defaultPrevented).toBe(false);
+    } finally { vi.useRealTimers(); }
+    await waitFor(() => expect(save).toHaveBeenNthCalledWith(2, 1, [11, 14, 13]));
+    expect(await screen.findByText('订阅排序保存失败，已恢复原顺序')).toBeInTheDocument();
+    expect(ids()).toEqual([14, 13, 11]);
+    expect(screen.getByRole('button', { name: '编辑订阅：Spotify' })).toBeInTheDocument();
   });
 
   it('pauses/resumes subscriptions updating forecast totals, migrates items to ungrouped on group delete, validates fields and resets filter on create', async () => {
@@ -568,6 +717,8 @@ describe('SubscriptionsPage', () => {
         amount: input.amount,
         billing_day: input.billing_day,
         status: input.status,
+        currency: input.currency ?? 'CNY',
+        sort_order: subs.length + 1,
         created_at: NOW,
       };
       subs = [...subs, created];
@@ -666,6 +817,8 @@ describe('AssetsPage', () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue(CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(CHANNELS);
     vi.spyOn(api, 'getTransactions').mockResolvedValue([]);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow([]));
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(ASSET_STATS);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue(SAMPLE_RANGE_STATS);
     vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);
@@ -713,10 +866,48 @@ describe('SettingsPage', () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue(CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(CHANNELS);
     vi.spyOn(api, 'getTransactions').mockResolvedValue([]);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow([]));
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(SUMMARY_STATS);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue(SAMPLE_RANGE_STATS);
     vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);
     vi.spyOn(api, 'getSubscriptions').mockResolvedValue([]);
+  });
+
+  it('offers valid shared rates in both sections and keeps the effective rate on failure', async () => {
+    const user = userEvent.setup();
+    const sync = vi.spyOn(api, 'syncExchangeRate')
+      .mockResolvedValueOnce({ usd_cny: 7.32, updated_at: NOW, source: 'sync' })
+      .mockRejectedValueOnce(new Error('offline'));
+    const update = vi.spyOn(api, 'updateExchangeRate').mockResolvedValue({ usd_cny: 7.185, updated_at: NOW, source: 'manual' });
+    renderWithShell('settings');
+    await user.click(await screen.findByRole('button', { name: 'go-settings' }));
+    const card = await screen.findByRole('region', { name: '汇率设置' });
+    const input = within(card).getByLabelText('1 USD = ¥');
+    expect(input).toHaveValue('7.2500');
+    await user.click(screen.getByRole('tab', { name: '渠道与账户' }));
+    expect(screen.getByRole('region', { name: '汇率设置' })).toBe(card);
+    const syncButton = within(card).getByRole('button', { name: '同步最新汇率' });
+    await user.click(syncButton);
+    await waitFor(() => expect(input).toHaveValue('7.3200'));
+    const timestamp = card.querySelector('time')?.textContent;
+    expect(timestamp).toBeTruthy();
+    await user.click(syncButton);
+    expect(await screen.findByText('未能同步汇率，仍使用当前汇率')).toBeInTheDocument();
+    expect(input).toHaveValue('7.3200');
+    expect(card.querySelector('time')?.textContent).toBe(timestamp);
+    expect(sync).toHaveBeenCalledTimes(2);
+    const save = within(card).getByRole('button', { name: '保存' });
+    for (const bad of ['0', '0.5', '200', 'abc']) {
+      fireEvent.change(input, { target: { value: bad } });
+      await user.click(save);
+      expect(within(card).getByRole('alert')).toHaveTextContent('请输入 1.0000 至 100.0000 之间的汇率');
+    }
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '7.185' } });
+    await user.click(save);
+    await waitFor(() => expect(input).toHaveValue('7.1850'));
+    expect(update).toHaveBeenCalledExactlyOnceWith(7.185);
   });
 
   it('toggles exclude_from_stats, protects system categories, closes confirm then tag drawer on two Escape presses, shows 409 conflict toast, and hides server card on Web', async () => {

@@ -56,6 +56,13 @@ export function getDayInfo(dateStr: string, baseDate: Date = new Date()): DayInf
   }
 }
 
+export function formatEarlierDate(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getFullYear() === now.getFullYear() ? '' : `${date.getFullYear()}年`;
+  return `${year}${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
 export function formatTime(isoStr: string): string {
   try {
     const d = new Date(isoStr);

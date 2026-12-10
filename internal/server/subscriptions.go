@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -24,12 +25,14 @@ type Subscription struct {
 	Amount      float64 `json:"amount"`
 	BillingDay  int     `json:"billing_day"`
 	Status      string  `json:"status"`
+	Currency    string  `json:"currency"`
+	SortOrder   int     `json:"sort_order"`
 	CreatedAt   string  `json:"created_at"`
 }
 
 const (
 	subscriptionGroupColumns = "id, name, sort_order, created_at"
-	subscriptionColumns      = "id, group_id, name, amount_cents, billing_day, status, created_at"
+	subscriptionColumns      = "id, group_id, name, amount_cents, billing_day, status, currency, sort_order, created_at"
 )
 
 type rowScanner interface {
@@ -45,7 +48,7 @@ func scanSubscriptionGroup(row rowScanner) (SubscriptionGroup, error) {
 func scanSubscription(row rowScanner) (Subscription, error) {
 	var sub Subscription
 	var groupID sql.NullInt64
-	err := row.Scan(&sub.ID, &groupID, &sub.Name, &sub.AmountCents, &sub.BillingDay, &sub.Status, &sub.CreatedAt)
+	err := row.Scan(&sub.ID, &groupID, &sub.Name, &sub.AmountCents, &sub.BillingDay, &sub.Status, &sub.Currency, &sub.SortOrder, &sub.CreatedAt)
 	if groupID.Valid {
 		sub.GroupID = &groupID.Int64
 	}
@@ -166,13 +169,32 @@ func (s *Server) handleDeleteSubscriptionGroup(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	res, err := s.db.ExecContext(r.Context(), "DELETE FROM subscription_groups WHERE id = ?", id)
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if rowsAffected, _ := res.RowsAffected(); rowsAffected == 0 {
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `WITH moved AS (
+   SELECT id, (SELECT COALESCE(MAX(sort_order), 0) FROM subscriptions WHERE group_id IS NULL)
+     + ROW_NUMBER() OVER (ORDER BY sort_order, billing_day, id) AS position
+   FROM subscriptions WHERE group_id = ?
+ ) UPDATE subscriptions SET group_id = NULL, sort_order = moved.position FROM moved WHERE subscriptions.id = moved.id`, id); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	res, err := tx.ExecContext(ctx, "DELETE FROM subscription_groups WHERE id = ?", id)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
 		writeJSONError(w, http.StatusNotFound, "subscription group not found")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -182,7 +204,7 @@ func (s *Server) handleDeleteSubscriptionGroup(w http.ResponseWriter, r *http.Re
 // Subscriptions Handlers
 
 func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), "SELECT "+subscriptionColumns+" FROM subscriptions ORDER BY group_id IS NULL, group_id ASC, billing_day ASC, id ASC")
+	rows, err := s.db.QueryContext(r.Context(), "SELECT "+subscriptionColumns+" FROM subscriptions ORDER BY group_id IS NULL, group_id ASC, sort_order ASC, billing_day ASC, id ASC")
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -203,11 +225,12 @@ func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request)
 }
 
 type subscriptionRequest struct {
-	Name       string  `json:"name"`
-	GroupID    *int64  `json:"group_id"`
-	Amount     float64 `json:"amount"`
-	BillingDay int     `json:"billing_day"`
-	Status     string  `json:"status"`
+	Name       string          `json:"name"`
+	GroupID    *int64          `json:"group_id"`
+	Amount     float64         `json:"amount"`
+	BillingDay int             `json:"billing_day"`
+	Status     string          `json:"status"`
+	Currency   json.RawMessage `json:"currency"`
 }
 
 // normalizeSubscriptionInput validates a create/update payload and resolves optional fields.
@@ -256,6 +279,20 @@ func (s *Server) subscriptionGroupExists(r *http.Request, groupID *int64) (bool,
 	return count > 0, nil
 }
 
+// Calculate the destination position within the write so simultaneous creates cannot tie.
+const nextSubscriptionOrder = "(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM subscriptions WHERE group_id IS ?)"
+
+func (req subscriptionRequest) currency() (string, error) {
+	if req.Currency == nil {
+		return "", nil
+	}
+	var currency string
+	if err := json.Unmarshal(req.Currency, &currency); err != nil || (currency != "CNY" && currency != "USD") {
+		return "", badRequest("currency must be CNY or USD")
+	}
+	return currency, nil
+}
+
 func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
 	var req subscriptionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -264,6 +301,11 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	}
 
 	name, groupID, cents, status, err := normalizeSubscriptionInput(req)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	currency, err := req.currency()
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -278,22 +320,14 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	res, err := s.db.ExecContext(r.Context(),
-		"INSERT INTO subscriptions (group_id, name, amount_cents, billing_day, status) VALUES (?, ?, ?, ?, ?)",
-		groupID, name, cents, req.BillingDay, status)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to create subscription: "+err.Error())
-		return
+	if currency == "" {
+		currency = "CNY"
 	}
-	id, err := res.LastInsertId()
+	sub, err := scanSubscription(s.db.QueryRowContext(r.Context(),
+		"INSERT INTO subscriptions (group_id, name, amount_cents, billing_day, status, currency, sort_order) VALUES (?, ?, ?, ?, ?, ?, "+nextSubscriptionOrder+") RETURNING "+subscriptionColumns,
+		groupID, name, cents, req.BillingDay, status, currency, groupID))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to retrieve id: "+err.Error())
-		return
-	}
-
-	sub, err := scanSubscription(s.db.QueryRowContext(r.Context(), "SELECT "+subscriptionColumns+" FROM subscriptions WHERE id = ?", id))
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read subscription: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -318,6 +352,11 @@ func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	currency, err := req.currency()
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	exists, err := s.subscriptionGroupExists(r, groupID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -328,25 +367,81 @@ func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	res, err := s.db.ExecContext(r.Context(),
-		"UPDATE subscriptions SET group_id = ?, name = ?, amount_cents = ?, billing_day = ?, status = ? WHERE id = ?",
-		groupID, name, cents, req.BillingDay, status, id)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to update subscription: "+err.Error())
-		return
-	}
-	if rowsAffected, _ := res.RowsAffected(); rowsAffected == 0 {
+	sub, err := scanSubscription(s.db.QueryRowContext(r.Context(),
+		"UPDATE subscriptions SET group_id = ?, name = ?, amount_cents = ?, billing_day = ?, status = ?, currency = COALESCE(NULLIF(?, ''), currency), sort_order = CASE WHEN group_id IS ? THEN sort_order ELSE "+nextSubscriptionOrder+" END WHERE id = ? RETURNING "+subscriptionColumns,
+		groupID, name, cents, req.BillingDay, status, currency, groupID, groupID, id))
+	if errors.Is(err, sql.ErrNoRows) {
 		writeJSONError(w, http.StatusNotFound, "subscription not found")
 		return
 	}
-
-	sub, err := scanSubscription(s.db.QueryRowContext(r.Context(), "SELECT "+subscriptionColumns+" FROM subscriptions WHERE id = ?", id))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read subscription: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	writeJSON(w, http.StatusOK, sub)
+}
+
+func (s *Server) handleReorderSubscriptions(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		GroupID    *int64  `json:"group_id"`
+		OrderedIDs []int64 `json:"ordered_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.OrderedIDs) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "ordered_ids must be a non-empty array")
+		return
+	}
+	seen := make(map[int64]bool, len(req.OrderedIDs))
+	for _, id := range req.OrderedIDs {
+		if id < 1 || seen[id] {
+			writeJSONError(w, http.StatusBadRequest, "ordered_ids must contain unique positive ids")
+			return
+		}
+		seen[id] = true
+	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer tx.Rollback()
+	if req.GroupID != nil {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM subscription_groups WHERE id = ?)", req.GroupID).Scan(&exists); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !exists {
+			writeJSONError(w, http.StatusBadRequest, "subscription group not found")
+			return
+		}
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM subscriptions WHERE group_id IS ?", req.GroupID).Scan(&count); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if count != len(req.OrderedIDs) {
+		writeJSONError(w, http.StatusConflict, "subscription group membership changed")
+		return
+	}
+	for i, id := range req.OrderedIDs {
+		result, err := tx.ExecContext(ctx, "UPDATE subscriptions SET sort_order = ? WHERE id = ? AND group_id IS ?", i+1, id, req.GroupID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			writeJSONError(w, http.StatusConflict, "subscription group membership changed")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
 func (s *Server) handleDeleteSubscription(w http.ResponseWriter, r *http.Request) {

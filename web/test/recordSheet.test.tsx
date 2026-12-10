@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultRate, transactionWindow } from './fixtures';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { OverlayStackProvider } from '../src/components/OverlayStack';
@@ -115,6 +116,7 @@ function HarnessPage() {
       <button type="button" onClick={() => shell.openNewRecord()}>
         打开记账
       </button>
+      {shell.returnToRecord && <button type="button" onClick={shell.resumeRecordFromSettings}>继续记账</button>}
     </div>
   );
 }
@@ -145,6 +147,8 @@ describe('RecordSheet', () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue(BASE_CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(ASSET_ONLY_CHANNELS);
     vi.spyOn(api, 'getTransactions').mockResolvedValue([]);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow());
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(EMPTY_STATS);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue({
       days: 30,
@@ -323,6 +327,15 @@ describe('RecordSheet', () => {
     expect(screen.getByTestId('settings-section')).toHaveTextContent('channels');
     expect(screen.getByTestId('draft-amount')).toHaveTextContent('1280');
     expect(screen.getByTestId('return-flag')).toHaveTextContent('yes');
+    await user.click(screen.getByRole('button', { name: '继续记账' }));
+    const resumed = await screen.findByRole('dialog', { name: '记一笔' });
+    expect(within(resumed).getByLabelText('金额')).toHaveValue('1280');
+    expect(within(resumed).getByRole('tab', { name: '还款' })).toHaveAttribute('aria-selected', 'true');
+    await user.click(within(resumed).getByRole('button', { name: '关闭' }));
+    expect(screen.getByTestId('draft-amount')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('return-flag')).toHaveTextContent('no');
+    await user.click(screen.getByRole('button', { name: '打开记账' }));
+    expect(within(await screen.findByRole('dialog', { name: '记一笔' })).getByLabelText('金额')).toHaveValue('');
   });
 
   it('preserves user input on network failure and prevents duplicate double-click submissions', async () => {

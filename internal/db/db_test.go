@@ -7,6 +7,76 @@ import (
 	"testing"
 )
 
+func TestSubscriptionCurrencyAndOrderMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.db")
+	open := func() *sql.DB {
+		t.Helper()
+		database, err := InitDB(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return database
+	}
+	database := open()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := database.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("ALTER TABLE subscriptions DROP COLUMN currency; ALTER TABLE subscriptions DROP COLUMN sort_order;")
+	exec("INSERT INTO subscription_groups(id, name) VALUES (1, 'Media')")
+	exec(`INSERT INTO subscriptions(group_id,name,amount_cents,billing_day,status) VALUES
+  (1,'Later',321,20,'paused'),(1,'Earlier',222,3,'active'),(1,'Same day',199,3,'active'),
+  (NULL,'Loose',499,12,'active'),(NULL,'Loose first',100,1,'paused')`)
+	database.Close()
+	database = open()
+	rows, err := database.Query("SELECT id, group_id, name, amount_cents, billing_day, status, currency, sort_order FROM subscriptions ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := []int{3, 1, 2, 2, 1}
+	names := []string{"Later", "Earlier", "Same day", "Loose", "Loose first"}
+	amounts := []int{321, 222, 199, 499, 100}
+	days := []int{20, 3, 3, 12, 1}
+	for i := range orders {
+		var id, amount, day, order int
+		var group sql.NullInt64
+		var name, status, currency string
+		if !rows.Next() {
+			t.Fatal("missing migrated subscription", i)
+		}
+		if err := rows.Scan(&id, &group, &name, &amount, &day, &status, &currency, &order); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus := "active"
+		if i == 0 || i == 4 {
+			wantStatus = "paused"
+		}
+		if id != i+1 || group.Valid != (i < 3) || (group.Valid && group.Int64 != 1) || name != names[i] || amount != amounts[i] || day != days[i] || status != wantStatus || currency != "CNY" || order != orders[i] {
+			t.Fatalf("unexpected migrated row: %d %v %s %d %d %s %s %d", id, group, name, amount, day, status, currency, order)
+		}
+	}
+	if rows.Next() {
+		t.Fatal("unexpected extra row")
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec("UPDATE subscriptions SET currency = 'EUR' WHERE id = 1"); err == nil {
+		t.Fatal("invalid currency accepted")
+	}
+	exec("UPDATE subscriptions SET sort_order = 9, currency = 'USD' WHERE id = 1")
+	database.Close()
+	database = open()
+	defer database.Close()
+	var order int
+	var currency string
+	if err := database.QueryRow("SELECT sort_order, currency FROM subscriptions WHERE id = 1").Scan(&order, &currency); err != nil || order != 9 || currency != "USD" {
+		t.Fatalf("second migration changed subscription: %d %s %v", order, currency, err)
+	}
+}
+
 func TestInitDB(t *testing.T) {
 	tempDir, err := os.MkdirTemp("", "ledger-db-test-*")
 	if err != nil {

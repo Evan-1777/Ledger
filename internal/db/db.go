@@ -111,6 +111,8 @@ func migrateAndSeed(db *sql.DB) error {
 		amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
 		billing_day INTEGER NOT NULL CHECK(billing_day BETWEEN 1 AND 31),
 		status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused')),
+		currency TEXT NOT NULL DEFAULT 'CNY' CHECK(currency IN ('CNY','USD')),
+		sort_order INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
 	);
 
@@ -141,6 +143,9 @@ func migrateAndSeed(db *sql.DB) error {
 	}
 	if err := migrateTransactionsColumns(tx); err != nil {
 		return fmt.Errorf("failed to migrate transactions columns: %w", err)
+	}
+	if err := migrateSubscriptionsColumns(tx); err != nil {
+		return fmt.Errorf("failed to migrate subscriptions columns: %w", err)
 	}
 	// Check if seed has already been initialized
 	var seedInit string
@@ -412,6 +417,28 @@ func migrateTransactionsColumns(tx *sql.Tx) error {
 		}
 	}
 
+	return nil
+}
+
+func migrateSubscriptionsColumns(tx *sql.Tx) error {
+	var currency, order int
+	if err := tx.QueryRow("SELECT COUNT(*) FILTER (WHERE name = 'currency'), COUNT(*) FILTER (WHERE name = 'sort_order') FROM pragma_table_info('subscriptions')").Scan(&currency, &order); err != nil {
+		return err
+	}
+	if currency == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN currency TEXT NOT NULL DEFAULT 'CNY' CHECK(currency IN ('CNY','USD'))"); err != nil {
+			return err
+		}
+	}
+	if order == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`WITH ranked AS (
+   SELECT id, ROW_NUMBER() OVER (PARTITION BY group_id ORDER BY billing_day, id) AS position FROM subscriptions
+  ) UPDATE subscriptions SET sort_order = ranked.position FROM ranked WHERE subscriptions.id = ranked.id`)
+		return err
+	}
 	return nil
 }
 

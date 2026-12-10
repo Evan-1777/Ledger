@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { defaultRate, transactionWindow } from './fixtures';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Capacitor } from '@capacitor/core';
 import App from '../src/App';
@@ -150,9 +151,13 @@ describe('Cross-page integrated user journeys', () => {
       if (!online) throw netErr;
       return channels;
     });
-    vi.spyOn(api, 'getTransactions').mockImplementation(async () => {
+    vi.spyOn(api, 'getTransactionsWindow').mockImplementation(async () => {
       if (!online) throw netErr;
-      return SNAPSHOT_TXS;
+      return transactionWindow(SNAPSHOT_TXS);
+    });
+    vi.spyOn(api, 'getExchangeRate').mockImplementation(async () => {
+      if (!online) throw netErr;
+      return defaultRate;
     });
     vi.spyOn(api, 'getStatsSummary').mockImplementation(async () => {
       if (!online) throw netErr;
@@ -250,6 +255,8 @@ describe('Cross-page integrated user journeys', () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue(BASE_CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(ASSET_CHANNELS);
     const txSpy = vi.spyOn(api, 'getTransactions').mockResolvedValue(SNAPSHOT_TXS);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow(SNAPSHOT_TXS));
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     const statsSummarySpy = vi.spyOn(api, 'getStatsSummary').mockResolvedValue(STATS_SUMMARY);
     const rangeSpy = vi.spyOn(api, 'getStatsRange').mockResolvedValue(RANGE_STATS);
     vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);
@@ -279,7 +286,7 @@ describe('Cross-page integrated user journeys', () => {
 
     await waitFor(() =>
       expect(txSpy).toHaveBeenLastCalledWith(
-        expect.objectContaining({ type: 'expense', categoryId: 1 })
+        expect.objectContaining({ type: 'expense', categoryId: 1, all: true })
       )
     );
     expect(screen.getByRole('region', { name: '当前筛选条件' })).toHaveTextContent('支出 · 餐饮');
@@ -295,6 +302,75 @@ describe('Cross-page integrated user journeys', () => {
       expect(updateCatSpy).toHaveBeenCalledWith(1, '餐饮', 1, 'expense', true)
     );
     await waitFor(() => expect(statsSummarySpy.mock.calls.length).toBeGreaterThan(statsBefore));
+  });
+
+  it('keeps a record draft and expanded transaction window across viewport interruption and editing', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(false);
+    await tokenStorage.setToken('valid-token');
+    vi.spyOn(api, 'checkAuth').mockResolvedValue(true);
+    vi.spyOn(api, 'getCategories').mockResolvedValue(BASE_CATEGORIES);
+    vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(ASSET_CHANNELS);
+    vi.spyOn(api, 'getStatsSummary').mockResolvedValue(STATS_SUMMARY);
+    vi.spyOn(api, 'getStatsRange').mockResolvedValue(RANGE_STATS);
+    vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);
+    vi.spyOn(api, 'getSubscriptions').mockResolvedValue([]);
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
+    let old = { ...SNAPSHOT_TXS[0], id: 101, description: '早期早餐', transacted_at: '2026-11-01T04:00:00Z' };
+    const windows = vi.spyOn(api, 'getTransactionsWindow').mockImplementation(async ({ days } = {}) =>
+      days === 60 ? transactionWindow([...SNAPSHOT_TXS, old], 60) : transactionWindow(SNAPSHOT_TXS, 30, 60, old.transacted_at));
+    const save = vi.spyOn(api, 'updateTransaction').mockImplementation(async (_id, input) => {
+      old = { ...old, description: input.description ?? old.description };
+      return old;
+    });
+    const original = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const mounted = render(<App />);
+    try {
+      const recentRow = await screen.findByText('离线早餐快照');
+      await user.click(screen.getByRole('button', { name: '展示更多' }));
+      await screen.findByText('早期早餐');
+      expect(windows).toHaveBeenLastCalledWith({ days: 60 });
+      await user.click(screen.getByTestId('mobile-record-fab'));
+      const draft = await screen.findByRole('dialog', { name: '记一笔' });
+      await user.type(within(draft).getByLabelText('金额'), '18.50');
+      await user.type(within(draft).getByLabelText('用途说明'), '前台草稿');
+      act(() => {
+        viewport.height = window.innerHeight - 340;
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('340px');
+      act(() => {
+        hidden.mockReturnValue(true);
+        document.dispatchEvent(new Event('visibilitychange'));
+        viewport.height = window.innerHeight;
+        hidden.mockReturnValue(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+      expect(document.documentElement.dataset.keyboardOpen).toBe('false');
+      expect(within(draft).getByLabelText('金额')).toHaveValue('18.50');
+      expect(within(draft).getByLabelText('用途说明')).toHaveValue('前台草稿');
+      await user.click(within(draft).getByRole('button', { name: '关闭' }));
+      expect(screen.getByTestId('mobile-record-fab')).toBeEnabled();
+      await user.click(screen.getByText('早期早餐'));
+      const editor = await screen.findByRole('dialog', { name: '编辑账单' });
+      const note = within(editor).getByLabelText('用途说明');
+      await user.clear(note);
+      await user.type(note, '已更新的早期早餐');
+      await user.click(within(editor).getByRole('button', { name: '保存修改' }));
+      expect(await screen.findByText('已更新的早期早餐')).toBeInTheDocument();
+      expect(screen.getByText('离线早餐快照')).toBe(recentRow);
+      expect(save).toHaveBeenCalledWith(101, expect.objectContaining({ description: '已更新的早期早餐' }));
+      expect(windows).toHaveBeenLastCalledWith({ days: 60 });
+    } finally {
+      mounted.unmount();
+      hidden.mockRestore();
+      if (original) Object.defineProperty(window, 'visualViewport', original);
+      else Reflect.deleteProperty(window, 'visualViewport');
+    }
   });
 
   it('Scenario 3: Web hides server URL while Native enforces LAN HTTP policy, and 4-level Android back arbitration unwinds confirm -> drawer -> stream -> exit', async () => {
@@ -325,7 +401,8 @@ describe('Cross-page integrated user journeys', () => {
     vi.spyOn(api, 'checkAuth').mockResolvedValue(true);
     vi.spyOn(api, 'getCategories').mockResolvedValue(BASE_CATEGORIES);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue(ASSET_CHANNELS);
-    vi.spyOn(api, 'getTransactions').mockResolvedValue(SNAPSHOT_TXS);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow(SNAPSHOT_TXS));
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(STATS_SUMMARY);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue(RANGE_STATS);
     vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);

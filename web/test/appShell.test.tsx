@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { defaultRate, transactionWindow } from './fixtures';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { OverlayStackProvider } from '../src/components/OverlayStack';
@@ -106,6 +107,8 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
     vi.spyOn(api, 'getCategories').mockResolvedValue([]);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue([]);
     vi.spyOn(api, 'getTransactions').mockResolvedValue([]);
+    vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow());
+    vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue({
       week_expense: 0,
       week_income: 0,

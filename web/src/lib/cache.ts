@@ -1,5 +1,5 @@
 import { kvStorage } from '../native/storage';
-import type { Category, PaymentMethod, StatsSummary, Transaction } from './api';
+import type { Category, ExchangeRate, PaymentMethod, StatsSummary, Transaction } from './api';
 
 export const CACHE_VERSION = 1;
 
@@ -8,6 +8,10 @@ export const CACHE_KEYS = {
   transactions: 'ledger_snapshot_transactions',
   stats: 'ledger_snapshot_stats',
 } as const;
+
+function snapshotVersion(key: string): number {
+  return key === CACHE_KEYS.transactions ? 2 : CACHE_VERSION;
+}
 
 export interface CacheEnvelope<T> {
   version: number;
@@ -18,6 +22,7 @@ export interface CacheEnvelope<T> {
 export interface ConfigSnapshot {
   categories: Category[];
   paymentMethods: PaymentMethod[];
+  exchangeRate?: ExchangeRate;
 }
 
 export interface ColdStartSnapshots {
@@ -39,7 +44,7 @@ export async function readSnapshot<T>(key: string, serverKey: string): Promise<T
     if (
       !parsed ||
       typeof parsed !== 'object' ||
-      parsed.version !== CACHE_VERSION ||
+      parsed.version !== snapshotVersion(key) ||
       parsed.server !== serverKey ||
       !('data' in parsed) ||
       parsed.data === undefined
@@ -55,7 +60,7 @@ export async function readSnapshot<T>(key: string, serverKey: string): Promise<T
 export async function writeSnapshot<T>(key: string, serverKey: string, data: T): Promise<void> {
   try {
     const envelope: CacheEnvelope<T> = {
-      version: CACHE_VERSION,
+      version: snapshotVersion(key),
       server: serverKey,
       data,
     };

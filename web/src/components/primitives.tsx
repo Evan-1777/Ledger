@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FC, ReactNode } from 'react';
 import {
@@ -14,6 +14,7 @@ import {
 import { useOverlayRegistration } from './OverlayStack';
 import { resolveTone } from '../lib/format.ts';
 import type { AmountTone } from '../lib/format.ts';
+import { lifecycle } from '../native/lifecycle';
 
 /* ============================== Body scroll lock refcount ============================== */
 
@@ -631,7 +632,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
   const id = useId();
   const titleId = `${id}-title`;
   const panelRef = useRef<HTMLDivElement>(null);
-  const dragStartYRef = useRef<number | null>(null);
+  const dragRef = useRef<{ start: number; offset: number; pointer: number; handle: HTMLElement } | null>(null);
   const focusTimerRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
@@ -642,43 +643,64 @@ export const SheetDialog: FC<SheetDialogProps> = ({
     onDismiss: onClose,
   });
 
+  const cancelFocusScroll = useCallback(() => {
+    if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = null;
+  }, []);
+
+  const resetDrag = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    if (drag.handle.hasPointerCapture?.(drag.pointer)) drag.handle.releasePointerCapture(drag.pointer);
+    setDragOffsetY(0);
+  }, []);
+
+  const interrupt = useCallback(() => {
+    cancelFocusScroll();
+    resetDrag();
+  }, [cancelFocusScroll, resetDrag]);
+
   useEffect(() => {
     if (!open) return;
     const prevActive = document.activeElement as HTMLElement | null;
     const unlock = lockBodyScroll();
-    const raf = requestAnimationFrame(() => focusFirstElement(panelRef.current));
-    return () => {
+    const raf = requestAnimationFrame(() => {
+      if (!document.hidden) focusFirstElement(panelRef.current);
+    });
+    const stop = lifecycle.onInteractionInterrupted(() => {
       cancelAnimationFrame(raf);
-      if (focusTimerRef.current !== null) {
-        window.clearTimeout(focusTimerRef.current);
-        focusTimerRef.current = null;
-      }
+      interrupt();
+    });
+    return () => {
+      stop();
+      cancelAnimationFrame(raf);
+      interrupt();
       unlock();
-      if (prevActive && prevActive.isConnected) {
-        prevActive.focus();
-      }
+      if (prevActive?.isConnected && !document.hidden) prevActive.focus({ preventScroll: true });
     };
-  }, [open]);
+  }, [open, interrupt]);
 
   if (!open) return null;
 
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (locked) return;
-    dragStartYRef.current = e.clientY;
+    if (locked || e.button !== 0 || dragRef.current) return;
+    dragRef.current = { start: e.clientY, offset: 0, pointer: e.pointerId, handle: e.currentTarget };
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
 
   const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartYRef.current === null || locked) return;
-    const delta = Math.max(0, e.clientY - dragStartYRef.current);
-    setDragOffsetY(delta);
+    const drag = dragRef.current;
+    if (!drag || drag.pointer !== e.pointerId || locked) return;
+    drag.offset = Math.max(0, e.clientY - drag.start);
+    setDragOffsetY(drag.offset);
   };
 
-  const handleDragEnd = () => {
-    if (dragStartYRef.current === null) return;
-    const shouldClose = dragOffsetY > 72 && !locked;
-    dragStartYRef.current = null;
-    setDragOffsetY(0);
+  const handleDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointer !== e.pointerId) return;
+    const shouldClose = drag.offset > 72 && !locked;
+    resetDrag();
     if (shouldClose) onClose();
   };
 
@@ -707,13 +729,13 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         tabIndex={-1}
         onFocusCapture={(e) => {
           const target = e.target as HTMLElement | null;
-          if (!target || !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-          if (focusTimerRef.current !== null) {
-            window.clearTimeout(focusTimerRef.current);
-          }
+          if (document.hidden || !target || !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+          cancelFocusScroll();
           focusTimerRef.current = window.setTimeout(() => {
             focusTimerRef.current = null;
-            target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+            if (!document.hidden && document.activeElement === target) {
+              target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+            }
           }, 120);
         }}
         style={{
@@ -731,7 +753,8 @@ export const SheetDialog: FC<SheetDialogProps> = ({
           onPointerDown={handleDragStart}
           onPointerMove={handleDragMove}
           onPointerUp={handleDragEnd}
-          onPointerCancel={handleDragEnd}
+          onPointerCancel={interrupt}
+          onLostPointerCapture={resetDrag}
           className="lg:hidden flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing flex-shrink-0"
         >
           <span className="w-9 h-1 rounded-full bg-[var(--label-tertiary)]/30" />

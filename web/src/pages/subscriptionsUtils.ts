@@ -1,4 +1,4 @@
-import type { Subscription, SubscriptionGroup } from '../lib/api';
+import type { Subscription, SubscriptionCurrency, SubscriptionGroup } from '../lib/api';
 
 export type SubscriptionFilter = 'all' | 'active' | 'paused';
 
@@ -7,6 +7,7 @@ export interface SubscriptionSection {
   name: string;
   group: SubscriptionGroup | null;
   items: Subscription[];
+  allIds: number[];
   activeCount: number;
   totalCount: number;
   monthlyCents: number;
@@ -18,6 +19,7 @@ export interface SubscriptionSummary {
   upcomingCents: number;
   upcomingCount: number;
   activeCount: number;
+  hasActiveUsd: boolean;
 }
 
 export function startOfLocalDay(now: Date): Date {
@@ -51,54 +53,64 @@ export function formatRenewalDate(date: Date): string {
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
-export function summarizeSubscriptions(subs: Subscription[], now: Date): SubscriptionSummary {
+export function toCnyCents(amountCents: number, currency: SubscriptionCurrency, usdCnyRate: number): number {
+  if (currency !== 'USD') return amountCents;
+  // The stored rate has four decimal places; scale it before rounding half-cents.
+  return Math.round(amountCents * Math.round(usdCnyRate * 10_000) / 10_000);
+}
+
+export function summarizeSubscriptions(subs: Subscription[], now: Date, usdCnyRate = 7.25): SubscriptionSummary {
   const today = startOfLocalDay(now);
   let monthlyCents = 0;
   let upcomingCents = 0;
   let upcomingCount = 0;
   let activeCount = 0;
+  let hasActiveUsd = false;
 
   for (const sub of subs) {
     if (sub.status !== 'active') continue;
     activeCount += 1;
-    monthlyCents += sub.amount_cents;
+    if (sub.currency === 'USD') hasActiveUsd = true;
+    const cnyCents = toCnyCents(sub.amount_cents, sub.currency, usdCnyRate);
+    monthlyCents += cnyCents;
     const diff = calendarDayDiff(today, nextRenewalDate(sub.billing_day, now));
     if (diff >= 0 && diff <= 6) {
-      upcomingCents += sub.amount_cents;
+      upcomingCents += cnyCents;
       upcomingCount += 1;
     }
   }
 
-  return { monthlyCents, annualCents: monthlyCents * 12, upcomingCents, upcomingCount, activeCount };
+  return { monthlyCents, annualCents: monthlyCents * 12, upcomingCents, upcomingCount, activeCount, hasActiveUsd };
 }
 
-const byRenewalThenName = (now: Date) => (a: Subscription, b: Subscription) => {
-  const diff = nextRenewalDate(a.billing_day, now).getTime() - nextRenewalDate(b.billing_day, now).getTime();
-  return diff !== 0 ? diff : a.name.localeCompare(b.name, 'zh-CN');
-};
+export function mergeSubsetOrder(allGroupIds: number[], visibleIds: number[], reorderedVisibleIds: number[]): number[] {
+  const visible = new Set(visibleIds);
+  let index = 0;
+  return allGroupIds.map((id) => visible.has(id) ? reorderedVisibleIds[index++] : id);
+}
 
 export function buildSubscriptionSections(
   groups: SubscriptionGroup[],
   subs: Subscription[],
   filter: SubscriptionFilter,
-  now: Date
+  usdCnyRate = 7.25
 ): SubscriptionSection[] {
   const orderedGroups = [...groups].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
   const sections: SubscriptionSection[] = [];
 
   const toSection = (key: string, name: string, group: SubscriptionGroup | null, groupSubs: Subscription[]) => {
-    const items = groupSubs
-      .filter((sub) => filter === 'all' || sub.status === filter)
-      .sort(byRenewalThenName(now));
+    groupSubs.sort((a, b) => a.sort_order - b.sort_order || a.billing_day - b.billing_day || a.id - b.id);
+    const items = groupSubs.filter((sub) => filter === 'all' || sub.status === filter);
     if (filter !== 'all' && items.length === 0) return;
     sections.push({
       key,
       name,
       group,
       items,
+      allIds: groupSubs.map((sub) => sub.id),
       activeCount: groupSubs.filter((sub) => sub.status === 'active').length,
       totalCount: groupSubs.length,
-      monthlyCents: groupSubs.reduce((sum, sub) => (sub.status === 'active' ? sum + sub.amount_cents : sum), 0),
+      monthlyCents: groupSubs.reduce((sum, sub) => (sub.status === 'active' ? sum + toCnyCents(sub.amount_cents, sub.currency, usdCnyRate) : sum), 0),
     });
   };
 

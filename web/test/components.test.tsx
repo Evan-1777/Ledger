@@ -111,6 +111,29 @@ describe('OverlayStack & Sheet/ConfirmDialog', () => {
     expect(screen.getByText('sheet-body')).toBeInTheDocument();
   });
 
+  test.each(['pointercancel', 'background', 'blur'])('resets a sheet drag on %s without closing it', (interruption) => {
+    const close = vi.fn();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    render(<SheetDialog open title="中断手势" onClose={close}><input aria-label="金额" defaultValue="128" /></SheetDialog>);
+    const panel = screen.getByRole('dialog', { name: '中断手势' });
+    const grabber = panel.firstElementChild!;
+    fireEvent.pointerDown(grabber, { pointerId: 8, button: 0, clientY: 100 });
+    fireEvent.pointerMove(grabber, { pointerId: 8, clientY: 210 });
+    expect(panel.style.transform).toBe('translateY(110px)');
+    if (interruption === 'pointercancel') fireEvent.pointerCancel(grabber, { pointerId: 8 });
+    else if (interruption === 'blur') fireEvent.blur(window);
+    else {
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event('visibilitychange'));
+    }
+    fireEvent.pointerUp(grabber, { pointerId: 8, clientY: 210 });
+    expect(panel.style.transform).toBe('');
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('金额')).toHaveValue('128');
+    expect(document.body.style.overflow).toBe('hidden');
+    hidden.mockRestore();
+  });
+
   test('auto-unregisters overlay when component unmounts', () => {
     const stackRef: { current: OverlayStackAPI | null } = { current: null };
     function UnmountHarness({ show }: { show: boolean }) {

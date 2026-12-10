@@ -58,6 +58,14 @@ export interface Transaction {
   refunded_at?: string | null;
 }
 
+export interface TransactionWindowResponse {
+  items: Transaction[];
+  window_days: number;
+  has_more: boolean;
+  next_window_days: number | null;
+  latest_older_at: string | null;
+}
+
 export interface TransactionQuery {
   type?: 'all' | 'expense' | 'income' | 'repayment' | 'transfer';
   categoryId?: number;
@@ -65,6 +73,7 @@ export interface TransactionQuery {
   paymentMethodId?: number;
   q?: string;
   limit?: number;
+  all?: boolean;
 }
 
 export interface TagStat {
@@ -122,6 +131,14 @@ export interface SubscriptionGroup {
   created_at: string;
 }
 
+export type SubscriptionCurrency = 'CNY' | 'USD';
+
+export interface ExchangeRate {
+  usd_cny: number;
+  updated_at: string | null;
+  source: 'default' | 'manual' | 'sync';
+}
+
 export interface Subscription {
   id: number;
   group_id: number | null;
@@ -130,6 +147,8 @@ export interface Subscription {
   amount: number;
   billing_day: number;
   status: 'active' | 'paused';
+  currency: SubscriptionCurrency;
+  sort_order: number;
   created_at: string;
 }
 
@@ -139,6 +158,7 @@ export interface SubscriptionInput {
   amount: number;
   billing_day: number;
   status: 'active' | 'paused';
+  currency?: SubscriptionCurrency;
 }
 
 export interface AssetSummary {
@@ -340,6 +360,10 @@ export const api = {
   },
 
   // Transactions
+  getTransactionsWindow(params?: { days?: number }): Promise<TransactionWindowResponse> {
+    return httpRequest<TransactionWindowResponse>('/api/transactions/window', { query: { days: params?.days } });
+  },
+
   getTransactions(
     queryOrType?: TransactionQuery | 'all' | 'expense' | 'income' | 'repayment' | 'transfer',
     legacyLimit = 100
@@ -356,7 +380,8 @@ export const api = {
         tag_id: q.tagId,
         payment_method_id: q.paymentMethodId,
         q: q.q?.trim() || undefined,
-        limit: q.limit ?? 100,
+        all: q.all ? 1 : undefined,
+        limit: q.all ? undefined : q.limit ?? 100,
       },
     });
   },
@@ -458,6 +483,24 @@ export const api = {
       method: 'PUT',
       body: data,
     });
+  },
+
+  reorderSubscriptions(groupId: number | null, orderedIds: number[]): Promise<{ success: boolean }> {
+    return httpRequest('/api/subscriptions/reorder', {
+      method: 'PUT', body: { group_id: groupId, ordered_ids: orderedIds },
+    });
+  },
+
+  getExchangeRate(): Promise<ExchangeRate> {
+    return httpRequest('/api/exchange-rate');
+  },
+
+  updateExchangeRate(usdCny: number): Promise<ExchangeRate> {
+    return httpRequest('/api/exchange-rate', { method: 'PUT', body: { usd_cny: usdCny } });
+  },
+
+  syncExchangeRate(): Promise<ExchangeRate> {
+    return httpRequest('/api/exchange-rate/sync', { method: 'POST' });
   },
 
   deleteSubscription(id: number): Promise<{ success: boolean }> {

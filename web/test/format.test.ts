@@ -26,6 +26,11 @@ describe('format - formatMoney', () => {
     assert.strictEqual(formatMoney(0), '¥0.00');
   });
 
+  test('uses the selected currency without changing the default CNY output', () => {
+    assert.strictEqual(formatMoney(20, { sign: 'none', currency: 'USD' }), '$20.00');
+    assert.strictEqual(formatMoney(20, { sign: 'none', currency: 'CNY' }), '¥20.00');
+  });
+
   test('omits currency symbol when requested', () => {
     assert.strictEqual(formatMoney(1234.5, { sign: 'none', withCurrency: false }), '1,234.50');
     assert.strictEqual(formatMoney(-42, { sign: 'none', withCurrency: false }), '42.00');

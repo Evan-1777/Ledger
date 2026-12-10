@@ -14,6 +14,7 @@ import {
 } from '../lib/api';
 import type {
   Category,
+  ExchangeRate,
   PaymentMethod,
   RangeStats,
   StatsQuery,
@@ -22,8 +23,11 @@ import type {
   SubscriptionGroup,
   Transaction,
   TransactionQuery,
+  TransactionWindowResponse,
 } from '../lib/api';
 import { CACHE_KEYS, writeSnapshot } from '../lib/cache';
+import type { ConfigSnapshot } from '../lib/cache';
+import { lifecycle } from '../native/lifecycle';
 import { isUnfilteredQuery } from '../pages/streamUtils';
 import { resolveStatsRange } from '../pages/statsUtils';
 import type { ToastMessage } from '../components/Toast';
@@ -36,6 +40,11 @@ export interface LedgerContextValue {
   configLoading: boolean;
   configLoaded: boolean;
   configError: string | null;
+  exchangeRate: ExchangeRate;
+  exchangeRateSaving: boolean;
+  refreshExchangeRate: () => Promise<void>;
+  updateExchangeRate: (rate: number) => Promise<boolean>;
+  syncExchangeRate: () => Promise<boolean>;
 
   // Transactions
   transactions: Transaction[];
@@ -43,6 +52,10 @@ export interface LedgerContextValue {
   transactionsLoading: boolean;
   transactionsLoaded: boolean;
   transactionsError: string | null;
+  txHasMore: boolean | null;
+  txLatestOlderAt: string | null;
+  transactionsExpanding: boolean;
+  loadMoreTransactions: () => Promise<void>;
 
   // Summary stats
   statsSummary: StatsSummary | null;
@@ -63,6 +76,8 @@ export interface LedgerContextValue {
   subscriptionsLoading: boolean;
   subscriptionsLoaded: boolean;
   subscriptionsError: string | null;
+  subscriptionsReordering: boolean;
+  reorderSubscriptions: (groupId: number | null, ids: number[]) => Promise<void>;
 
   // Toasts
   toasts: ToastMessage[];
@@ -81,6 +96,10 @@ export interface LedgerContextValue {
   onConfigMutated: () => Promise<void>;
   onSubscriptionsMutated: () => Promise<void>;
 }
+
+const DEFAULT_WINDOW_DAYS = 30;
+const DEFAULT_EXCHANGE_RATE: ExchangeRate = { usd_cny: 7.25, updated_at: null, source: 'default' };
+type WindowMeta = Omit<TransactionWindowResponse, 'items'>;
 
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
@@ -161,6 +180,12 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const [configLoaded, setConfigLoaded] = useState<boolean>(() => Boolean(initialSnapshots?.config));
   const [configLoading, setConfigLoading] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
+  const [exchangeRate, setExchangeRate] = useState(() => initialSnapshots?.config?.exchangeRate ?? DEFAULT_EXCHANGE_RATE);
+  const [exchangeRateSaving, setExchangeRateSaving] = useState(false);
+  const exchangeRateRef = useRef(exchangeRate);
+  const configSnapshotRef = useRef<ConfigSnapshot | null>(initialSnapshots?.config ?? null);
+  const exchangeGenRef = useRef(0);
+  const exchangeLockRef = useRef(false);
 
   const [transactions, setTransactions] = useState<Transaction[]>(
     () => initialSnapshots?.transactions ?? []
@@ -171,6 +196,10 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   );
   const [transactionsLoading, setTransactionsLoading] = useState(false);
   const [transactionsError, setTransactionsError] = useState<string | null>(null);
+  const [txWindow, setTxWindow] = useState<WindowMeta | null>(null);
+  const txWindowRef = useRef<WindowMeta | null>(null);
+  const [transactionsExpanding, setTransactionsExpanding] = useState(false);
+  const txBusyRef = useRef(false);
 
   const [statsSummary, setStatsSummary] = useState<StatsSummary | null>(
     () => initialSnapshots?.stats ?? null
@@ -190,6 +219,9 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const [subscriptionsLoaded, setSubscriptionsLoaded] = useState(false);
   const [subscriptionsLoading, setSubscriptionsLoading] = useState(false);
   const [subscriptionsError, setSubscriptionsError] = useState<string | null>(null);
+  const [subscriptionsReordering, setSubscriptionsReordering] = useState(false);
+  const subscriptionsRef = useRef(subscriptions);
+  const reorderPending = useRef<Promise<void> | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -203,8 +235,7 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
 
   const configLoadedRef = useRef(configLoaded);
   configLoadedRef.current = configLoaded;
-  const txLoadedRef = useRef(transactionsLoaded);
-  txLoadedRef.current = transactionsLoaded;
+  const txLoadedRef = useRef(Boolean(initialSnapshots?.transactions?.length));
   const statsLoadedRef = useRef(statsLoaded);
   statsLoadedRef.current = statsLoaded;
   const rangeLoadedRef = useRef(rangeLoaded);
@@ -213,7 +244,6 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   subLoadedRef.current = subscriptionsLoaded;
 
   const txQueryRef = useRef(transactionQuery);
-  txQueryRef.current = transactionQuery;
   const statsQueryRef = useRef(statsQuery);
   statsQueryRef.current = statsQuery;
 
@@ -271,33 +301,108 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
     [expire, showToast]
   );
 
-  const refreshTransactions = useCallback(
-    async (queryOverride?: TransactionQuery) => {
-      const query = queryOverride ?? txQueryRef.current;
-      const gen = ++txGenRef.current;
-      setTransactionsLoading(true);
-      setTransactionsError(null);
-      try {
-        const list = await api.getTransactions(query);
+  const writeConfigSnapshot = useCallback(() => {
+    const config = configSnapshotRef.current;
+    if (config) void writeSnapshot(CACHE_KEYS.config, serverKey, { ...config, exchangeRate: exchangeRateRef.current });
+  }, [serverKey]);
+
+  const applyExchangeRate = useCallback((rate: ExchangeRate) => {
+    exchangeRateRef.current = rate;
+    setExchangeRate(rate);
+    writeConfigSnapshot();
+  }, [writeConfigSnapshot]);
+
+  const refreshExchangeRate = useCallback(async () => {
+    if (exchangeLockRef.current) return;
+    const gen = ++exchangeGenRef.current;
+    try {
+      const rate = await api.getExchangeRate();
+      if (gen === exchangeGenRef.current) applyExchangeRate(rate);
+    } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) void expire('登录已过期，请重新解锁');
+    }
+  }, [applyExchangeRate, expire]);
+
+  const saveExchangeRate = useCallback(async (write: () => Promise<ExchangeRate>, failure: string) => {
+    if (exchangeLockRef.current) return false;
+    exchangeLockRef.current = true;
+    ++exchangeGenRef.current;
+    setExchangeRateSaving(true);
+    try {
+      applyExchangeRate(await write());
+      return true;
+    } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) void expire('登录已过期，请重新解锁');
+      else showToast('error', failure);
+      return false;
+    } finally {
+      exchangeLockRef.current = false;
+      setExchangeRateSaving(false);
+    }
+  }, [applyExchangeRate, expire, showToast]);
+
+  const updateExchangeRate = useCallback((rate: number) =>
+    saveExchangeRate(() => api.updateExchangeRate(rate), '汇率保存失败，请重试'), [saveExchangeRate]);
+  const syncExchangeRate = useCallback(() =>
+    saveExchangeRate(() => api.syncExchangeRate(), '未能同步汇率，仍使用当前汇率'), [saveExchangeRate]);
+
+  const requestTransactions = useCallback(async (query: TransactionQuery, days?: number) => {
+    const gen = ++txGenRef.current;
+    const unfiltered = isUnfilteredQuery(query);
+    txBusyRef.current = true;
+    setTransactionsExpanding(days !== undefined);
+    setTransactionsLoading(true);
+    setTransactionsError(null);
+    try {
+      let list: Transaction[];
+      if (unfiltered) {
+        const { items, ...window } = await api.getTransactionsWindow({ days: days ?? txWindowRef.current?.window_days ?? DEFAULT_WINDOW_DAYS });
         if (gen !== txGenRef.current) return;
-        setTransactions(list);
-        setTransactionsLoaded(true);
-        txLoadedRef.current = true;
-        setTransactionsError(null);
-        if (isUnfilteredQuery(query)) {
-          void writeSnapshot(CACHE_KEYS.transactions, serverKey, list);
-        }
-      } catch (err) {
+        list = items;
+        txWindowRef.current = window;
+        setTxWindow(window);
+        if (window.window_days === DEFAULT_WINDOW_DAYS) void writeSnapshot(CACHE_KEYS.transactions, serverKey, list);
+      } else {
+        list = await api.getTransactions({ ...query, all: true });
         if (gen !== txGenRef.current) return;
-        handleDomainError(err, txLoadedRef.current, setTransactionsError, '账目流水加载失败');
-      } finally {
-        if (gen === txGenRef.current) {
-          setTransactionsLoading(false);
-        }
       }
-    },
-    [serverKey, handleDomainError]
-  );
+      setTransactions(list);
+      setTransactionsLoaded(true);
+      txLoadedRef.current = true;
+    } catch (err) {
+      if (gen !== txGenRef.current) return;
+      handleDomainError(err, txLoadedRef.current, setTransactionsError, '账目流水加载失败');
+    } finally {
+      if (gen === txGenRef.current) {
+        txBusyRef.current = false;
+        setTransactionsLoading(false);
+        setTransactionsExpanding(false);
+      }
+    }
+  }, [serverKey, handleDomainError]);
+
+  const refreshTransactions = useCallback((queryOverride?: TransactionQuery) =>
+    requestTransactions(queryOverride ?? txQueryRef.current), [requestTransactions]);
+
+  const loadMoreTransactions = useCallback(async () => {
+    const query = txQueryRef.current;
+    const next = txWindowRef.current?.next_window_days;
+    if (txBusyRef.current || !isUnfilteredQuery(query) || !next) return;
+    await requestTransactions(query, next);
+  }, [requestTransactions]);
+
+  const setTransactionQuery = useCallback((next: TransactionQuery) => {
+    const prev = txQueryRef.current;
+    if (isUnfilteredQuery(prev) && isUnfilteredQuery(next)) return;
+    txQueryRef.current = next;
+    txWindowRef.current = null;
+    txLoadedRef.current = false;
+    setTxWindow(null);
+    setTransactionsLoaded(false);
+    setTransactions([]);
+    setTransactionQueryState(next);
+    void refreshTransactions(next);
+  }, [refreshTransactions]);
 
   const refreshStatsSummary = useCallback(async () => {
     const gen = ++statsGenRef.current;
@@ -358,18 +463,12 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
       setConfigLoaded(true);
       configLoadedRef.current = true;
       setConfigError(null);
-      void writeSnapshot(CACHE_KEYS.config, serverKey, {
-        categories: cats,
-        paymentMethods: pms,
-      });
+      configSnapshotRef.current = { categories: cats, paymentMethods: pms };
+      writeConfigSnapshot();
 
       // Prune stale filter dimensions after config refresh
       const prunedTx = pruneTransactionQuery(txQueryRef.current, cats, pms);
-      if (prunedTx.changed) {
-        txQueryRef.current = prunedTx.next;
-        setTransactionQueryState(prunedTx.next);
-        void refreshTransactions(prunedTx.next);
-      }
+      if (prunedTx.changed) setTransactionQuery(prunedTx.next);
       const prunedStats = pruneStatsQuery(statsQueryRef.current, cats);
       if (prunedStats.changed) {
         statsQueryRef.current = prunedStats.next;
@@ -384,9 +483,10 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
         setConfigLoading(false);
       }
     }
-  }, [serverKey, handleDomainError, refreshTransactions, refreshRangeStats]);
+  }, [writeConfigSnapshot, handleDomainError, setTransactionQuery, refreshRangeStats]);
 
   const refreshSubscriptions = useCallback(async () => {
+    while (reorderPending.current) await reorderPending.current;
     const gen = ++subGenRef.current;
     setSubscriptionsLoading(true);
     setSubscriptionsError(null);
@@ -397,6 +497,7 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
       ]);
       if (gen !== subGenRef.current) return;
       setSubscriptionGroups(groups);
+      subscriptionsRef.current = items;
       setSubscriptions(items);
       setSubscriptionsLoaded(true);
       subLoadedRef.current = true;
@@ -411,14 +512,39 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
     }
   }, [handleDomainError]);
 
-  const setTransactionQuery = useCallback(
-    (next: TransactionQuery) => {
-      txQueryRef.current = next;
-      setTransactionQueryState(next);
-      void refreshTransactions(next);
-    },
-    [refreshTransactions]
-  );
+  const reorderSubscriptions = useCallback(async (groupId: number | null, ids: number[]) => {
+    if (reorderPending.current) return;
+    const members = subscriptionsRef.current.filter((s) => s.group_id === groupId);
+    const previous = new Map(members.map((s) => [s.id, s.sort_order]));
+    const positions = new Map(ids.map((id, index) => [id, index + 1]));
+    if (ids.length !== members.length || positions.size !== previous.size || ids.some((id) => !previous.has(id))) return;
+    const apply = (order: Map<number, number>) => {
+      const items = subscriptionsRef.current.map((item) => {
+        const position = item.group_id === groupId ? order.get(item.id) : undefined;
+        return position === undefined ? item : { ...item, sort_order: position };
+      });
+      subscriptionsRef.current = items;
+      setSubscriptions(items);
+    };
+    ++subGenRef.current;
+    setSubscriptionsLoading(false);
+    setSubscriptionsReordering(true);
+    apply(positions);
+    const pending = Promise.resolve().then(async () => {
+      try {
+        await api.reorderSubscriptions(groupId, ids);
+      } catch (err) {
+        apply(previous);
+        if (err instanceof ApiError && err.isUnauthorized) void expire('登录已过期，请重新解锁');
+        else showToast('error', '订阅排序保存失败，已恢复原顺序');
+      } finally {
+        reorderPending.current = null;
+        setSubscriptionsReordering(false);
+      }
+    });
+    reorderPending.current = pending;
+    await pending;
+  }, [expire, showToast]);
 
   const setStatsQuery = useCallback(
     (next: StatsQuery) => {
@@ -446,6 +572,7 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   useEffect(() => {
     if (phase !== 'authenticated') return;
     void refreshConfig();
+    void refreshExchangeRate();
     void refreshTransactions();
     void refreshStatsSummary();
     void refreshRangeStats();
@@ -453,24 +580,39 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   }, [
     phase,
     refreshConfig,
+    refreshExchangeRate,
     refreshTransactions,
     refreshStatsSummary,
     refreshRangeStats,
     refreshSubscriptions,
   ]);
 
+  useEffect(() => {
+    if (phase !== 'authenticated') return;
+    return lifecycle.onForegroundResume(() => { void refreshExchangeRate(); });
+  }, [phase, refreshExchangeRate]);
+
   const value = useMemo<LedgerContextValue>(
     () => ({
+      txHasMore: txWindow?.has_more ?? null,
+      txLatestOlderAt: txWindow?.latest_older_at ?? null,
       categories,
       paymentMethods,
       configLoading,
       configLoaded,
       configError,
+      exchangeRate,
+      exchangeRateSaving,
+      refreshExchangeRate,
+      updateExchangeRate,
+      syncExchangeRate,
       transactions,
       transactionQuery,
       transactionsLoading,
       transactionsLoaded,
       transactionsError,
+      transactionsExpanding,
+      loadMoreTransactions,
       statsSummary,
       statsLoading,
       statsLoaded,
@@ -485,6 +627,8 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
       subscriptionsLoading,
       subscriptionsLoaded,
       subscriptionsError,
+      subscriptionsReordering,
+      reorderSubscriptions,
       toasts,
       showToast,
       dismissToast,
@@ -500,16 +644,24 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
       onSubscriptionsMutated,
     }),
     [
+      txWindow,
       categories,
       paymentMethods,
       configLoading,
       configLoaded,
       configError,
+      exchangeRate,
+      exchangeRateSaving,
+      refreshExchangeRate,
+      updateExchangeRate,
+      syncExchangeRate,
       transactions,
       transactionQuery,
       transactionsLoading,
       transactionsLoaded,
       transactionsError,
+      transactionsExpanding,
+      loadMoreTransactions,
       statsSummary,
       statsLoading,
       statsLoaded,
@@ -524,6 +676,8 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
       subscriptionsLoading,
       subscriptionsLoaded,
       subscriptionsError,
+      subscriptionsReordering,
+      reorderSubscriptions,
       toasts,
       showToast,
       dismissToast,

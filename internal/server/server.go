@@ -67,6 +67,7 @@ func (s *Server) routes() {
 
 	// Transactions routes
 	s.mux.HandleFunc("GET /api/transactions", s.requireAuth(s.handleListTransactions))
+	s.mux.HandleFunc("GET /api/transactions/window", s.requireAuth(s.handleListTransactionWindow))
 	s.mux.HandleFunc("POST /api/transactions", s.requireAuth(s.handleCreateTransaction))
 	s.mux.HandleFunc("PUT /api/transactions/{id}", s.requireAuth(s.handleUpdateTransaction))
 	s.mux.HandleFunc("DELETE /api/transactions/{id}", s.requireAuth(s.handleDeleteTransaction))
@@ -82,7 +83,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/subscriptions", s.requireAuth(s.handleListSubscriptions))
 	s.mux.HandleFunc("POST /api/subscriptions", s.requireAuth(s.handleCreateSubscription))
 	s.mux.HandleFunc("PUT /api/subscriptions/{id}", s.requireAuth(s.handleUpdateSubscription))
+	s.mux.HandleFunc("PUT /api/subscriptions/reorder", s.requireAuth(s.handleReorderSubscriptions))
 	s.mux.HandleFunc("DELETE /api/subscriptions/{id}", s.requireAuth(s.handleDeleteSubscription))
+
+	// Exchange rate routes
+	s.mux.HandleFunc("GET /api/exchange-rate", s.requireAuth(s.handleGetExchangeRate))
+	s.mux.HandleFunc("PUT /api/exchange-rate", s.requireAuth(s.handleUpdateExchangeRate))
+	s.mux.HandleFunc("POST /api/exchange-rate/sync", s.requireAuth(s.handleSyncExchangeRate))
 
 	// Stats routes
 	s.mux.HandleFunc("GET /api/stats/summary", s.requireAuth(s.handleStatsSummary))

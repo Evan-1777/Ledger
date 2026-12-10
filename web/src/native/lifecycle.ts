@@ -14,27 +14,36 @@ export function computeResidualKeyboardInset(params: {
   return Math.max(params.visualViewportDiff, nativeResidual);
 }
 
+function watchNativeAppState(callback: (active: boolean) => void): () => void {
+  let listening = true;
+  let remove: (() => Promise<void>) | undefined;
+  void App.addListener('appStateChange', ({ isActive }) => {
+    if (listening) callback(isActive);
+  }).then((handle) => {
+    if (listening) remove = () => handle.remove();
+    else void handle.remove();
+  }).catch(() => { /* visibilitychange still works */ });
+  return () => {
+    listening = false;
+    void remove?.();
+  };
+}
+
 export const lifecycle = {
+  onInteractionInterrupted(callback: () => void): () => void {
+    const onVisibility = () => { if (document.hidden) callback(); };
+    window.addEventListener('blur', callback);
+    document.addEventListener('visibilitychange', onVisibility);
+    const stopNative = isNativePlatform() ? watchNativeAppState((active) => { if (!active) callback(); }) : undefined;
+    return () => {
+      window.removeEventListener('blur', callback);
+      document.removeEventListener('visibilitychange', onVisibility);
+      stopNative?.();
+    };
+  },
+
   onForegroundResume(callback: () => void): () => void {
-    if (isNativePlatform()) {
-      let active = true;
-      let removeHandle: (() => Promise<void>) | null = null;
-      void App.addListener('appStateChange', ({ isActive }) => {
-        if (active && isActive) {
-          callback();
-        }
-      }).then((handle) => {
-        if (!active) {
-          void handle.remove();
-        } else {
-          removeHandle = () => handle.remove();
-        }
-      });
-      return () => {
-        active = false;
-        void removeHandle?.();
-      };
-    }
+    if (isNativePlatform()) return watchNativeAppState((active) => { if (active) callback(); });
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -103,8 +112,20 @@ export const lifecycle = {
     let nativeKeyboardOpen = false;
     let nativeKeyboardHeight = 0;
     let pendingRaf: number | null = null;
+    let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+    let nativeActive = true;
+    let suspended = document.hidden;
+    const cancelFrame = () => {
+      if (pendingRaf !== null) cancelAnimationFrame(pendingRaf);
+      pendingRaf = null;
+    };
+    const cancelResumeCheck = () => {
+      clearTimeout(resumeTimer);
+      resumeTimer = undefined;
+    };
 
     const reconcile = (allowBaselineShrink = false) => {
+      if (suspended) return;
       const vv = window.visualViewport;
       const vvDiff = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
       const effectiveVvDiff = vvDiff > 60 ? vvDiff : 0;
@@ -134,94 +155,87 @@ export const lifecycle = {
     };
 
     const scheduleReconcile = (allowBaselineShrink = false) => {
-      if (pendingRaf !== null) {
-        cancelAnimationFrame(pendingRaf);
-      }
+      cancelFrame();
       pendingRaf = requestAnimationFrame(() => {
         pendingRaf = null;
         reconcile(allowBaselineShrink);
       });
     };
 
-    const onViewportChange = () => {
-      reconcile(false);
+    const onViewportChange = () => reconcile(false);
+    const onVisibilityChange = () => {
+      // Both sources may report one transition; resume only after neither says background.
+      const next = !nativeActive || document.hidden;
+      if (next === suspended) return;
+      suspended = next;
+      if (suspended) {
+        cancelFrame();
+        cancelResumeCheck();
+        nativeKeyboardOpen = false;
+        nativeKeyboardHeight = 0;
+        applyState(0, false);
+      } else {
+        reconcile(false);
+        resumeTimer = setTimeout(() => {
+          resumeTimer = undefined;
+          reconcile(true);
+        }, 200);
+      }
     };
 
     reconcile(false);
     window.addEventListener('resize', onViewportChange);
     window.visualViewport?.addEventListener('resize', onViewportChange);
     window.visualViewport?.addEventListener('scroll', onViewportChange);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
-    if (!isNativePlatform()) {
-      return () => {
-        if (pendingRaf !== null) {
-          cancelAnimationFrame(pendingRaf);
-          pendingRaf = null;
-        }
-        window.removeEventListener('resize', onViewportChange);
-        window.visualViewport?.removeEventListener('resize', onViewportChange);
-        window.visualViewport?.removeEventListener('scroll', onViewportChange);
-        applyState(0);
+    let listening = true;
+    const native = isNativePlatform();
+    const stopNative = native ? watchNativeAppState((active) => {
+      nativeActive = active;
+      onVisibilityChange();
+    }) : undefined;
+    const removers: (() => Promise<void>)[] = [];
+    const register = (listener: Promise<{ remove: () => Promise<void> }>) => {
+      void listener.then((handle) => {
+        if (listening) removers.push(() => handle.remove());
+        else void handle.remove();
+      }).catch(() => { /* use visualViewport when unavailable */ });
+    };
+    if (native) {
+      const onShow = ({ keyboardHeight }: { keyboardHeight: number }) => {
+        if (!listening || suspended) return;
+        cancelResumeCheck();
+        nativeKeyboardOpen = true;
+        nativeKeyboardHeight = keyboardHeight;
+        scheduleReconcile();
       };
+      register(Keyboard.addListener('keyboardWillShow', onShow));
+      register(Keyboard.addListener('keyboardDidShow', onShow));
+      register(Keyboard.addListener('keyboardWillHide', () => {
+        if (!listening || suspended) return;
+        cancelFrame();
+        nativeKeyboardOpen = false;
+        nativeKeyboardHeight = 0;
+        reconcile(false);
+      }));
+      register(Keyboard.addListener('keyboardDidHide', () => {
+        if (!listening || suspended) return;
+        nativeKeyboardOpen = false;
+        nativeKeyboardHeight = 0;
+        scheduleReconcile(true);
+      }));
     }
 
-    let active = true;
-    const removers: (() => Promise<void>)[] = [];
-    const register = async () => {
-      try {
-        const show = await Keyboard.addListener('keyboardWillShow', (info) => {
-          if (!active) return;
-          nativeKeyboardOpen = true;
-          nativeKeyboardHeight = info.keyboardHeight;
-          scheduleReconcile(false);
-        });
-        const didShow = await Keyboard.addListener('keyboardDidShow', (info) => {
-          if (!active) return;
-          nativeKeyboardOpen = true;
-          nativeKeyboardHeight = info.keyboardHeight;
-          scheduleReconcile(false);
-        });
-        const hide = await Keyboard.addListener('keyboardWillHide', () => {
-          if (!active) return;
-          if (pendingRaf !== null) {
-            cancelAnimationFrame(pendingRaf);
-            pendingRaf = null;
-          }
-          nativeKeyboardOpen = false;
-          nativeKeyboardHeight = 0;
-          reconcile(false);
-        });
-        const didHide = await Keyboard.addListener('keyboardDidHide', () => {
-          if (!active) return;
-          nativeKeyboardOpen = false;
-          nativeKeyboardHeight = 0;
-          scheduleReconcile(true);
-        });
-        if (!active) {
-          void Promise.all([show.remove(), didShow.remove(), hide.remove(), didHide.remove()]);
-        } else {
-          removers.push(
-            () => show.remove(),
-            () => didShow.remove(),
-            () => hide.remove(),
-            () => didHide.remove()
-          );
-        }
-      } catch {
-        // Fallback to visualViewport only
-      }
-    };
-    void register();
-
     return () => {
-      active = false;
-      if (pendingRaf !== null) {
-        cancelAnimationFrame(pendingRaf);
-        pendingRaf = null;
-      }
+      listening = false;
+      stopNative?.();
+      cancelFrame();
+      cancelResumeCheck();
       window.removeEventListener('resize', onViewportChange);
       window.visualViewport?.removeEventListener('resize', onViewportChange);
       window.visualViewport?.removeEventListener('scroll', onViewportChange);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       for (const rm of removers) void rm();
       applyState(0);
     };

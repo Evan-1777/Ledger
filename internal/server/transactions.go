@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -112,8 +113,28 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 		args = append(args, pattern, pattern, pattern, pattern, pattern)
 	}
 
-	var query strings.Builder
-	query.WriteString(`
+	where := ""
+	if len(conditions) > 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
+	}
+	where += transactionListOrder
+	if r.URL.Query().Get("all") == "1" {
+		limit = -1 // SQLite's unlimited row count; offset retains its existing meaning.
+	}
+	where += " LIMIT ? OFFSET ?"
+	args = append(args, limit, offset)
+	list, err := s.queryTransactions(r.Context(), where, args...)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+const transactionListOrder = " ORDER BY t.transacted_at DESC, t.id DESC"
+
+func (s *Server) queryTransactions(ctx context.Context, suffix string, args ...any) ([]Transaction, error) {
+	rows, err := s.db.QueryContext(ctx, `
 		SELECT t.id, t.type, t.amount_cents, t.fee_cents, t.description,
 		       t.payment_method_id, COALESCE(pm.name, ''),
 		       t.source_payment_method_id, COALESCE(spm.name, ''),
@@ -125,20 +146,9 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
 		LEFT JOIN categories c ON t.category_id = c.id
 		LEFT JOIN tags tg ON t.tag_id = tg.id
-	`)
-
-	if len(conditions) > 0 {
-		query.WriteString(" WHERE ")
-		query.WriteString(strings.Join(conditions, " AND "))
-	}
-
-	query.WriteString(" ORDER BY t.transacted_at DESC, t.id DESC LIMIT ? OFFSET ?")
-	args = append(args, limit, offset)
-
-	rows, err := s.db.QueryContext(r.Context(), query.String(), args...)
+	`+suffix, args...)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -157,8 +167,7 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 			&item.TransactedAt, &item.CreatedAt, &refundedAt,
 		)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
+			return nil, err
 		}
 		if srcPMID.Valid {
 			val := srcPMID.Int64
@@ -175,8 +184,66 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 		item.Fee = float64(item.FeeCents) / 100.0
 		list = append(list, item)
 	}
+	return list, rows.Err()
+}
 
-	writeJSON(w, http.StatusOK, list)
+type TransactionWindowResponse struct {
+	Items          []Transaction `json:"items"`
+	WindowDays     int           `json:"window_days"`
+	HasMore        bool          `json:"has_more"`
+	NextWindowDays *int          `json:"next_window_days"`
+	LatestOlderAt  *string       `json:"latest_older_at"`
+}
+
+func (s *Server) handleListTransactionWindow(w http.ResponseWriter, r *http.Request) {
+	const step = 30
+	days := step
+	if r.URL.Query().Has("days") {
+		var err error
+		days, err = strconv.Atoi(r.URL.Query().Get("days"))
+		if err != nil || days < 1 {
+			writeJSONError(w, http.StatusBadRequest, "days must be a positive integer")
+			return
+		}
+	}
+	now := nowFunc().In(time.Local)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	// RFC3339 stores four-digit years. An enormous window covers all stored dates.
+	start := "0000-01-01T00:00:00Z"
+	if int64(days-1) < transactionCalendarDay(today)-transactionCalendarDay(time.Date(0, 1, 2, 0, 0, 0, 0, time.UTC)) {
+		start = today.AddDate(0, 0, -(days - 1)).UTC().Format(time.RFC3339)
+	}
+	end := today.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
+	ctx := r.Context()
+	items, err := s.queryTransactions(ctx, " WHERE t.transacted_at >= ? AND t.transacted_at < ?"+transactionListOrder, start, end)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	result := TransactionWindowResponse{Items: items, WindowDays: days}
+	if err := s.db.QueryRowContext(ctx, "SELECT MAX(transacted_at) FROM transactions WHERE transacted_at < ?", start).Scan(&result.LatestOlderAt); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if result.LatestOlderAt != nil {
+		older, err := time.Parse(time.RFC3339, *result.LatestOlderAt)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "invalid stored transaction date")
+			return
+		}
+		needed := int(transactionCalendarDay(today)-transactionCalendarDay(older.In(time.Local))) + 1
+		next := days + step
+		if needed > next {
+			next = ((needed + step - 1) / step) * step
+		}
+		result.HasMore = true
+		result.NextWindowDays = &next
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func transactionCalendarDay(date time.Time) int64 {
+	return time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400
 }
 
 // escapeLike 转义 LIKE 模式中的通配符，使关键词按字面量匹配。

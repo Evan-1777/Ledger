@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FC, FormEvent } from 'react';
 import { ApiError, api } from '../lib/api';
 import type { Category, PaymentMethod, Tag } from '../lib/api';
+import { toLocalInputValue } from '../lib/format';
 import { isNativePlatform } from '../native/platform';
 import { validateServerUrlPolicy } from '../native/serverUrl';
 import { useLedger } from '../state/LedgerContext';
@@ -31,6 +32,7 @@ import {
   MoonIcon,
   MonitorIcon,
   PlusIcon,
+  RefreshIcon,
   ServerIcon,
   SunIcon,
   TrashIcon,
@@ -523,6 +525,8 @@ export const SettingsPage: FC = () => {
         </div>
       )}
 
+      <ExchangeRateCard />
+
       {/* Native-only server connection card (strictly hidden on Web) */}
       {isNative && (
         <NativeConnectionCard
@@ -548,7 +552,7 @@ export const SettingsPage: FC = () => {
             value={prefs.themeMode}
             onChange={(k) => prefs.setThemeMode(k as ThemeMode)}
             ariaLabel="外观主题"
-            className="w-full sm:w-auto"
+            className="w-full sm:w-auto [&_svg]:hidden min-[360px]:[&_svg]:block"
           />
         </div>
 
@@ -1100,6 +1104,90 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
         )}
       </form>
     </SheetDialog>
+  );
+};
+
+const ExchangeRateCard: FC = () => {
+  const { exchangeRate, exchangeRateSaving, updateExchangeRate, syncExchangeRate, showToast } = useLedger();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [action, setAction] = useState<'save' | 'sync' | null>(null);
+  const input = draft ?? exchangeRate.usd_cny.toFixed(4);
+
+  useEffect(() => {
+    setDraft(null);
+    setError(null);
+  }, [exchangeRate.usd_cny, exchangeRate.updated_at, exchangeRate.source]);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (exchangeRateSaving) return;
+    const value = Number(input.trim());
+    if (!/^\d+(?:\.\d*)?$/.test(input.trim()) || !Number.isFinite(value) || value < 1 || value > 100) {
+      setError('请输入 1.0000 至 100.0000 之间的汇率');
+      return;
+    }
+    setError(null);
+    setAction('save');
+    const ok = await updateExchangeRate(value);
+    setDraft(null);
+    setAction(null);
+    if (ok) showToast('success', '汇率已保存');
+  };
+
+  const sync = async () => {
+    if (exchangeRateSaving) return;
+    setAction('sync');
+    const ok = await syncExchangeRate();
+    if (ok) {
+      setDraft(null);
+      setError(null);
+      showToast('success', '汇率已同步');
+    }
+    setAction(null);
+  };
+
+  return (
+    <section aria-labelledby="exchange-rate-title">
+      <GroupedCard className="space-y-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            <h2 id="exchange-rate-title" className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">汇率设置</h2>
+            <p className="m-0 mt-0.5 text-[12px] text-[var(--label-secondary)]">USD → CNY</p>
+          </div>
+          <Button size="sm" variant="tinted" className="min-h-11 lg:min-h-8" disabled={exchangeRateSaving} loading={action === 'sync'} onClick={() => void sync()}>
+            <RefreshIcon size={15} />
+            同步最新汇率
+          </Button>
+        </div>
+        <form className="space-y-1.5" onSubmit={(event) => void save(event)} noValidate>
+          <div className="flex items-center gap-2 sm:max-w-xs">
+            <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
+              <label htmlFor="exchange-rate-input" className="shrink-0 text-[13px] font-medium text-[var(--label-secondary)]">1 USD = ¥</label>
+              <input
+                id="exchange-rate-input"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                value={input}
+                disabled={exchangeRateSaving}
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? 'exchange-rate-error' : undefined}
+                className="h-full w-full min-w-0 bg-transparent text-[16px] tabular-nums text-[var(--label-primary)] outline-none lg:text-[15px]"
+                onChange={(event) => { setDraft(event.target.value); setError(null); }}
+              />
+            </div>
+            <Button variant="secondary" type="submit" size="sm" className="min-h-11" disabled={exchangeRateSaving} loading={action === 'save'}>保存</Button>
+          </div>
+          {error && <p id="exchange-rate-error" role="alert" className="m-0 text-[12px] text-[var(--tone-expense)]">{error}</p>}
+        </form>
+        <p className="m-0 text-[12px] tabular-nums text-[var(--label-secondary)]">
+          {exchangeRate.updated_at
+            ? <>最近更新 <time dateTime={exchangeRate.updated_at}>{toLocalInputValue(exchangeRate.updated_at).replace('T', ' ')}</time></>
+            : '当前使用默认参考汇率'}
+        </p>
+      </GroupedCard>
+    </section>
   );
 };
 

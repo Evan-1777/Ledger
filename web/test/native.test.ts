@@ -25,6 +25,7 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Keyboard } from '@capacitor/keyboard';
 import { computeResidualKeyboardInset, lifecycle } from '../src/native/lifecycle';
 
+const appListeners = new Map<string, (state: { isActive: boolean }) => void>();
 const keyboardListeners = new Map<string, (info?: { keyboardHeight: number }) => void>();
 
 vi.mock('@capacitor/core', () => ({
@@ -51,7 +52,10 @@ vi.mock('@capacitor/keyboard', () => ({
 
 vi.mock('@capacitor/app', () => ({
   App: {
-    addListener: vi.fn(async () => ({ remove: vi.fn(async () => {}) })),
+    addListener: vi.fn(async (name: string, cb: (state: { isActive: boolean }) => void) => {
+      appListeners.set(name, cb);
+      return { remove: vi.fn(async () => { appListeners.delete(name); }) };
+    }),
     exitApp: vi.fn(),
   },
 }));
@@ -259,6 +263,13 @@ describe('lib/cache cold-start snapshot envelopes', () => {
     expect(await readSnapshot(CACHE_KEYS.config, 'same-origin')).toBeNull();
   });
 
+  test('drops only the legacy fixed-count transaction envelope', async () => {
+    const config = { categories: [], paymentMethods: [] };
+    localStorage.setItem(CACHE_KEYS.config, JSON.stringify({ version: CACHE_VERSION, server: 'same-origin', data: config }));
+    localStorage.setItem(CACHE_KEYS.transactions, JSON.stringify({ version: CACHE_VERSION, server: 'same-origin', data: [{ id: 1 }] }));
+    expect(await readAllSnapshots('same-origin')).toEqual({ config, transactions: null, stats: null });
+  });
+
   test('readAllSnapshots concurrently hydrates matching server domains', async () => {
     await writeSnapshot(CACHE_KEYS.config, 'same-origin', { categories: [], paymentMethods: [] });
     await writeSnapshot(CACHE_KEYS.transactions, 'same-origin', []);
@@ -292,6 +303,7 @@ describe('native/lifecycle keyboard inset reconciliation & baseline protection',
   beforeEach(() => {
     vi.useFakeTimers();
     keyboardListeners.clear();
+    appListeners.clear();
     vvListeners.clear();
     setViewport(840, 840, 390);
     Object.defineProperty(window, 'visualViewport', {
@@ -396,6 +408,61 @@ describe('native/lifecycle keyboard inset reconciliation & baseline protection',
     expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
     expect(document.documentElement.dataset.keyboardOpen).toBe('true');
 
+    unbind();
+  });
+
+  test('recovers a stale native keyboard after resume and learns the new baseline with focus retained', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.focus();
+    const unbind = lifecycle.bindKeyboardInset();
+    await Promise.resolve();
+    const root = document.documentElement;
+    const state = appListeners.get('appStateChange')!;
+    keyboardListeners.get('keyboardDidShow')!({ keyboardHeight: 340 });
+    vi.advanceTimersByTime(20);
+    expect(root.style.getPropertyValue('--kb-inset')).toBe('340px');
+    window.dispatchEvent(new Event('focus'));
+    expect(root.dataset.keyboardOpen).toBe('true');
+
+    state({ isActive: false });
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    setViewport(800);
+    state({ isActive: true });
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(root.style.getPropertyValue('--kb-inset')).toBe('0px');
+    expect(root.dataset.keyboardOpen).toBe('false');
+    expect(document.activeElement).toBe(input);
+    vi.advanceTimersByTime(220);
+
+    setViewport(725);
+    keyboardListeners.get('keyboardDidShow')!({ keyboardHeight: 340 });
+    vi.advanceTimersByTime(20);
+    expect(root.style.getPropertyValue('--kb-inset')).toBe('265px');
+    unbind();
+    expect(appListeners.has('appStateChange')).toBe(false);
+    expect(keyboardListeners.size).toBe(0);
+    input.remove();
+    hidden.mockRestore();
+  });
+
+  test('a new keyboard show survives duplicate resume events and cancels the baseline recheck', async () => {
+    const unbind = lifecycle.bindKeyboardInset();
+    await Promise.resolve();
+    const state = appListeners.get('appStateChange')!;
+    state({ isActive: false });
+    setViewport(800);
+    state({ isActive: true });
+    setViewport(720);
+    keyboardListeners.get('keyboardWillShow')!({ keyboardHeight: 340 });
+    state({ isActive: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(250);
+    expect(document.documentElement.dataset.keyboardOpen).toBe('true');
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('220px');
     unbind();
   });
 

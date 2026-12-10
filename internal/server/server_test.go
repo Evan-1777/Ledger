@@ -20,6 +20,107 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func TestTransactionLocalWindow(t *testing.T) {
+	originalLocal, originalNow := time.Local, nowFunc
+	t.Cleanup(func() { time.Local, nowFunc = originalLocal, originalNow })
+	for _, tc := range []struct {
+		zone  string
+		month time.Month
+		day   int
+	}{
+		{"Asia/Singapore", time.December, 10},
+		{"America/New_York", time.March, 22},
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Local = loc
+			today := time.Date(2026, tc.month, tc.day, 0, 0, 0, 0, loc)
+			nowFunc = func() time.Time { return today.Add(13 * time.Hour).UTC() }
+			s, token, cleanup := setupTestServer(t)
+			defer cleanup()
+			get := func(path string, authorized bool, status int, target any) {
+				t.Helper()
+				req := httptest.NewRequest("GET", path, nil)
+				if authorized {
+					req.Header.Set("Authorization", "Bearer "+token)
+				}
+				rec := httptest.NewRecorder()
+				s.ServeHTTP(rec, req)
+				if rec.Code != status {
+					t.Fatalf("%s: expected %d, got %d: %s", path, status, rec.Code, rec.Body.String())
+				}
+				if target != nil {
+					if err := json.NewDecoder(rec.Body).Decode(target); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			insert := func(date time.Time, label string) int64 {
+				t.Helper()
+				row, err := s.db.Exec(`INSERT INTO transactions (amount_cents,description,payment_method_id,category_id,tag_id,transacted_at)
+     SELECT -100,?,(SELECT MIN(id) FROM payment_methods), category_id,id,? FROM tags ORDER BY id LIMIT 1`, label, date.UTC().Format(time.RFC3339))
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, err := row.LastInsertId()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			get("/api/transactions/window", false, 401, nil)
+			for _, invalid := range []string{"", "0", "-1", "1.5", "x"} {
+				get("/api/transactions/window?days="+invalid, true, 400, nil)
+			}
+			olderDay := today.AddDate(0, 0, -59)
+			for _, hour := range []time.Duration{0, 22 * time.Hour} {
+				older := olderDay.Add(hour)
+				id := insert(older, "older")
+				var gap TransactionWindowResponse
+				get("/api/transactions/window", true, 200, &gap)
+				if len(gap.Items) != 0 || !gap.HasMore || gap.WindowDays != 30 || gap.NextWindowDays == nil || *gap.NextWindowDays != 60 || gap.LatestOlderAt == nil || *gap.LatestOlderAt != older.UTC().Format(time.RFC3339) {
+					t.Fatalf("unexpected empty span: %+v", gap)
+				}
+				if _, err := s.db.Exec("DELETE FROM transactions WHERE id=?", id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			insert(today.AddDate(0, 0, -99), "farther")
+			var gap TransactionWindowResponse
+			get("/api/transactions/window", true, 200, &gap)
+			if len(gap.Items) != 0 || gap.NextWindowDays == nil || *gap.NextWindowDays != 120 {
+				t.Fatalf("failed to skip empty spans: %+v", gap)
+			}
+			insert(today.AddDate(0, 0, -30), "day 31")
+			insert(today.AddDate(0, 0, 1), "tomorrow")
+			first := insert(today.AddDate(0, 0, -29), "window needle")
+			var latest int64
+			for range 105 {
+				latest = insert(today, "window needle")
+			}
+			var initial, expanded TransactionWindowResponse
+			get("/api/transactions/window", true, 200, &initial)
+			if len(initial.Items) != 106 || initial.Items[0].ID != latest || initial.Items[105].ID != first || initial.NextWindowDays == nil || *initial.NextWindowDays != 60 {
+				t.Fatalf("bad initial ordering or count: %d records", len(initial.Items))
+			}
+			get("/api/transactions/window?days=120", true, 200, &expanded)
+			if len(expanded.Items) != 108 || !reflect.DeepEqual(initial.Items, expanded.Items[:106]) || expanded.HasMore || expanded.NextWindowDays != nil || expanded.LatestOlderAt != nil {
+				t.Fatalf("bad terminal window: %d records", len(expanded.Items))
+			}
+			var all, legacy, offset []Transaction
+			get("/api/transactions?all=1&q=needle", true, 200, &all)
+			get("/api/transactions?limit=0&q=needle", true, 200, &legacy)
+			get("/api/transactions?limit=2&offset=4&q=needle", true, 200, &offset)
+			if len(all) != 106 || len(legacy) != 100 || !reflect.DeepEqual(offset, all[4:6]) {
+				t.Fatal("transaction list pagination compatibility failed")
+			}
+		})
+	}
+}
+
 func TestHandleHealth(t *testing.T) {
 	s := New(nil, nil, "admin123", "secret123")
 

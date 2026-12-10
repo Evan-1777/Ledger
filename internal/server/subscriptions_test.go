@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -27,6 +28,93 @@ func doSubRequest(t *testing.T, s *Server, method, path, token string, body any)
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestSubscriptionCurrencyAndOrdering(t *testing.T) {
+	s, token, cleanup := setupTestServer(t)
+	defer cleanup()
+	call := func(method, path string, body any, status int, result any) {
+		t.Helper()
+		rec := doSubRequest(t, s, method, path, token, body)
+		if rec.Code != status {
+			t.Fatalf("%s %s: %d, want %d: %s", method, path, rec.Code, status, rec.Body.String())
+		}
+		if result != nil {
+			if err := json.NewDecoder(rec.Body).Decode(result); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const groups = "/api/subscription-groups"
+	const subs = "/api/subscriptions"
+	var groupA, groupB SubscriptionGroup
+	call("POST", groups, map[string]string{"name": "A"}, 201, &groupA)
+	call("POST", groups, map[string]string{"name": "B"}, 201, &groupB)
+	create := func(name string, group any, day int, currency string) Subscription {
+		t.Helper()
+		body := map[string]any{"name": name, "group_id": group, "amount": 12.34, "billing_day": day}
+		if currency != "" {
+			body["currency"] = currency
+		}
+		var sub Subscription
+		call("POST", subs, body, 201, &sub)
+		return sub
+	}
+	usd := create("USD", groupA.ID, 24, "USD")
+	legacy := create("Legacy", groupA.ID, 1, "")
+	b := create("B", groupB.ID, 1, "")
+	loose := create("Loose", nil, 1, "")
+	other := create("Loose next", nil, 2, "CNY")
+	if usd.Currency != "USD" || legacy.Currency != "CNY" || usd.SortOrder != 1 || legacy.SortOrder != 2 || usd.AmountCents != 1234 {
+		t.Fatal(usd, legacy)
+	}
+	body := map[string]any{"name": "Renamed", "group_id": groupA.ID, "amount": 5, "billing_day": 28}
+	path := subs + "/" + strconv.FormatInt(usd.ID, 10)
+	var saved Subscription
+	call("PUT", path, body, 200, &saved)
+	if saved.Currency != "USD" || saved.SortOrder != 1 {
+		t.Fatal(saved)
+	}
+	for _, invalid := range []any{"EUR", "", nil} {
+		body["currency"] = invalid
+		call("PUT", path, body, 400, nil)
+		call("POST", subs, body, 400, nil)
+	}
+	delete(body, "currency")
+	reorder := func(group any, status int, ids ...int64) {
+		t.Helper()
+		call("PUT", subs+"/reorder", map[string]any{"group_id": group, "ordered_ids": ids}, status, nil)
+	}
+	list := func(want ...int64) {
+		t.Helper()
+		var rows []Subscription
+		call("GET", subs, nil, 200, &rows)
+		var ids []int64
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("unexpected order %v, want %v", ids, want)
+		}
+	}
+	if r := doSubRequest(t, s, "PUT", subs+"/reorder", "", nil); r.Code != 401 {
+		t.Fatal(r.Code)
+	}
+	reorder(groupA.ID, 200, legacy.ID, usd.ID)
+	reorder(nil, 200, other.ID, loose.ID)
+	reorder(groupA.ID, 400, usd.ID, usd.ID)
+	reorder(groupA.ID, 409, usd.ID)
+	reorder(groupA.ID, 409, usd.ID, b.ID) // first update must also roll back
+	reorder(int64(9999), 400, usd.ID)
+	list(legacy.ID, usd.ID, b.ID, other.ID, loose.ID)
+	body["group_id"] = groupB.ID
+	call("PUT", path, body, 200, &saved)
+	if saved.Currency != "USD" || saved.SortOrder != 2 {
+		t.Fatal(saved)
+	}
+	list(legacy.ID, b.ID, usd.ID, other.ID, loose.ID)
+	call("DELETE", groups+"/"+strconv.FormatInt(groupB.ID, 10), nil, 200, nil)
+	list(legacy.ID, other.ID, loose.ID, b.ID, usd.ID)
 }
 
 func TestSubscriptionGroupCRUD(t *testing.T) {

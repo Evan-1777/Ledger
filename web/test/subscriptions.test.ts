@@ -4,6 +4,8 @@ import {
   buildSubscriptionSections,
   calendarDayDiff,
   formatRenewalDate,
+  mergeSubsetOrder,
+  toCnyCents,
   nextRenewalDate,
   summarizeSubscriptions,
 } from '../src/pages/subscriptionsUtils.ts';
@@ -24,6 +26,8 @@ const sub = (
   amount: amountCents / 100,
   billing_day: billingDay,
   status,
+  currency: 'CNY',
+  sort_order: id,
   created_at: '2026-10-01T00:00:00Z',
 });
 
@@ -114,7 +118,30 @@ describe('subscriptionsUtils - summarizeSubscriptions', () => {
       upcomingCents: 1000,
       upcomingCount: 1,
       activeCount: 1,
+      hasActiveUsd: false,
     });
+  });
+
+  test('converts each active item to integer CNY cents consistently across totals and groups', () => {
+    const now = new Date(2026, 9, 3);
+    const yuan = sub(1, '人民币', 1, 1000, 3);
+    const usd: Subscription = { ...sub(2, '美元', 1, 199, 7), currency: 'USD' };
+    const paused: Subscription = { ...sub(3, '暂停', 1, 999, 7, 'paused'), currency: 'USD' };
+    const items = [yuan, usd, paused];
+    assert.strictEqual(toCnyCents(199, 'USD', 7.185), 1430);
+    assert.strictEqual(toCnyCents(100, 'USD', 1.255), 126);
+    assert.strictEqual(toCnyCents(1000, 'CNY', 8), 1000);
+    assert.deepStrictEqual(summarizeSubscriptions(items, now, 7.185), {
+      monthlyCents: 2430, annualCents: 29160, upcomingCents: 2430, upcomingCount: 2,
+      activeCount: 2, hasActiveUsd: true,
+    });
+    assert.strictEqual(buildSubscriptionSections([group(1, '影音', 1)], items, 'all', 7.185)[0].monthlyCents, 2430);
+    assert.strictEqual(summarizeSubscriptions([yuan, paused], now).hasActiveUsd, false);
+  });
+
+  test('keeps hidden subscriptions in their exact slots when sorting a visible subset', () => {
+    assert.deepStrictEqual(mergeSubsetOrder([1, 2, 3, 4, 5], [1, 3, 5], [5, 1, 3]), [5, 2, 1, 4, 3]);
+    assert.deepStrictEqual(mergeSubsetOrder([1, 2, 3, 4, 5], [2, 4], [4, 2]), [1, 4, 3, 2, 5]);
   });
 
   test('returns zeros for an empty list', () => {
@@ -124,6 +151,7 @@ describe('subscriptionsUtils - summarizeSubscriptions', () => {
       upcomingCents: 0,
       upcomingCount: 0,
       activeCount: 0,
+      hasActiveUsd: false,
     });
   });
 });
@@ -143,17 +171,16 @@ describe('subscriptionsUtils - buildSubscriptionSections', () => {
     sub(5, '临时', null, 500, 1),
     sub(6, '旧订阅', null, 600, 2, 'paused'),
   ];
-  const now = new Date(2026, 9, 31);
 
-  test('orders groups by sort_order with ungrouped last and items by next renewal', () => {
-    const sections = buildSubscriptionSections(groups, subs, 'all', now);
+  test('orders groups and items by stored sort_order with ungrouped last', () => {
+    const sections = buildSubscriptionSections(groups, subs, 'all');
     assert.deepStrictEqual(
       sections.map((section) => section.key),
       ['group-1', 'group-2', 'group-3', 'group-4', 'ungrouped']
     );
     assert.deepStrictEqual(
       sections[0].items.map((item) => item.name),
-      ['Spotify', 'Netflix']
+      ['Netflix', 'Spotify']
     );
     assert.strictEqual(sections[0].monthlyCents, 3000);
     assert.strictEqual(sections[0].activeCount, 2);
@@ -164,7 +191,7 @@ describe('subscriptionsUtils - buildSubscriptionSections', () => {
   });
 
   test('active filter drops empty, paused-only groups and paused items', () => {
-    const sections = buildSubscriptionSections(groups, subs, 'active', now);
+    const sections = buildSubscriptionSections(groups, subs, 'active');
     assert.deepStrictEqual(
       sections.map((section) => section.key),
       ['group-1', 'ungrouped']
@@ -177,7 +204,7 @@ describe('subscriptionsUtils - buildSubscriptionSections', () => {
   });
 
   test('paused filter keeps only paused rows and their groups', () => {
-    const sections = buildSubscriptionSections(groups, subs, 'paused', now);
+    const sections = buildSubscriptionSections(groups, subs, 'paused');
     assert.deepStrictEqual(
       sections.map((section) => section.key),
       ['group-2', 'group-4', 'ungrouped']
