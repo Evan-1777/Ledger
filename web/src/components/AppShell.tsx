@@ -326,6 +326,12 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   return (
     <AppShellContext.Provider value={contextValue}>
       <div className="min-h-dvh flex bg-[var(--bg-canvas)] text-[var(--label-primary)]">
+        {/* Mobile fixed safe-area shield so scrolled content never intrudes into the Android status bar */}
+        <div
+          aria-hidden="true"
+          data-testid="mobile-safe-top-guard"
+          className="lg:hidden fixed inset-x-0 top-0 z-40 h-[var(--safe-top)] bg-[var(--bg-canvas)] pointer-events-none"
+        />
         {/* Desktop Collapsible Sidebar (>=1024px) */}
         <aside
           aria-label="主导航"

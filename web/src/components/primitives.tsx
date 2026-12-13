@@ -76,7 +76,7 @@ export const PAGE_WIDTH = 'mx-auto w-full max-w-[1080px] px-5 sm:px-8';
 
 export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
-    <header className="sticky top-0 z-30 rounded-t-[22px] bg-[var(--bg-surface)]">
+    <header className="sticky top-[var(--safe-top)] lg:top-0 z-30 lg:rounded-t-[22px] bg-[var(--bg-surface)]">
       <div className={`${PAGE_WIDTH} flex min-h-[60px] flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 lg:min-h-[68px]`}>
         <h1 className="text-[24px] font-bold tracking-tight">{title}</h1>
         {actions}

@@ -40,7 +40,7 @@ import {
   TrashIcon,
 } from '../components/Icons';
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.4.0';
 
 type TopSection = 'categories' | 'channels';
 

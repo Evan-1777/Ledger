@@ -250,4 +250,22 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
     act(() => backButtonHandler?.());
     expect(exitSpy).toHaveBeenCalledTimes(1);
   });
+
+  test('renders mobile status-bar safe-top guard above PageHeader and below overlays', async () => {
+    renderShell();
+    await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
+
+    const guard = screen.getByTestId('mobile-safe-top-guard');
+    expect(guard).toHaveAttribute('aria-hidden', 'true');
+    expect(guard).toHaveClass(
+      'lg:hidden',
+      'fixed',
+      'inset-x-0',
+      'top-0',
+      'z-40',
+      'h-[var(--safe-top)]',
+      'bg-[var(--bg-canvas)]',
+      'pointer-events-none'
+    );
+  });
 });

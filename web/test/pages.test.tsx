@@ -965,4 +965,20 @@ describe('SettingsPage', () => {
     await user.click(within(confirm2).getByRole('button', { name: '删除' }));
     expect(await screen.findByText('该标签已被历史账单引用，无法删除')).toBeInTheDocument();
   });
+
+  it('anchors PageHeader sticky offset below safe-top on mobile and resets rounding/offset on desktop', async () => {
+    renderWithShell('stream');
+    const heading = await screen.findByRole('heading', { name: '流水' });
+    const header = heading.closest('header');
+    expect(header).not.toBeNull();
+    expect(header).toHaveClass(
+      'sticky',
+      'top-[var(--safe-top)]',
+      'lg:top-0',
+      'z-30',
+      'lg:rounded-t-[22px]'
+    );
+    expect(header).not.toHaveClass('top-0');
+    expect(header).not.toHaveClass('rounded-t-[22px]');
+  });
 });

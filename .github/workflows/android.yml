@@ -6,9 +6,6 @@ on:
       - '**'
     tags:
       - 'v*'
-    paths:
-      - 'web/**'
-      - '.github/workflows/android.yml'
   pull_request:
     paths:
       - 'web/**'
@@ -24,7 +21,42 @@ permissions:
   contents: read
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.scope.outputs.should_run }}
+    steps:
+      - name: Determine whether Android build should run
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ] || [ "$REF_TYPE" = "tag" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE_SHA}...${CURRENT_SHA}" --jq '.files[].filename' 2>/dev/null); then
+            if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ] || grep -Eq '^(web/|\.github/workflows/android\.yml$)' <<< "$files"; then
+              echo "should_run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: prepare
+    if: needs.prepare.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.name }}
@@ -54,6 +86,7 @@ jobs:
             exit 1
           fi
           printf 'LEDGER_ANDROID_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          printf 'VITE_APP_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
           printf 'name=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js 24
@@ -190,10 +223,16 @@ jobs:
             tag_args=(--target "$GITHUB_SHA")
           fi
 
-          gh release create "$tag" \
-            "ledger-release.apk#ledger-${VERSION}.apk" \
-            --repo "$GITHUB_REPOSITORY" \
-            "${tag_args[@]}" \
-            --title "Ledger Android ${VERSION}" \
-            --generate-notes \
-            --latest
+          asset="ledger-release.apk#ledger-${VERSION}.apk"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "Ledger Android ${VERSION}" --latest
+          else
+            gh release create "$tag" \
+              "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              "${tag_args[@]}" \
+              --title "Ledger Android ${VERSION}" \
+              --generate-notes \
+              --latest
+          fi
