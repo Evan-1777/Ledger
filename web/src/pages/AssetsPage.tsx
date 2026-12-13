@@ -7,16 +7,19 @@ import { usePreferences } from '../state/PreferencesContext';
 import { useAppShell } from '../components/AppShell';
 import {
   Badge,
-  Button,
   EmptyState,
   ErrorState,
   GroupedCard,
+  HeroBand,
+  HeroMetric,
+  PageHeader,
+  PAGE_WIDTH,
   IconButton,
   ProgressRail,
   Skeleton,
 } from '../components/primitives';
 import { chartColor } from '../components/Charts';
-import { EyeIcon, EyeOffIcon, WalletIcon } from '../components/Icons';
+import { EyeIcon, EyeOffIcon, SettingsIcon, WalletIcon } from '../components/Icons';
 
 const MASK = '••••';
 
@@ -42,10 +45,18 @@ export const AssetsPage: FC = () => {
     assetsHidden ? MASK : formatMoney(val, opts);
 
   const manageChannels = () => shell.navigateToSettings('channels');
+  const header = <PageHeader title="资产" actions={
+    <div className="flex items-center gap-2">
+      <IconButton label={assetsHidden ? '显示金额' : '隐藏金额'} pressed={assetsHidden} onClick={toggleAssetsHidden} className="!rounded-full !bg-[var(--bg-panel)]">
+        {assetsHidden ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+      </IconButton>
+      <IconButton label="管理账户" onClick={manageChannels} className="!rounded-full !bg-[var(--bg-panel)]"><SettingsIcon size={18} /></IconButton>
+    </div>
+  } />;
 
   if (statsLoading && !statsLoaded && !statsSummary) {
     return (
-      <div className="space-y-4">
+      <>{header}<div className={`${PAGE_WIDTH} space-y-4`}>
         <GroupedCard className="p-5 space-y-3">
           <Skeleton className="h-3.5 w-20" />
           <Skeleton className="h-10 w-44" />
@@ -63,27 +74,27 @@ export const AssetsPage: FC = () => {
             <Skeleton className="h-12 w-full" />
           </GroupedCard>
         </div>
-      </div>
+      </div></>
     );
   }
 
   if (statsError && !derived) {
     return (
-      <ErrorState
+      <>{header}<div className={PAGE_WIDTH}><ErrorState
         title="资产概览加载失败"
         message={statsError}
         onRetry={() => void refreshStatsSummary()}
-      />
+      /></div></>
     );
   }
 
   if (!derived || (derived.assets.length === 0 && derived.liabilities.length === 0)) {
     return (
-      <EmptyState
+      <>{header}<div className={PAGE_WIDTH}><EmptyState
         icon={<WalletIcon size={24} />}
         title="暂无资产或负债账户"
         action={{ label: '前往渠道管理', onClick: manageChannels }}
-      />
+      /></div></>
     );
   }
 
@@ -93,61 +104,25 @@ export const AssetsPage: FC = () => {
   });
 
   return (
-    <div className="space-y-4">
-      {/* Net Assets Hero */}
-      <GroupedCard variant="hero" className="p-5 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="text-[12.5px] font-medium text-[var(--label-secondary)]">净资产</div>
-            <div
-              className={`mt-1 text-[32px] leading-[1.1] font-bold tracking-[-0.025em] tabular-nums ${
-                !assetsHidden && derived.netAssets < 0
-                  ? 'text-[var(--tone-expense)]'
-                  : 'text-[var(--label-primary)]'
-              }`}
-            >
-              {displayMoney(derived.netAssets, {
-                sign: derived.netAssets < 0 ? 'auto' : 'none',
-              })}
-            </div>
+    <>
+      {header}
+      <div className={`${PAGE_WIDTH} space-y-5`}>
+      <HeroBand
+        primary={<>
+          <div className="text-[13px] font-medium text-[var(--label-secondary)]">净资产</div>
+          <div className={`mt-1 break-words text-[36px] font-bold leading-tight tracking-tight tabular-nums sm:text-[40px] ${!assetsHidden && derived.netAssets < 0 ? 'text-[var(--tone-expense)]' : ''}`}>
+            {displayMoney(derived.netAssets, { sign: derived.netAssets < 0 ? 'auto' : 'none' })}
           </div>
-
-          <IconButton
-            label={assetsHidden ? '显示金额' : '隐藏金额'}
-            pressed={assetsHidden}
-            onClick={toggleAssetsHidden}
-          >
-            {assetsHidden ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
-          </IconButton>
-        </div>
-
-        {/* Summary matrix */}
-        <div className="grid grid-cols-3 gap-3 pt-1">
-          <div>
-            <div className="text-[12px] text-[var(--label-secondary)]">资产总计</div>
-            <div className="mt-0.5 text-[15px] sm:text-[16px] font-semibold tabular-nums text-[var(--tone-income)]">
-              {displayMoney(derived.totalAssets, { sign: 'none' })}
-            </div>
-          </div>
-          <div>
-            <div className="text-[12px] text-[var(--label-secondary)]">负债总计</div>
-            <div className="mt-0.5 text-[15px] sm:text-[16px] font-semibold tabular-nums text-[var(--tone-expense)]">
-              {displayMoney(derived.totalLiabilities, { sign: 'none' })}
-            </div>
-          </div>
-          <div className="text-right">
-            <div className="text-[12px] text-[var(--label-secondary)]">资产负债率</div>
-            <div className="mt-0.5 text-[15px] sm:text-[16px] font-semibold tabular-nums text-[var(--label-primary)]">
-              {derived.debtRatio === null ? '—' : formatPercent(derived.debtRatio)}
-            </div>
-          </div>
-        </div>
-
-        {/* Positive asset distribution stacked bar */}
-        {positiveAssets.length > 0 && (
+        </>}
+        metrics={<>
+          <HeroMetric label="资产总计"><span className="text-[var(--tone-income)]">{displayMoney(derived.totalAssets, { sign: 'none' })}</span></HeroMetric>
+          <HeroMetric label="负债总计"><span className="text-[var(--tone-expense)]">{displayMoney(derived.totalLiabilities, { sign: 'none' })}</span></HeroMetric>
+          <HeroMetric label="资产负债率">{assetsHidden ? MASK : derived.debtRatio === null ? '—' : formatPercent(derived.debtRatio)}</HeroMetric>
+        </>}
+        footer={positiveAssets.length > 0 && (
           <div
             aria-label="正余额资产分布"
-            className="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-fill)]"
+            className="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-fill)]"
           >
             {positiveAssets.map((ch) => {
               const dimmed = activeAssetId !== null && activeAssetId !== ch.id;
@@ -164,19 +139,19 @@ export const AssetsPage: FC = () => {
                     backgroundColor: positiveColorMap.get(ch.id),
                     opacity: dimmed ? 0.3 : 1,
                   }}
-                  className="h-full first:rounded-l-full last:rounded-r-full transition-opacity duration-200 cursor-pointer border-0 p-0"
+                  className="h-full rounded-full focus-visible:-outline-offset-2 transition-opacity duration-200 cursor-pointer border-0 p-0"
                 />
               );
             })}
           </div>
         )}
-      </GroupedCard>
+      />
 
       {/* Dual-column panels: Asset channels + Liability channels */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         {/* Asset Channels */}
         <GroupedCard className="overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--separator)]">
+          <div className="flex items-center justify-between px-4 py-3">
             <div className="flex items-baseline gap-2">
               <h2 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">
                 资产渠道
@@ -185,9 +160,6 @@ export const AssetsPage: FC = () => {
                 {derived.assets.length} 个
               </span>
             </div>
-            <Button variant="ghost" size="sm" onClick={manageChannels}>
-              管理
-            </Button>
           </div>
 
           {derived.assets.length === 0 ? (
@@ -195,7 +167,7 @@ export const AssetsPage: FC = () => {
               暂无资产渠道
             </div>
           ) : (
-            <div className="divide-y divide-[var(--separator)]">
+            <div className="space-y-1">
               {derived.assets.map((ch) => {
                 const isPositive = ch.remaining_balance > 0;
                 const isNegative = ch.remaining_balance < 0;
@@ -236,7 +208,7 @@ export const AssetsPage: FC = () => {
                           {isNegative && <Badge tone="expense">透支</Badge>}
                         </div>
                         <div className="text-[12px] text-[var(--label-tertiary)] tabular-nums">
-                          {isPositive ? `占比 ${formatPercent(ch.share)}` : isNegative ? '负余额' : '余额为零'}
+                          {isPositive ? `占比 ${formatPercent(ch.share)}` : isNegative ? null : '—'}
                         </div>
                       </div>
                     </div>
@@ -261,7 +233,7 @@ export const AssetsPage: FC = () => {
 
         {/* Liability Channels */}
         <GroupedCard className="overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--separator)]">
+          <div className="flex items-center justify-between px-4 py-3">
             <div className="flex items-baseline gap-2">
               <h2 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">
                 负债与信用
@@ -270,9 +242,6 @@ export const AssetsPage: FC = () => {
                 {derived.liabilities.length} 个
               </span>
             </div>
-            <Button variant="ghost" size="sm" onClick={manageChannels}>
-              管理
-            </Button>
           </div>
 
           {derived.liabilities.length === 0 ? (
@@ -280,7 +249,7 @@ export const AssetsPage: FC = () => {
               暂无负债渠道
             </div>
           ) : (
-            <div className="divide-y divide-[var(--separator)]">
+            <div className="space-y-2 px-3 pb-3">
               {derived.liabilities.map((ch) => {
                 const hasLimit = ch.credit_limit > 0;
                 const usageRate = hasLimit ? Math.max(0, ch.usage_rate) : 0;
@@ -291,7 +260,7 @@ export const AssetsPage: FC = () => {
                   : 0;
 
                 return (
-                  <div key={ch.id} className="px-4 py-3.5 space-y-2.5">
+                  <div key={ch.id} className="rounded-2xl bg-[var(--bg-surface)] px-4 py-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
@@ -337,6 +306,7 @@ export const AssetsPage: FC = () => {
           )}
         </GroupedCard>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

@@ -23,8 +23,9 @@ const baseProps = (size: number, className?: string): SVGProps<SVGSVGElement> =>
 
 export const BrandIcon: FC<IconProps> = ({ size = 20, className }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-    <rect x="2" y="2" width="20" height="20" rx="6" fill="var(--accent-fill)" />
-    <path d="M8.5 7.5v9h7" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    <rect width="24" height="24" rx="6" fill="#2554E8" />
+    <path d="M7.5 18V6h2.4v9.75h6.6V18z" fill="white" />
+    <circle cx="15.75" cy="8.25" r="1.5" fill="white" opacity=".72" />
   </svg>
 );
 

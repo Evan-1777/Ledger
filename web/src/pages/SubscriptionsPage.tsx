@@ -19,7 +19,10 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
-  GroupedCard,
+  HeroBand,
+  HeroMetric,
+  PageHeader,
+  PAGE_WIDTH,
   OverflowMenu,
   SegmentedControl,
   SheetDialog,
@@ -305,57 +308,51 @@ export const SubscriptionsPage: FC = () => {
     subscriptionGroups.length === 0;
 
   return (
-    <div className="space-y-4">
-      {/* Monthly fixed expense forecast Hero */}
-      <GroupedCard variant="hero" className="p-5 space-y-4">
-        {isInitialLoading ? (
-          <div className="space-y-3">
-            <Skeleton className="h-3.5 w-24" />
-            <Skeleton className="h-9 w-40" />
-            <Skeleton className="h-2.5 w-full rounded-full" />
+    <>
+      <PageHeader title="订阅" actions={
+        <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-2">
+          <SegmentedControl items={FILTER_ITEMS} value={filter} onChange={(k) => setFilter(k as SubscriptionFilter)} ariaLabel="订阅状态筛选" className="order-last w-full sm:order-none sm:w-auto" />
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <Button variant="secondary" size="sm" className="!rounded-full" onClick={() => setGroupDialog({ mode: 'create' })}>新建分组</Button>
+            <Button size="sm" className="!rounded-full" onClick={() => setSubDialog({ mode: 'create', defaultGroupId: orderedGroups[0]?.id ?? null })}>
+              <PlusIcon size={15} /><span>添加订阅</span>
+            </Button>
           </div>
-        ) : (
-          <>
-            <div>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[12.5px] font-medium text-[var(--label-secondary)]">
-                <span>本月固定支出</span>
-                {summary.hasActiveUsd && <span className="rounded-full bg-[var(--bg-fill)] px-2 py-0.5 text-[11px] tabular-nums">1 USD ≈ ¥{usdCnyRate.toFixed(4)}</span>}
-              </div>
-              <div className="mt-1 text-[32px] leading-[1.1] font-bold tracking-[-0.025em] tabular-nums text-[var(--label-primary)]">
-                {formatMoney(summary.monthlyCents / 100, { sign: 'none' })}
-              </div>
+        </div>
+      } />
+      <div className={`${PAGE_WIDTH} space-y-6`}>
+      {!isInitialError && (isInitialLoading ? (
+        <HeroBand primary={<div className="space-y-3"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-9 w-40" /></div>} footer={<Skeleton className="h-1.5 w-full rounded-full" />} />
+      ) : (
+        <HeroBand
+          primary={<>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] font-medium text-[var(--label-secondary)]">
+              <span>本月固定支出</span>
+              {summary.hasActiveUsd && <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] tabular-nums">1 USD ≈ ¥{usdCnyRate.toFixed(4)}</span>}
             </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div>
-                <div className="text-[12px] text-[var(--label-secondary)]">年度预估</div>
-                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--label-primary)]">
-                  {formatMoney(summary.annualCents / 100, { sign: 'none' })}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-[12px] text-[var(--label-secondary)]">未来 7 天</div>
-                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--tone-expense)]">
-                  {formatMoney(summary.upcomingCents / 100, { sign: 'none' })}
-                  <span className="ml-1 text-[12px] font-medium text-[var(--label-tertiary)]">
-                    ({summary.upcomingCount} 项)
-                  </span>
-                </div>
-              </div>
+            <div className="mt-1 break-words text-[36px] font-bold leading-tight tracking-tight tabular-nums sm:text-[40px]">
+              {formatMoney(summary.monthlyCents / 100, { sign: 'none' })}
             </div>
-
-            {distributionSegments.length > 0 && (
+          </>}
+          metrics={<>
+            <HeroMetric label="年度预估">{formatMoney(summary.annualCents / 100, { sign: 'none' })}</HeroMetric>
+            <HeroMetric label="未来 7 天待扣">
+              <span className="text-[var(--tone-expense)]">{formatMoney(summary.upcomingCents / 100, { sign: 'none' })}</span>
+              <span className="mt-1 block text-[12px] font-medium text-[var(--label-secondary)]">{summary.upcomingCount} 项</span>
+            </HeroMetric>
+          </>}
+          footer={distributionSegments.length > 0 && (
               <div className="space-y-2">
                 <div
                   aria-label="按分组支出分布"
-                  className="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-fill)]"
+                  className="h-1.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-fill)]"
                 >
                   {distributionSegments.map((seg) => (
                     <div
                       key={seg.key}
                       title={`${seg.name} ${formatMoney(seg.monthlyCents / 100, { sign: 'none' })}`}
                       style={{ width: `${seg.percent}%`, backgroundColor: seg.color }}
-                      className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-300"
+                      className="h-full rounded-full transition-all duration-300"
                     />
                   ))}
                 </div>
@@ -376,37 +373,8 @@ export const SubscriptionsPage: FC = () => {
                 </div>
               </div>
             )}
-          </>
-        )}
-      </GroupedCard>
-
-      {/* Filter + Action row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <SegmentedControl
-          items={FILTER_ITEMS}
-          value={filter}
-          onChange={(k) => setFilter(k as SubscriptionFilter)}
-          ariaLabel="订阅状态筛选"
-          className="sm:w-auto w-full"
         />
-        <div className="flex items-center gap-2 justify-end">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setGroupDialog({ mode: 'create' })}
-          >
-            新建分组
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setSubDialog({ mode: 'create', defaultGroupId: orderedGroups[0]?.id ?? null })}
-          >
-            <PlusIcon size={15} />
-            <span>添加订阅</span>
-          </Button>
-        </div>
-      </div>
+      ))}
 
       {/* Main list 4 states */}
       {isInitialLoading ? (
@@ -436,7 +404,7 @@ export const SubscriptionsPage: FC = () => {
           }}
         />
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-7">
           {sections.map((section) => {
             const groupIdx = section.group
               ? orderedGroups.findIndex((g) => g.id === section.group!.id)
@@ -506,8 +474,7 @@ export const SubscriptionsPage: FC = () => {
                   </div>
                 </div>
 
-                <GroupedCard>
-                  <div data-subscription-list className="divide-y divide-[var(--separator)]">
+                <div data-subscription-list>
                     {section.items.length === 0 ? (
                       <div className="px-4 py-5 flex items-center justify-between gap-2 text-[13.5px] text-[var(--label-tertiary)]">
                         <span>该分组暂无订阅</span>
@@ -543,7 +510,7 @@ export const SubscriptionsPage: FC = () => {
                             data-subscription-row={sub.id}
                             data-lifted={lifted || undefined}
                             style={offset ? { transform: `translateY(${offset}px)` } : undefined}
-                            className={`relative flex items-stretch gap-1 rounded-xl ${lifted
+                            className={`relative flex items-stretch gap-1 rounded-xl hover:bg-[var(--bg-panel)] ${lifted
                               ? 'z-20 scale-[1.015] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] ring-1 ring-[var(--accent)]/30'
                               : 'transition-transform duration-180 ease-[var(--ease-spring)] motion-reduce:transition-none'}`}
                           >
@@ -560,23 +527,27 @@ export const SubscriptionsPage: FC = () => {
                                 }
                                 setSubDialog({ mode: 'edit', sub });
                               }}
-                              className="flex min-h-14 min-w-0 flex-1 cursor-pointer select-none items-center justify-between gap-1.5 rounded-xl py-2.5 pl-3 text-left hover:bg-[var(--bg-fill)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)] sm:gap-3 sm:pl-4"
+                              className="flex min-h-14 min-w-0 flex-1 cursor-pointer select-none items-center justify-between gap-1.5 rounded-xl py-2.5 pl-3 text-left lg:grid lg:grid-cols-[minmax(0,1fr)_120px_105px_125px] lg:gap-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)] sm:gap-3 sm:pl-4"
                             >
-                              <span className="min-w-0">
-                                <span className="block truncate text-[15px] font-medium text-[var(--label-primary)]">{sub.name}</span>
-                                <span id={`subscription-details-${sub.id}`} className="mt-0.5 block text-[11.5px] tabular-nums text-[var(--label-secondary)] sm:text-[12.5px]">
+                              <span className="min-w-0 lg:contents">
+                                <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium">
+                                  <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${paused ? 'bg-[var(--label-tertiary)]' : 'bg-[var(--tone-income)]'}`} />
+                                  <span className="truncate">{sub.name}</span>
+                                </span>
+                                <span id={`subscription-details-${sub.id}`} className="mt-0.5 block text-[11.5px] tabular-nums text-[var(--label-secondary)] sm:text-[12.5px] lg:mt-0">
                                   {paused ? '已暂停' : <span className="whitespace-nowrap">下次 {renewal}</span>}
-                                  <span className="whitespace-nowrap"> · 每月{sub.billing_day}日</span>
+                                  <span className="whitespace-nowrap lg:block"><span className="lg:hidden"> · </span>每月{sub.billing_day}日</span>
                                 </span>
                               </span>
-                              <span id={`subscription-amount-${sub.id}`} className="shrink-0 whitespace-nowrap text-right tabular-nums">
-                                <span className="block text-[14px] font-semibold text-[var(--label-primary)] sm:text-[15px]">
-                                  {formatMoney(sub.amount_cents / 100, { sign: 'none', currency: sub.currency })}
-                                  <span className="ml-0.5 text-[11px] font-normal text-[var(--label-secondary)]">/月</span>
+                              <span id={`subscription-amount-${sub.id}`} className="shrink-0 whitespace-nowrap text-right tabular-nums lg:contents">
+                                <span className="block text-[14px] font-semibold lg:text-right lg:text-[13px]">
+                                  <span className={sub.currency === 'CNY' ? 'lg:hidden' : ''}>{formatMoney(sub.amount_cents / 100, { sign: 'none', currency: sub.currency })}</span>
+                                  {sub.currency === 'CNY' && <span className="hidden text-[var(--label-secondary)] lg:inline">—</span>}
+                                  <span className="ml-0.5 text-[11px] font-normal text-[var(--label-secondary)] lg:hidden">/月</span>
                                 </span>
-                                {sub.currency === 'USD' && <span className="block text-[11px] text-[var(--label-secondary)]">
-                                  ≈ {formatMoney(toCnyCents(sub.amount_cents, sub.currency, usdCnyRate) / 100, { sign: 'none' })}
-                                </span>}
+                                <span className={`text-[11px] text-[var(--label-secondary)] lg:block lg:text-right lg:text-[14px] lg:font-semibold lg:text-[var(--label-primary)] ${sub.currency === 'USD' ? 'block' : 'hidden'}`}>
+                                  <span className="lg:hidden">≈ </span>{formatMoney(toCnyCents(sub.amount_cents, sub.currency, usdCnyRate) / 100, { sign: 'none' })}
+                                </span>
                               </span>
                             </button>
                             <div className="flex shrink-0 items-center pr-1 sm:gap-1 sm:pr-2">
@@ -630,14 +601,14 @@ export const SubscriptionsPage: FC = () => {
                         );
                       })
                     )}
-                  </div>
-                </GroupedCard>
+                </div>
               </section>
             );
           })}
         </div>
       )}
 
+      </div>
       {/* Subscription create/edit SheetDialog */}
       {subDialog && (
         <SubscriptionFormSheet
@@ -700,7 +671,7 @@ export const SubscriptionsPage: FC = () => {
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setPendingDelete(null)}
       />
-    </div>
+    </>
   );
 };
 
@@ -869,7 +840,7 @@ const SubscriptionFormSheet: FC<SubscriptionFormSheetProps> = ({
               setName(e.target.value);
               setFieldErrors((p) => ({ ...p, name: undefined }));
             }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] transition-shadow"
           />
           {fieldErrors.name && (
             <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">
@@ -910,7 +881,7 @@ const SubscriptionFormSheet: FC<SubscriptionFormSheetProps> = ({
                   setAmountStr(e.target.value);
                   setFieldErrors((p) => ({ ...p, amount: undefined }));
                 }}
-                className="w-full h-11 pl-8 pr-2 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[16px] lg:text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+                className="w-full h-11 pl-8 pr-2 rounded-xl bg-[var(--bg-panel)] text-[16px] lg:text-[15px] text-[var(--label-primary)] tabular-nums transition-shadow"
               />
             </div>
             {currency === 'USD' && !fieldErrors.amount && (
@@ -947,7 +918,7 @@ const SubscriptionFormSheet: FC<SubscriptionFormSheetProps> = ({
                 setBillingDayStr(e.target.value);
                 setFieldErrors((p) => ({ ...p, billingDay: undefined }));
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] tabular-nums transition-shadow"
             />
             {fieldErrors.billingDay && (
               <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">
@@ -970,7 +941,7 @@ const SubscriptionFormSheet: FC<SubscriptionFormSheetProps> = ({
               value={groupId}
               disabled={submitting}
               onChange={(e) => setGroupId(e.target.value)}
-              className="w-full h-11 pl-3.5 pr-9 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] appearance-none outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+              className="w-full h-11 pl-3.5 pr-9 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] appearance-none transition-shadow"
             >
               <option value="">未分组</option>
               {groups.map((g) => (
@@ -1129,7 +1100,7 @@ const GroupFormSheet: FC<GroupFormSheetProps> = ({
               setName(e.target.value);
               setError(null);
             }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] transition-shadow"
           />
           {error && (
             <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">

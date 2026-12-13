@@ -439,22 +439,22 @@ describe('Cross-page integrated user journeys', () => {
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
 
     // Level 1 back: closes ConfirmDialog
-    backHandler!();
+    act(() => backHandler!());
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(screen.getByRole('dialog', { name: '餐饮 · 细分标签' })).toBeInTheDocument();
 
     // Level 2 back: closes TagDrawer
-    backHandler!();
+    act(() => backHandler!());
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: '餐饮 · 细分标签' })).toBeNull()
     );
 
     // Level 3 back: returns from Settings to Stream tab
-    backHandler!();
+    act(() => backHandler!());
     await waitFor(() => expect(screen.getByText('离线早餐快照')).toBeInTheDocument());
 
     // Level 4 back: exits app on Stream root
-    backHandler!();
+    act(() => backHandler!());
     await waitFor(() => expect(exitSpy).toHaveBeenCalledTimes(1));
   });
 });

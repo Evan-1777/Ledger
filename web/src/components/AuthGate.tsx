@@ -63,7 +63,7 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
 
   return (
     <div className="min-h-dvh flex items-center justify-center px-5 py-10 bg-[var(--bg-canvas)]">
-      <GroupedCard variant="hero" className="w-full max-w-[380px] p-6 sm:p-7 animate-scale-in">
+      <GroupedCard variant="plain" className="w-full max-w-[368px] shadow-[var(--shadow-workspace)] p-6 sm:p-7 animate-scale-in">
         <div className="flex flex-col items-center text-center mb-6">
           <BrandIcon size={44} className="mb-3" />
           <h1 className="m-0 text-[22px] font-bold tracking-[-0.02em] text-[var(--label-primary)]">
@@ -97,7 +97,7 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
                   setUrlInput(e.target.value);
                   if (loginError) clearLoginError();
                 }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface-secondary)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] transition-shadow"
               />
             </div>
           )}
@@ -121,7 +121,7 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
                   setPassword(e.target.value);
                   if (loginError) clearLoginError();
                 }}
-                className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl bg-[var(--bg-surface-secondary)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+                className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] transition-shadow"
               />
               <div className="absolute right-1">
                 <IconButton

@@ -89,11 +89,13 @@ export const DonutChart: FC<DonutChartProps> = ({
           .map((item, idx) => {
             const ratio = Math.min(1, item.amount / safeTotal);
             const len = ratio * CIRC;
+            const inset = ratio === 1 ? 0 : Math.min(6.5, len / 2);
+            const dash = Math.max(0, len - 2 * inset);
             const seg = {
               item,
               color: chartColor(idx, perspective),
-              dasharray: `${len.toFixed(3)} ${Math.max(0, CIRC - len).toFixed(3)}`,
-              dashoffset: Number((-offset).toFixed(3)),
+              dasharray: `${dash.toFixed(3)} ${(CIRC - dash).toFixed(3)}`,
+              dashoffset: -(offset + inset),
             };
             offset += len;
             return seg;
@@ -127,7 +129,7 @@ export const DonutChart: FC<DonutChartProps> = ({
             r={R}
             fill="none"
             stroke="var(--bg-fill)"
-            strokeWidth="15"
+            strokeWidth="11"
           />
           <text
             x="74"
@@ -147,16 +149,16 @@ export const DonutChart: FC<DonutChartProps> = ({
 
   return (
     <div className="flex flex-col gap-3.5">
-      <div className="flex items-center gap-5 flex-wrap sm:flex-nowrap">
+      <div className="flex items-center gap-3 flex-wrap">
         <svg
-          width={148}
-          height={148}
+          width={136}
+          height={136}
           viewBox="0 0 148 148"
           role="img"
           aria-label={ariaLabel ?? (perspective === 'income' ? '收入构成环形图' : '支出构成环形图')}
           className="flex-shrink-0 mx-auto sm:mx-0"
         >
-          <g transform="rotate(-90 74 74)" fill="none" strokeWidth="16" strokeLinecap="butt">
+          <g transform="rotate(-90 74 74)" fill="none" strokeWidth="11" strokeLinecap="round">
             <circle cx="74" cy="74" r={R} stroke="var(--bg-fill)" />
             {segments.map((seg) => {
               const dimmed = selected !== null && selected.id !== seg.item.id;
@@ -199,7 +201,7 @@ export const DonutChart: FC<DonutChartProps> = ({
         </svg>
 
         {/* Interactive Legend */}
-        <div className="flex-1 min-w-[180px] flex flex-col gap-1">
+        <div className="min-w-0 basis-[190px] grow flex flex-col gap-0.5">
           {list.map((d, i) => {
             const pressed = selected?.id === d.id;
             return (
@@ -208,10 +210,10 @@ export const DonutChart: FC<DonutChartProps> = ({
                 type="button"
                 aria-pressed={pressed}
                 onClick={() => toggleCategory(d.id)}
-                className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors duration-150 ${
+                className={`flex items-center gap-2 px-2 py-2 rounded-xl text-left cursor-pointer transition-colors duration-150 ${
                   pressed
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
-                    : 'border-transparent hover:bg-[var(--bg-fill)]'
+                    ? 'bg-[var(--accent-soft)]'
+                    : 'hover:bg-[var(--bg-fill)]'
                 }`}
               >
                 <span
@@ -219,13 +221,13 @@ export const DonutChart: FC<DonutChartProps> = ({
                   className="w-2.5 h-2.5 rounded-full flex-shrink-0"
                   style={{ background: chartColor(i, perspective) }}
                 />
-                <span className="flex-1 text-[13.5px] font-medium text-[var(--label-primary)] truncate">
+                <span className="min-w-0 flex-1 break-words text-[13.5px] font-medium text-[var(--label-primary)]">
                   {d.name}
                 </span>
                 <span className="tabular-nums text-[13.5px] font-semibold text-[var(--label-primary)]">
                   {money(d.amount)}
                 </span>
-                <span className="tabular-nums text-[12px] text-[var(--label-secondary)] w-[44px] text-right">
+                <span className="tabular-nums text-[12px] text-[var(--label-secondary)] min-w-[38px] text-right shrink-0">
                   {formatPercent(d.percentage)}
                 </span>
               </button>
@@ -236,7 +238,7 @@ export const DonutChart: FC<DonutChartProps> = ({
 
       {/* In-place tag drill-down */}
       {selected && (
-        <div className="p-3.5 rounded-2xl bg-[var(--bg-surface-secondary)] border border-[var(--separator)] animate-fade-in">
+        <div className="p-3.5 rounded-2xl bg-[var(--bg-surface)] animate-fade-in">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[13.5px] font-semibold text-[var(--label-primary)] truncate">
@@ -275,7 +277,7 @@ export const DonutChart: FC<DonutChartProps> = ({
               {selected.tags.map((tg) => (
                 <span
                   key={tg.id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--separator)] text-[12.5px]"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--bg-panel)] text-[12.5px]"
                 >
                   <span className="font-medium text-[var(--label-primary)]">{tg.name}</span>
                   <span className="tabular-nums text-[var(--label-secondary)]">{money(tg.amount)}</span>
@@ -304,8 +306,8 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
   const W = 360;
-  const H = 164;
-  const LEFT = 18;
+  const H = 172;
+  const LEFT = 36;
   const RIGHT = W - 18;
   const TOP = 26;
   const BOTTOM = 128;
@@ -318,10 +320,16 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
     );
   }
 
-  const maxY = Math.max(
+  const peak = Math.max(
     ...data.map((t) => Math.max(Number.isFinite(t.expense) ? t.expense : 0, Number.isFinite(t.income) ? t.income : 0)),
     1
   );
+  const target = Math.max(2000, peak / 4);
+  const magnitude = 10 ** Math.floor(Math.log10(target));
+  const tickStep = ([2, 5, 10].find((n) => n * magnitude >= target) ?? 10) * magnitude;
+  const tickCount = Math.ceil(peak / tickStep);
+  const maxY = Math.max(2, tickCount) * tickStep;
+  const ticks = Array.from({ length: maxY / tickStep + 1 }, (_, i) => i * tickStep);
   const step = data.length > 1 ? (RIGHT - LEFT) / (data.length - 1) : 0;
   const xAt = (i: number) => (data.length > 1 ? LEFT + i * step : W / 2);
   const yAt = (v: number) => {
@@ -332,9 +340,9 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
   const linePath = (pick: (t: MonthlyTrend) => number) =>
     data.map((t, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(2)} ${yAt(pick(t))}`).join(' ');
 
-  const expenseAreaPath =
+  const incomeAreaPath =
     data.length > 1
-      ? `${linePath((t) => t.expense)} L${xAt(data.length - 1).toFixed(2)} ${BOTTOM} L${xAt(0).toFixed(2)} ${BOTTOM} Z`
+      ? `${linePath((t) => t.income)} L${xAt(data.length - 1).toFixed(2)} ${BOTTOM} L${xAt(0).toFixed(2)} ${BOTTOM} Z`
       : '';
 
   const focusIdx = activeIdx !== null && activeIdx < data.length ? activeIdx : data.length - 1;
@@ -370,19 +378,22 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
         onMouseLeave={() => setActiveIdx(null)}
       >
         <defs>
-          <linearGradient id={trendGradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--tone-expense)" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="var(--tone-expense)" stopOpacity="0" />
+          <linearGradient id={trendGradId} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="var(--tone-income)" stopOpacity="0.11" />
+            <stop offset="100%" stopColor="var(--tone-income)" stopOpacity="0" />
           </linearGradient>
         </defs>
 
-        <g stroke="var(--separator)" strokeWidth="1" strokeDasharray="3 3">
-          {[TOP, TOP + (BOTTOM - TOP) / 3, TOP + ((BOTTOM - TOP) * 2) / 3, BOTTOM].map((y) => (
-            <line key={y} x1={LEFT} y1={y} x2={RIGHT} y2={y} />
-          ))}
-        </g>
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line x1={LEFT} y1={yAt(tick)} x2={RIGHT} y2={yAt(tick)} stroke="currentColor" opacity=".055" />
+            <text x={LEFT - 7} y={yAt(tick) + 3} textAnchor="end" fontSize="10" fill="var(--label-secondary)">
+              {tick ? `${tick / 1000}k` : '0'}
+            </text>
+          </g>
+        ))}
 
-        {data.length > 1 && <path d={expenseAreaPath} fill={`url(#${trendGradId})`} />}
+        {data.length > 1 && <path d={incomeAreaPath} fill={`url(#${trendGradId})`} />}
         {data.length > 1 && (
           <path
             d={linePath((t) => t.expense)}
@@ -412,6 +423,8 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
             <g
               key={t.month}
               className="cursor-pointer"
+              tabIndex={0}
+              onFocus={() => setActiveIdx(i)}
               onMouseEnter={() => setActiveIdx(i)}
               onClick={() => setActiveIdx(i)}
             >
@@ -430,24 +443,27 @@ export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个�
                   y2={BOTTOM}
                   stroke="var(--separator)"
                   strokeWidth="1"
+                  strokeDasharray="3 3"
                 />
               )}
+              {isFocused && <>
               <circle
                 cx={x}
                 cy={yAt(t.expense)}
-                r={isFocused ? 4.5 : 3}
-                fill={isFocused ? 'var(--tone-expense)' : 'var(--bg-surface)'}
+                r={4.5}
+                fill="var(--bg-panel)"
                 stroke="var(--tone-expense)"
                 strokeWidth="2"
               />
               <circle
                 cx={x}
                 cy={yAt(t.income)}
-                r={isFocused ? 4.5 : 3}
-                fill={isFocused ? 'var(--tone-income)' : 'var(--bg-surface)'}
+                r={4.5}
+                fill="var(--bg-panel)"
                 stroke="var(--tone-income)"
                 strokeWidth="2"
               />
+              </>}
               <text
                 x={x}
                 y={148}

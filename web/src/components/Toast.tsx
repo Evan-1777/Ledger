@@ -32,12 +32,12 @@ export const Toast: FC<ToastProps> = ({ toasts, onDismiss }) => {
           <div
             key={t.id}
             role="status"
-            className="pointer-events-auto glass-surface flex items-center gap-2.5 px-4 py-2.5 rounded-full border shadow-[var(--shadow-glass)] text-[13.5px] font-medium animate-toast-in max-w-full lg:max-w-[380px]"
+            className="pointer-events-auto glass-surface flex items-center gap-2.5 px-4 py-2.5 rounded-full shadow-[var(--shadow-glass)] text-[13.5px] font-medium animate-toast-in max-w-full lg:max-w-[380px]"
           >
             <span style={{ color: s.color }} className="flex-shrink-0 flex">
               {s.icon}
             </span>
-            <span className="text-[var(--label-primary)] truncate">{t.message}</span>
+            <span className="min-w-0 break-words text-[var(--label-primary)]">{t.message}</span>
             <button
               type="button"
               aria-label="关闭通知"

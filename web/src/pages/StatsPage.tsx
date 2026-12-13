@@ -19,6 +19,10 @@ import {
   ErrorState,
   FilterChip,
   GroupedCard,
+  HeroBand,
+  HeroMetric,
+  PageHeader,
+  PAGE_WIDTH,
   ProgressRail,
   SegmentedControl,
   SheetDialog,
@@ -214,43 +218,22 @@ export const StatsPage: FC = () => {
     totalCount === 0;
 
   return (
-    <div className="space-y-4">
-      {/* Top scope bar */}
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={openFilterSheet}
-          aria-label="筛选统计区间与维度"
-          className="flex-1 min-w-0 h-11 lg:h-10 px-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-fill)] active:scale-[0.99] transition-all cursor-pointer"
-        >
-          <span className="inline-flex items-center gap-2 min-w-0">
-            <CalendarIcon size={16} className="text-[var(--accent)] flex-shrink-0" />
-            <span className="text-[14px] font-semibold text-[var(--label-primary)] truncate">
-              {rangeSummaryLabel} · {dimensionSummary}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--accent)] flex-shrink-0">
-            <FilterIcon size={15} />
-            <span>口径</span>
-            {hasCustomFilter && (
-              <span aria-hidden="true" className="w-2 h-2 rounded-full bg-[var(--accent)]" />
-            )}
-          </span>
-        </button>
-      </div>
-
-      {/* Perspective switcher (never resets range/dimension filters) */}
-      <SegmentedControl
-        items={PERSPECTIVE_ITEMS}
-        value={perspective}
-        onChange={(next) => {
-          setPerspective(next as Perspective);
-          setSelectedCategoryId(null);
-        }}
-        className="w-full"
-        ariaLabel="统计视角"
-      />
-
+    <>
+      <PageHeader title="统计" actions={
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SegmentedControl items={PERSPECTIVE_ITEMS} value={perspective} onChange={(next) => {
+            setPerspective(next as Perspective);
+            setSelectedCategoryId(null);
+          }} ariaLabel="统计视角" />
+          <button type="button" onClick={openFilterSheet} aria-label="筛选统计区间与维度" aria-pressed={hasCustomFilter} className="inline-flex min-h-10 min-w-0 items-center gap-2 rounded-full bg-[var(--bg-panel)] px-3 text-left text-[13px] font-semibold hover:bg-[var(--bg-fill-hover)]">
+            <CalendarIcon size={16} className="shrink-0 text-[var(--accent)]" />
+            <span className="min-w-0 break-words">{rangeSummaryLabel} · {dimensionSummary}</span>
+            <FilterIcon size={15} className="shrink-0 text-[var(--accent)]" />
+          </button>
+        </div>
+      } />
+      <div className={`${PAGE_WIDTH} space-y-5`}>
+      {/* 4 states */}
       {/* 4 states */}
       {rangeLoading && !rangeLoaded && !rangeStats ? (
         <div className="space-y-4">
@@ -287,99 +270,33 @@ export const StatsPage: FC = () => {
       ) : (
         rangeStats && (
           <>
-            {/* Balance Hero Card */}
-            <GroupedCard variant="hero" className="p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-[12.5px] font-medium text-[var(--label-secondary)]">
-                    区间净结余
-                  </div>
-                  <div
-                    className={`mt-1 text-[32px] leading-[1.1] font-bold tracking-[-0.025em] tabular-nums ${
-                      rangeStats.balance < 0
-                        ? 'text-[var(--tone-expense)]'
-                        : 'text-[var(--label-primary)]'
-                    }`}
-                  >
-                    {formatMoney(rangeStats.balance, {
-                      sign: rangeStats.balance < 0 ? 'auto' : 'none',
-                    })}
-                  </div>
+            <HeroBand
+              primary={<>
+                <div className="text-[13px] font-medium text-[var(--label-secondary)]">区间净结余</div>
+                <div className={`mt-1 break-words text-[36px] font-bold leading-tight tracking-tight tabular-nums sm:text-[40px] ${rangeStats.balance < 0 ? 'text-[var(--tone-expense)]' : ''}`}>
+                  {formatMoney(rangeStats.balance, { sign: rangeStats.balance < 0 ? 'auto' : 'none' })}
                 </div>
-
-                {hasDimensionFilter ? (
-                  <Badge tone="accent">共 {totalCount} 笔</Badge>
-                ) : (
-                  <Badge tone={savingsRate !== null && savingsRate >= 0 ? 'income' : 'expense'}>
-                    储蓄率 {savingsRate !== null ? formatPercent(savingsRate) : '—'}
-                  </Badge>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 pt-1">
-                <div>
-                  <div className="text-[12px] text-[var(--label-secondary)]">区间收入</div>
-                  <div className="mt-0.5 text-[16px] font-semibold tabular-nums text-[var(--tone-income)]">
-                    {formatMoney(rangeStats.income, { sign: 'none' })}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[12px] text-[var(--label-secondary)]">区间支出</div>
-                  <div className="mt-0.5 text-[16px] font-semibold tabular-nums text-[var(--tone-expense)]">
-                    {formatMoney(rangeStats.expense, { sign: 'none' })}
-                  </div>
-                </div>
-              </div>
-
-              <ProgressRail
-                value={expenseRatio}
-                color="var(--tone-expense)"
-                secondaryColor={totalFlow > 0 ? 'var(--tone-income)' : undefined}
-              />
-            </GroupedCard>
-
-            {/* 4 equal-height metrics */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <MetricCard
-                label={perspective === 'expense' ? '本期支出' : '本期收入'}
-                value={formatMoney(currentTotal, { sign: 'none' })}
-                valueTone={perspective === 'expense' ? 'expense' : 'income'}
-                footnote={
-                  mom === null
-                    ? '较上期 —'
-                    : `较上期 ${mom >= 0 ? '+' : ''}${mom.toFixed(1)}%`
-                }
-                footnoteTone={
-                  mom === null
-                    ? 'neutral'
-                    : perspective === 'expense'
-                      ? mom > 0
-                        ? 'expense'
-                        : 'income'
-                      : mom >= 0
-                        ? 'income'
-                        : 'expense'
-                }
-              />
-              <MetricCard
-                label={perspective === 'expense' ? '上期支出' : '上期收入'}
-                value={formatMoney(previousTotal, { sign: 'none' })}
-                footnote={`共 ${days} 天口径`}
-              />
-              <MetricCard
-                label="日均金额"
-                value={formatMoney(avgDaily, { sign: 'none' })}
-                footnote={`${days} 天日均`}
-              />
-              <MetricCard
-                label={perspective === 'expense' ? '支出笔数' : '收入笔数'}
-                value={`${currentCount}`}
-                footnote={perspective === 'expense' ? '不含已退款' : '不含已退款'}
-              />
-            </div>
+                {!hasDimensionFilter && savingsRate !== null && <Badge tone={savingsRate >= 0 ? 'income' : 'expense'} className="mt-2">储蓄率 {formatPercent(savingsRate)}</Badge>}
+              </>}
+              metrics={<>
+                <HeroMetric label={perspective === 'expense' ? '本期支出' : '本期收入'}>
+                  {formatMoney(currentTotal, { sign: 'none' })}
+                  <span className="mt-1 block" title={`上期 ${formatMoney(previousTotal, { sign: 'none' })}`}>
+                    <Badge tone={mom === null ? 'neutral' : (perspective === 'expense' ? mom <= 0 : mom >= 0) ? 'income' : 'expense'}>
+                      较上期 {mom === null ? '—' : `${mom >= 0 ? '+' : ''}${mom.toFixed(1)}%`}
+                    </Badge>
+                  </span>
+                </HeroMetric>
+                <HeroMetric label="日均金额">{formatMoney(avgDaily, { sign: 'none' })}</HeroMetric>
+                <HeroMetric label={perspective === 'expense' ? '支出笔数' : '收入笔数'}>
+                  {currentCount}<span className="ml-1.5 text-[12px] font-normal text-[var(--label-secondary)]">· {days} 天</span>
+                </HeroMetric>
+              </>}
+              footer={<ProgressRail value={expenseRatio} color="var(--tone-expense)" secondaryColor={totalFlow > 0 ? 'var(--tone-income)' : undefined} />}
+            />
 
             {/* Charts grid: Donut + 6-month Trend */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
               <GroupedCard className="p-4 sm:p-5">
                 <h3 className="m-0 text-[15px] font-semibold text-[var(--label-primary)] mb-3">
                   {perspective === 'expense' ? '支出分类构成' : '收入分类构成'}
@@ -419,7 +336,7 @@ export const StatsPage: FC = () => {
                   暂无渠道统计
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="grid gap-x-10 gap-y-4 md:grid-cols-2">
                   {paymentItems.map((pm, idx) => (
                     <div key={pm.id} className="space-y-1.5">
                       <div className="flex items-baseline justify-between gap-3">
@@ -448,11 +365,13 @@ export const StatsPage: FC = () => {
         )
       )}
 
+      </div>
       {/* Range & dimension filter SheetDialog */}
       <SheetDialog
         open={filterOpen}
         onClose={() => setFilterOpen(false)}
         title="统计口径筛选"
+        variant="drawer"
         footer={
           <div className="flex items-center gap-3">
             <Button
@@ -596,45 +515,6 @@ export const StatsPage: FC = () => {
           )}
         </div>
       </SheetDialog>
-    </div>
-  );
-};
-
-interface MetricCardProps {
-  label: string;
-  value: string;
-  footnote: string;
-  valueTone?: 'default' | 'expense' | 'income';
-  footnoteTone?: 'neutral' | 'expense' | 'income';
-}
-
-const MetricCard: FC<MetricCardProps> = ({
-  label,
-  value,
-  footnote,
-  valueTone = 'default',
-  footnoteTone = 'neutral',
-}) => {
-  const valueColor =
-    valueTone === 'expense'
-      ? 'text-[var(--tone-expense)]'
-      : valueTone === 'income'
-        ? 'text-[var(--tone-income)]'
-        : 'text-[var(--label-primary)]';
-  const footColor =
-    footnoteTone === 'expense'
-      ? 'text-[var(--tone-expense)]'
-      : footnoteTone === 'income'
-        ? 'text-[var(--tone-income)]'
-        : 'text-[var(--label-tertiary)]';
-
-  return (
-    <GroupedCard className="p-4 flex flex-col justify-between min-h-[96px]">
-      <div className="text-[12.5px] font-medium text-[var(--label-secondary)]">{label}</div>
-      <div className={`mt-1.5 text-[20px] font-bold tracking-[-0.015em] tabular-nums ${valueColor}`}>
-        {value}
-      </div>
-      <div className={`mt-1 text-[12px] font-medium tabular-nums ${footColor}`}>{footnote}</div>
-    </GroupedCard>
+    </>
   );
 };

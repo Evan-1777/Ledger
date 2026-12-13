@@ -76,16 +76,16 @@ function defaultChannelSelection(type: RecordType, channels: PaymentMethod[]): {
   return { targetId: targets[0]?.id ?? null, sourceId: null };
 }
 
-function toneForRecordType(type: RecordType): string {
+function tokenForRecordType(type: RecordType): string {
   switch (type) {
     case 'income':
-      return 'var(--tone-income)';
+      return '--tone-income';
     case 'transfer':
-      return 'var(--tone-transfer)';
+      return '--tone-transfer';
     case 'repayment':
-      return 'var(--tone-repay)';
+      return '--tone-repay';
     default:
-      return 'var(--tone-expense)';
+      return '--tone-expense';
   }
 }
 
@@ -550,14 +550,10 @@ export const RecordSheet: FC = () => {
     return base;
   }, [availableSourceChannels, recordType, paymentMethodId]);
 
-  const descriptionPlaceholder = useMemo(() => {
-    if (recordType === 'transfer') return '留空自动填写「账户转账」';
-    if (recordType === 'repayment') return '留空自动填写「债务偿还」';
-    const fallback = selectedTag?.name || selectedCategory?.name;
-    return fallback ? `留空自动填写「${fallback}」` : '用途说明（可选）';
-  }, [recordType, selectedCategory, selectedTag]);
+  const descriptionPlaceholder = selectedTag?.name || '备注';
 
-  const accentColor = toneForRecordType(recordType);
+  const tone = tokenForRecordType(recordType);
+  const accentColor = `var(${tone})`;
 
   return (
     <>
@@ -609,7 +605,7 @@ export const RecordSheet: FC = () => {
           />
 
           {/* Primary amount block */}
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--separator)] px-4 py-3.5 transition-shadow focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
+          <div style={{ backgroundColor: `var(${tone}-wash)` }} className="rounded-2xl px-4 py-3.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--accent)]">
             <div className="flex items-center justify-between gap-2 mb-1">
               <label
                 htmlFor="record-amount-input"
@@ -648,19 +644,19 @@ export const RecordSheet: FC = () => {
                 disabled={submitting}
                 onChange={(e) => handleAmountChange(e.target.value)}
                 style={{ color: accentColor }}
-                className="w-full bg-transparent border-0 outline-none focus-visible:outline-none text-[32px] leading-[1.15] font-semibold tracking-[-0.02em] tabular-nums placeholder:text-[var(--label-tertiary)]"
+                className="w-full min-w-0 bg-transparent border-0 outline-none focus-visible:outline-none text-[34px] leading-[1.15] font-bold tracking-[-0.02em] tabular-nums placeholder:text-[var(--label-tertiary)]"
               />
             </div>
 
             {recordType === 'transfer' && feeExpanded && (
-              <div className="mt-3 pt-3 border-t border-[var(--separator)] flex items-center gap-2">
+              <div className="mt-3 flex items-center gap-2">
                 <label
                   htmlFor="record-fee-input"
                   className="text-[13px] font-medium text-[var(--label-secondary)] flex-shrink-0"
                 >
                   手续费
                 </label>
-                <div className="flex-1 flex items-baseline gap-1 bg-[var(--bg-surface)] rounded-xl px-3 py-1.5 border border-[var(--separator)]">
+                <div className="flex-1 flex items-baseline gap-1 bg-[var(--bg-surface)] rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-[var(--accent)]">
                   <span className="text-[13px] text-[var(--label-secondary)]">¥</span>
                   <input
                     id="record-fee-input"
@@ -732,7 +728,7 @@ export const RecordSheet: FC = () => {
           )}
 
           {/* Grouped form fields */}
-          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] divide-y divide-[var(--separator)] overflow-hidden">
+          <div className="rounded-2xl bg-[var(--bg-panel)] p-1">
             {isExpenseOrIncome && (
               <>
                 <PickerRow
@@ -818,7 +814,7 @@ export const RecordSheet: FC = () => {
                   setDescription(e.target.value);
                   setError(null);
                 }}
-                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[16px] lg:text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] py-2.5 text-right"
+                className="flex-1 min-w-0 bg-transparent border-0 text-[16px] lg:text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] py-2.5 text-right"
               />
             </div>
 
@@ -841,7 +837,7 @@ export const RecordSheet: FC = () => {
                     setTransactedAt(e.target.value);
                     setError(null);
                   }}
-                  className="w-auto max-w-full bg-transparent border-0 outline-none text-[16px] lg:text-[15px] text-[var(--label-primary)] tabular-nums py-2.5 text-right"
+                  className="w-auto min-w-0 max-w-full bg-transparent border-0 text-[16px] lg:text-[15px] text-[var(--label-primary)] tabular-nums py-2.5 text-right"
                 />
               </div>
             </div>

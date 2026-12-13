@@ -22,6 +22,11 @@ import {
   ErrorState,
   FilterChip,
   GroupedCard,
+  HeroBand,
+  HeroMetric,
+  PageHeader,
+  PAGE_WIDTH,
+  PillTabs,
   IconButton,
   OverflowMenu,
   ProgressRail,
@@ -257,66 +262,45 @@ export const StreamPage: FC = () => {
   const monthFlowTotal = monthExpense + monthIncome;
   const expenseRatio = monthFlowTotal > 0 ? (monthExpense / monthFlowTotal) * 100 : 0;
 
-  return (
-    <div className="space-y-4">
-      {/* Top search + filter bar */}
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1 min-w-0">
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--label-tertiary)]"
-          >
-            <SearchIcon size={16} />
-          </span>
-          <input
-            ref={shell.streamSearchInputRef}
-            type="search"
-            value={searchInput}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="搜索用途、分类或备注"
-            aria-label="搜索流水"
-            className="w-full h-11 lg:h-10 pl-9 pr-9 rounded-2xl bg-[var(--bg-surface)] border border-[var(--separator)] shadow-[var(--shadow-card)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] outline-none transition-all"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              onClick={handleClearSearch}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[var(--label-secondary)] hover:bg-[var(--bg-fill)] transition-colors cursor-pointer"
-            >
-              <CloseIcon size={14} />
-            </button>
-          )}
-        </div>
+  const filterCount = Number(Boolean(transactionQuery.type && transactionQuery.type !== 'all'))
+    + [transactionQuery.categoryId, transactionQuery.tagId, transactionQuery.paymentMethodId].filter(Boolean).length;
 
-        <button
-          type="button"
-          aria-label="筛选流水"
-          aria-pressed={hasActiveFilterDimensions}
-          onClick={openFilterSheet}
-          className={`relative h-11 lg:h-10 px-3.5 rounded-2xl border shadow-[var(--shadow-card)] inline-flex items-center gap-1.5 text-[14px] font-medium transition-colors cursor-pointer flex-shrink-0 ${
-            hasActiveFilterDimensions
-              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-              : 'bg-[var(--bg-surface)] border-[var(--separator)] text-[var(--label-primary)] hover:bg-[var(--bg-fill)]'
-          }`}
-        >
-          <FilterIcon size={16} />
-          <span className="hidden sm:inline">筛选</span>
-          {hasActiveFilterDimensions && (
-            <span
-              aria-hidden="true"
-              className="w-2 h-2 rounded-full bg-[var(--accent)]"
+  return (
+    <>
+      <PageHeader title="流水" actions={
+        <div className="flex w-full min-w-0 items-center gap-2 sm:w-[min(70%,420px)]">
+          <div className="relative min-w-0 flex-1">
+            <SearchIcon size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--label-secondary)]" />
+            <input
+              ref={shell.streamSearchInputRef}
+              type="search"
+              value={searchInput}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="搜索用途、分类或备注"
+              aria-label="搜索流水"
+              className="h-11 w-full rounded-full bg-[var(--bg-panel)] pl-9 pr-9 text-[14px] placeholder:text-[var(--label-tertiary)] sm:h-10 [&::-webkit-search-cancel-button]:appearance-none"
             />
-          )}
-        </button>
-      </div>
+            {searchInput ? (
+              <button type="button" aria-label="清除搜索" onClick={handleClearSearch} className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full text-[var(--label-secondary)] hover:bg-[var(--bg-fill)]">
+                <CloseIcon size={14} />
+              </button>
+            ) : <kbd aria-hidden="true" className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded bg-[var(--bg-grouped)] px-1.5 text-[12px] text-[var(--label-secondary)] sm:inline">/</kbd>}
+          </div>
+          <button type="button" aria-label="筛选流水" aria-pressed={hasActiveFilterDimensions} onClick={openFilterSheet} className={`relative grid size-11 shrink-0 place-items-center rounded-full sm:size-10 ${hasActiveFilterDimensions ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-fill-hover)]'}`}>
+            <FilterIcon size={17} />
+            {filterCount > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--action-primary)] px-1 text-[10px] leading-4 text-[var(--action-primary-fg)]">{filterCount}</span>}
+          </button>
+        </div>
+      } />
+      <div className={`${PAGE_WIDTH} space-y-5`}>
+
 
       {/* Active filter summary strip */}
       {!unfiltered && (
         <div
           role="region"
           aria-label="当前筛选条件"
-          className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--separator)]"
+          className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[var(--accent-soft)]"
         >
           <div className="min-w-0 text-[13px] font-medium text-[var(--accent)] truncate">
             {summaryParts.join(' · ')}
@@ -331,58 +315,32 @@ export const StreamPage: FC = () => {
         </div>
       )}
 
-      {/* Independent current-month headline card */}
-      <GroupedCard variant="hero" className="p-4 sm:p-5">
-        {statsLoading && !statsLoaded && !statsSummary ? (
-          <div className="space-y-3">
-            <Skeleton className="h-3.5 w-20" />
-            <Skeleton className="h-8 w-36" />
-            <Skeleton className="h-2 w-full rounded-full" />
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex items-baseline justify-between gap-3 flex-wrap">
-              <div>
-                <div className="text-[12.5px] font-medium text-[var(--label-secondary)]">
-                  本月结余
-                </div>
-                <div
-                  className={`mt-0.5 text-[28px] leading-[1.15] font-bold tracking-[-0.02em] tabular-nums ${
-                    monthBalance < 0
-                      ? 'text-[var(--tone-expense)]'
-                      : 'text-[var(--label-primary)]'
-                  }`}
-                >
-                  {formatMoney(monthBalance, {
-                    sign: monthBalance < 0 ? 'auto' : 'none',
-                  })}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-5">
-                <div className="text-right">
-                  <div className="text-[12px] text-[var(--label-secondary)]">本月支出</div>
-                  <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--tone-expense)]">
-                    {formatMoney(monthExpense, { sign: 'none' })}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[12px] text-[var(--label-secondary)]">本月收入</div>
-                  <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--tone-income)]">
-                    {formatMoney(monthIncome, { sign: 'none' })}
-                  </div>
-                </div>
-              </div>
+      {statsLoading && !statsLoaded && !statsSummary ? (
+        <HeroBand primary={<div className="space-y-3"><Skeleton className="h-3.5 w-20" /><Skeleton className="h-8 w-36" /></div>} footer={<Skeleton className="h-1.5 w-full rounded-full" />} />
+      ) : (
+        <HeroBand
+          primary={<>
+            <div className="text-[13px] font-medium text-[var(--label-secondary)]">本月结余</div>
+            <div className={`mt-1 break-words text-[36px] font-bold leading-tight tracking-tight tabular-nums sm:text-[40px] ${monthBalance < 0 ? 'text-[var(--tone-expense)]' : ''}`}>
+              {formatMoney(monthBalance, { sign: monthBalance < 0 ? 'auto' : 'none' })}
             </div>
+            {monthIncome > 0 && monthBalance >= 0 && <Badge tone="income" className="mt-2">储蓄率 {Math.round(monthBalance / monthIncome * 100)}%</Badge>}
+          </>}
+          metrics={<>
+            <HeroMetric label="本月支出"><span className="text-[var(--tone-expense)]">{formatMoney(monthExpense, { sign: 'none' })}</span></HeroMetric>
+            <HeroMetric label="本月收入"><span className="text-[var(--tone-income)]">{formatMoney(monthIncome, { sign: 'none' })}</span></HeroMetric>
+          </>}
+          footer={<ProgressRail value={expenseRatio} color="var(--tone-expense)" secondaryColor={monthFlowTotal > 0 ? 'var(--tone-income)' : undefined} />}
+        />
+      )}
 
-            <ProgressRail
-              value={monthFlowTotal > 0 ? expenseRatio : 0}
-              color="var(--tone-expense)"
-              secondaryColor={monthFlowTotal > 0 ? 'var(--tone-income)' : undefined}
-            />
-          </div>
-        )}
-      </GroupedCard>
+      <PillTabs items={FILTER_TYPES} value={transactionQuery.type ?? 'all'} ariaLabel="流水类型" onChange={(key) => {
+        const type = key as FilterDraft['type'];
+        if (type === (transactionQuery.type ?? 'all')) return;
+        const keepCategory = type === 'all' || categories.some((c) => c.id === transactionQuery.categoryId && c.type === type);
+        setTransactionQuery({ ...transactionQuery, type: type === 'all' ? undefined : type, categoryId: keepCategory ? transactionQuery.categoryId : undefined, tagId: keepCategory ? transactionQuery.tagId : undefined });
+      }} />
+
 
       {transactionsError && dayGroups.length === 0 ? (
         <ErrorState
@@ -417,7 +375,7 @@ export const StreamPage: FC = () => {
           />
         )
       ) : (
-        <div className="space-y-3.5">
+        <div className="space-y-7">
           {dayGroups.map((group) => (
             <section key={group.dateKey} aria-label={group.dayInfo.primary}>
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 px-1.5 mb-1.5">
@@ -446,7 +404,7 @@ export const StreamPage: FC = () => {
                 </div>
               </div>
 
-              <GroupedCard className="divide-y divide-[var(--separator)]">
+              <div>
                 {group.items.map((tx) => {
                   const refunded = isRefunded(tx);
                   const canRefund = tx.type === 'expense' || tx.type === 'income';
@@ -468,7 +426,7 @@ export const StreamPage: FC = () => {
                     if (tx.category_name) metaPieces.push(tx.category_name);
                     if (tx.tag_name) metaPieces.push(tx.tag_name);
                   }
-                  if (timeStr) metaPieces.push(timeStr);
+
 
                   const auxText =
                     tx.type === 'transfer' && tx.fee && tx.fee > 0
@@ -481,25 +439,26 @@ export const StreamPage: FC = () => {
                     <div
                       key={tx.id}
                       onClick={() => shell.openEditRecord(tx)}
-                      className={`group flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3 first:rounded-t-2xl last:rounded-b-2xl transition-colors hover:bg-[var(--bg-fill)] active:bg-[var(--bg-fill-hover)] cursor-pointer ${
+                      className={`group relative flex min-h-[60px] items-center gap-2 px-1.5 py-2 rounded-[14px] sm:gap-3 sm:px-2.5 lg:grid lg:grid-cols-[36px_minmax(0,1fr)_minmax(0,100px)_48px_minmax(100px,auto)_76px] transition-colors hover:bg-[var(--bg-panel)] active:bg-[var(--bg-fill-hover)] cursor-pointer ${
                         refunded ? 'opacity-65' : ''
                       }`}
                     >
                       <TypeTile type={tx.type} className="w-[34px] h-[34px] sm:w-9 sm:h-9" />
 
-                      <div className="min-w-0 flex-1">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); shell.openEditRecord(tx); }} className="min-w-0 flex-1 text-left">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
                             {title}
                           </span>
                         </div>
                         <div className="mt-0.5 text-[12.5px] text-[var(--label-secondary)] truncate">
-                          {metaPieces.join(' · ')}
+                          {metaPieces.join(' · ')}{timeStr && <span className="lg:hidden">{metaPieces.length ? ' · ' : ''}{timeStr}</span>}
                         </div>
-                      </div>
+                      </button>
+                      <div className="hidden truncate text-[12px] text-[var(--label-secondary)] lg:block" title={auxText}>{auxText}</div>
+                      <time className="hidden text-[12px] tabular-nums text-[var(--label-secondary)] lg:block">{timeStr}</time>
 
-                      <div className="flex items-center gap-0.5 sm:gap-1.5 flex-shrink-0">
-                        <div className="text-right">
+                      <div className="min-w-0 shrink-0 text-right">
                           <AmountText
                             value={formatAmount(tx.amount, tx.type, tx.amount_cents).formattedText}
                             type={tx.type}
@@ -509,7 +468,7 @@ export const StreamPage: FC = () => {
                           {(auxText || refunded) && (
                             <div className="mt-0.5 flex items-center justify-end gap-1.5">
                               {auxText && (
-                                <div className="text-[11.5px] text-[var(--label-tertiary)] truncate max-w-[96px]">
+                                <div className="text-[11.5px] text-[var(--label-tertiary)] truncate max-w-[96px] lg:hidden">
                                   {auxText}
                                 </div>
                               )}
@@ -518,10 +477,12 @@ export const StreamPage: FC = () => {
                           )}
                         </div>
 
+                      <div className="flex shrink-0 items-center justify-end gap-1">
                         {canRefund && (
                           <IconButton
                             label={refunded ? '撤销退款' : '退款'}
                             size={36}
+                            className="hidden lg:inline-flex lg:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                             disabled={refundBusy}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -563,7 +524,7 @@ export const StreamPage: FC = () => {
                     </div>
                   );
                 })}
-              </GroupedCard>
+              </div>
             </section>
           ))}
           {unfiltered && txHasMore === true && (
@@ -584,11 +545,13 @@ export const StreamPage: FC = () => {
         </div>
       )}
 
+      </div>
       {/* 5-dim draft filter SheetDialog */}
       <SheetDialog
         open={filterOpen}
         onClose={() => setFilterOpen(false)}
         title="筛选流水"
+        variant="drawer"
         footer={
           <div className="flex items-center gap-3">
             <Button
@@ -738,6 +701,6 @@ export const StreamPage: FC = () => {
         onConfirm={() => void confirmDelete()}
         onCancel={() => setPendingDelete(null)}
       />
-    </div>
+    </>
   );
 };

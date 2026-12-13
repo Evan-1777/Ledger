@@ -18,7 +18,7 @@ import type { ThemeMode } from '../state/PreferencesContext';
 import { useSession } from '../state/SessionContext';
 import { useOverlayStack } from './OverlayStack';
 import { Toast } from './Toast';
-import { Button, ConfirmDialog, IconButton } from './primitives';
+import { Button, ConfirmDialog, IconButton, PAGE_WIDTH } from './primitives';
 import {
   AssetsIcon,
   BrandIcon,
@@ -326,11 +326,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   return (
     <AppShellContext.Provider value={contextValue}>
       <div className="min-h-dvh flex bg-[var(--bg-canvas)] text-[var(--label-primary)]">
-        {/* Desktop Collapsible Liquid Glass Sidebar (>=1024px) */}
+        {/* Desktop Collapsible Sidebar (>=1024px) */}
         <aside
           aria-label="主导航"
-          className={`hidden lg:flex flex-col flex-shrink-0 sticky top-0 h-dvh glass-surface border-r transition-[width] duration-200 ease-[var(--ease-spring)] ${
-            sidebarCollapsed ? 'w-[72px]' : 'w-[240px]'
+          className={`hidden lg:flex flex-col flex-shrink-0 sticky top-0 h-dvh bg-[var(--bg-canvas)] transition-[width] duration-200 ease-[var(--ease-spring)] ${
+            sidebarCollapsed ? 'w-[68px]' : 'w-[228px]'
           }`}
         >
           {/* Brand & collapse toggle */}
@@ -363,7 +363,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                 aria-label="记一笔"
                 title="记一笔 (N)"
                 onClick={() => openNewRecord()}
-                className="w-11 h-11 mx-auto rounded-2xl bg-[var(--accent-fill)] text-white flex items-center justify-center shadow-[var(--shadow-card)] hover:brightness-110 active:scale-[0.96] transition cursor-pointer"
+                className="w-11 h-11 mx-auto rounded-2xl bg-[var(--action-primary)] text-[var(--action-primary-fg)] flex items-center justify-center hover:bg-[var(--action-primary-hover)] active:scale-[0.96] transition cursor-pointer"
               >
                 <PlusIcon size={20} />
               </button>
@@ -372,10 +372,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                 variant="primary"
                 size="md"
                 onClick={() => openNewRecord()}
-                className="w-full"
+                className="w-full !justify-start !rounded-full"
               >
                 <PlusIcon size={18} />
                 <span>记一笔</span>
+                <kbd aria-hidden="true" className="ml-auto rounded-md bg-[var(--kbd-on-action)] px-1.5 py-0.5 text-[11px]">N</kbd>
               </Button>
             )}
           </div>
@@ -396,11 +397,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                     sidebarCollapsed ? 'justify-center px-0' : 'px-3'
                   } ${
                     active
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                      ? 'bg-[var(--bg-surface)] text-[var(--label-primary)] font-semibold shadow-[var(--shadow-workspace)]'
                       : 'text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]'
                   }`}
                 >
-                  <span className="flex-shrink-0 flex">{item.renderIcon(active)}</span>
+                  <span className={`flex shrink-0 ${active ? 'text-[var(--accent)]' : ''}`}>{item.renderIcon(active)}</span>
                   {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                 </button>
               );
@@ -408,12 +409,12 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
           </nav>
 
           {/* Bottom utilities: 3-state theme + native server indicator + logout */}
-          <div className="px-2.5 py-3 border-t border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="px-2.5 py-3 flex flex-wrap items-center justify-center gap-2">
             {!sidebarCollapsed ? (
               <div
                 role="group"
                 aria-label="外观主题"
-                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-fill)]"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-grouped)] flex-1 min-w-[100px]"
               >
                 {THEME_OPTIONS.map((opt) => {
                   const selected = themeMode === opt.mode;
@@ -477,25 +478,20 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               }`}
             >
               <LogOutIcon size={17} />
-              {!sidebarCollapsed && <span>退出登录</span>}
             </button>
           </div>
         </aside>
 
         {/* Main Content Canvas */}
-        <main
-          className={`flex-1 min-w-0 flex flex-col ${
+        <main className="flex min-w-0 flex-1 flex-col lg:[--workspace-gutter:10px] lg:py-2.5 lg:pr-2.5" style={{ paddingTop: 'max(var(--safe-top), var(--workspace-gutter, 0px))' }}>
+          <div className={`flex-1 bg-[var(--bg-surface)] lg:rounded-[22px] lg:shadow-[var(--shadow-workspace)] ${
             showMobileFab
-              ? 'pb-[calc(var(--tabbar-h)+var(--safe-bottom)+88px)] lg:pb-10'
+              ? 'pb-[calc(var(--tabbar-h)+var(--safe-bottom)+76px)] lg:pb-10'
               : 'pb-[calc(var(--tabbar-h)+var(--safe-bottom)+24px)] lg:pb-10'
-          }`}
-          style={{
-            paddingTop: 'var(--safe-top)',
-          }}
-        >
-          <div className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 lg:pt-6 flex-1">
+          }`}>
+
             {returnToRecord && activeTab === 'settings' && (
-              <div className="mb-4 px-4 py-2.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/25 flex items-center justify-between gap-3 animate-fade-in">
+              <div className={`${PAGE_WIDTH} pt-3`}><div className="px-4 py-2.5 rounded-2xl bg-[var(--accent-soft)] flex flex-wrap items-center justify-between gap-3 animate-fade-in">
                 <span className="text-[13.5px] font-medium text-[var(--accent)]">
                   记账草稿已暂存
                 </span>
@@ -504,7 +500,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                     返回继续记账
                   </Button>
                 </div>
-              </div>
+              </div></div>
             )}
             {renderPage(activeTab)}
           </div>
@@ -522,7 +518,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               right: '16px',
               bottom: 'calc(var(--tabbar-h) + var(--safe-bottom) + 12px)',
             }}
-            className="lg:hidden fixed z-[950] w-[52px] h-[52px] rounded-full bg-[var(--accent-fill)] text-white shadow-[var(--shadow-glass)] ring-1 ring-white/15 inline-flex items-center justify-center active:scale-[0.94] transition-all duration-200 cursor-pointer"
+            className="lg:hidden fixed z-[950] w-12 h-12 rounded-full bg-[var(--action-primary)] text-[var(--action-primary-fg)] shadow-[var(--shadow-glass)] inline-flex items-center justify-center active:scale-[0.94] transition-all duration-200 cursor-pointer"
           >
             <PlusIcon size={22} />
           </button>
@@ -535,7 +531,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
             height: 'calc(var(--tabbar-h) + var(--safe-bottom))',
             paddingBottom: 'var(--safe-bottom)',
           }}
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-[900] glass-surface border-t grid grid-cols-5 items-center px-1"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-[900] glass-surface shadow-[0_-4px_20px_rgba(0,0,0,0.07)] grid grid-cols-5 items-center px-1"
         >
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.key;

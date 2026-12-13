@@ -64,18 +64,84 @@ export const GroupedCard: FC<GroupedCardProps> = ({
   className = '',
   children,
 }) => {
-  const shadow =
-    variant === 'plain'
-      ? 'shadow-[var(--shadow-card)]'
-      : 'shadow-[var(--shadow-card),inset_0_1px_0_var(--surface-highlight)]';
-  const base =
-    variant === 'hero'
-      ? `bg-[var(--bg-surface)] border border-[var(--separator)] ${shadow} rounded-[20px]`
-      : `bg-[var(--bg-surface)] border border-[var(--separator)] ${shadow} rounded-2xl`;
+  const base = variant === 'plain'
+    ? 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[20px]'
+    : 'bg-[var(--bg-panel)] rounded-[20px]';
   return <div className={`${base} ${className}`}>{children}</div>;
 };
 
 export const Panel = GroupedCard;
+
+export const PAGE_WIDTH = 'mx-auto w-full max-w-[1080px] px-5 sm:px-8';
+
+export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
+  return (
+    <header className="sticky top-0 z-30 rounded-t-[22px] bg-[var(--bg-surface)]">
+      <div className={`${PAGE_WIDTH} flex min-h-[60px] flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 lg:min-h-[68px]`}>
+        <h1 className="text-[24px] font-bold tracking-tight">{title}</h1>
+        {actions}
+      </div>
+    </header>
+  );
+}
+
+export function HeroBand({ primary, metrics, footer }: {
+  primary: ReactNode;
+  metrics?: ReactNode;
+  footer?: ReactNode;
+}) {
+  return (
+    <section className="rounded-[20px] bg-[var(--bg-panel)] p-4 sm:p-6">
+      <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <div className="min-w-0">{primary}</div>
+        {metrics && (
+          <dl className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,100px),1fr))] items-start gap-3 sm:gap-5">
+            {metrics}
+          </dl>
+        )}
+      </div>
+      {footer && <div className="mt-4 sm:mt-5">{footer}</div>}
+    </section>
+  );
+}
+
+export function HeroMetric({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[13px] font-medium text-[var(--label-secondary)]">{label}</dt>
+      <dd className="mt-1 break-words text-[17px] font-semibold tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+type PillItem<T extends string> = { key: T; label: string; icon?: ReactNode };
+
+export function PillTabs<T extends string>({ items, value, onChange, ariaLabel }: {
+  items: readonly PillItem<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <div role="group" aria-label={ariaLabel} className="flex flex-wrap items-center gap-1">
+      {items.map(({ key, label, icon }) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={key === value}
+          onClick={() => onChange(key)}
+          className={`inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold whitespace-nowrap sm:px-3.5 ${
+            key === value
+              ? 'bg-[var(--action-primary)] text-[var(--action-primary-fg)]'
+              : 'text-[var(--label-secondary)] hover:bg-[var(--bg-panel)] hover:text-[var(--label-primary)]'
+          }`}
+        >
+          {icon}{label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /* ============================== IconButton ============================== */
 
@@ -155,16 +221,16 @@ export interface ButtonProps {
 }
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary: 'bg-[var(--accent-fill)] text-white hover:brightness-110 shadow-[var(--shadow-card)]',
+  primary: 'bg-[var(--action-primary)] text-[var(--action-primary-fg)] hover:bg-[var(--action-primary-hover)]',
   secondary:
-    'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
+    'bg-[var(--bg-panel)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
   subtle:
     'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
   tinted:
     'bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-95',
   ghost: 'bg-transparent text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]',
-  destructive: 'bg-[var(--tone-expense)] text-white hover:brightness-105',
-  danger: 'bg-[var(--tone-expense)] text-white hover:brightness-105',
+  destructive: 'bg-[var(--tone-expense)] text-[var(--on-expense)] hover:brightness-105',
+  danger: 'bg-[var(--tone-expense)] text-[var(--on-expense)] hover:brightness-105',
 };
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
@@ -264,7 +330,7 @@ export const SegmentedControl: FC<SegmentedControlProps> = ({
       role="tablist"
       aria-label={ariaLabel}
       aria-disabled={disabled || undefined}
-      className={`relative grid p-[3px] rounded-xl bg-[var(--bg-fill)] select-none ${
+      className={`relative grid p-[3px] rounded-xl bg-[var(--bg-grouped)] select-none ${
         disabled ? 'opacity-60' : ''
       } ${className}`}
       style={{ gridTemplateColumns: `repeat(${Math.max(items.length, 1)}, minmax(0, 1fr))` }}
@@ -290,6 +356,7 @@ export const SegmentedControl: FC<SegmentedControlProps> = ({
             type="button"
             role="tab"
             aria-selected={selected}
+            aria-label={typeof item.label === 'string' ? item.label : undefined}
             tabIndex={selected ? 0 : -1}
             disabled={disabled}
             onClick={() => !disabled && onChange(item.key)}
@@ -369,12 +436,14 @@ export const FilterChip: FC<FilterChipProps> = ({
     type="button"
     aria-pressed={active}
     onClick={onClick}
-    className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-[13px] font-medium whitespace-nowrap border transition-all duration-150 cursor-pointer active:scale-[0.97] ${
-      active
-        ? 'bg-[var(--accent-fill)] text-white border-transparent shadow-[var(--shadow-card)]'
-        : 'bg-[var(--bg-fill)] text-[var(--label-primary)] border-transparent hover:bg-[var(--bg-fill-hover)]'
+    className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-[10px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+      active ? label === '全部'
+        ? 'bg-[var(--action-primary)] text-[var(--action-primary-fg)]'
+        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+        : 'bg-[var(--bg-panel)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]'
     } ${className}`}
   >
+    {active && label !== '全部' && <CheckIcon size={13} />}
     {label}
   </button>
 );
@@ -524,11 +593,11 @@ export const SkeletonList: FC<{ groups?: number }> = ({ groups = 2 }) => (
   <div aria-hidden="true" className="flex flex-col gap-4">
     {Array.from({ length: groups }).map((_, g) => (
       <GroupedCard key={g} className="overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-2.5 bg-[var(--bg-surface-secondary)] border-b border-[var(--separator)]">
+        <div className="flex items-center justify-between px-4 py-2.5">
           <Skeleton className="h-3.5 w-24" />
           <Skeleton className="h-3 w-28" />
         </div>
-        <div className="divide-y divide-[var(--separator)]">
+        <div>
           {Array.from({ length: 3 }).map((_, r) => (
             <div key={r} className="flex items-center gap-3 px-4 py-3">
               <Skeleton className="w-9 h-9 rounded-[11px] flex-shrink-0" />
@@ -741,10 +810,10 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         style={{
           transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
         }}
-        className={`sheet-surface relative z-10 w-full flex flex-col bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] overflow-hidden outline-none ${
+        className={`sheet-surface relative z-10 w-full flex flex-col bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] overflow-hidden outline-none ${
           isDrawer
-            ? 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[440px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:animate-slide-right'
-            : 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-[90dvh] lg:max-w-[480px] lg:rounded-[20px] lg:animate-scale-in'
+            ? 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[400px] lg:rounded-none lg:rounded-l-[24px] lg:animate-slide-right'
+            : 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-[90dvh] lg:max-w-[480px] lg:rounded-[22px] lg:animate-scale-in'
         } ${className}`}
       >
         {/* Mobile swipe grabber */}
@@ -761,7 +830,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         </div>
 
         {(title || headerRight) && (
-          <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-[var(--separator)] flex-shrink-0">
+          <div className="flex items-center justify-between gap-2 px-5 py-3 flex-shrink-0">
             <h2
               id={titleId}
               className="m-0 text-[17px] font-semibold text-[var(--label-primary)] truncate"
@@ -793,7 +862,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
 
         {footer && (
           <div
-            className="px-5 py-3 border-t border-[var(--separator)] bg-[var(--bg-elevated)] flex-shrink-0"
+            className="px-5 py-3 bg-[var(--bg-elevated)] flex-shrink-0"
             style={{ paddingBottom: 'calc(12px + var(--sheet-safe-bottom))' }}
           >
             {footer}
@@ -872,7 +941,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description || detail ? descId : undefined}
-        className="relative z-10 w-full max-w-[340px] rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] p-5 animate-scale-in"
+        className="relative z-10 w-full max-w-[340px] rounded-[22px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] p-5 animate-scale-in"
       >
         <h3 id={titleId} className="m-0 text-[17px] font-semibold text-[var(--label-primary)]">
           {title}
@@ -1033,7 +1102,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
           aria-label={label}
           onKeyDown={handleMenuKeyDown}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute right-0 z-[1100] min-w-[160px] p-1.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--separator)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] animate-scale-in ${
+          className={`absolute right-0 z-[1100] min-w-[160px] p-1.5 rounded-2xl bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] animate-scale-in ${
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >
@@ -1103,7 +1172,7 @@ export function PickerSheet<T extends string | number = string | number>({
           {emptyLabel}
         </div>
       ) : (
-        <div role="listbox" aria-label={title} className="divide-y divide-[var(--separator)]">
+        <div role="listbox" aria-label={title} className="space-y-1">
           {options.map((opt) => {
             const selected = opt.value === value;
             return (
@@ -1117,7 +1186,7 @@ export function PickerSheet<T extends string | number = string | number>({
                   onSelect(opt.value);
                   onClose();
                 }}
-                className={`w-full min-h-[48px] px-5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   selected ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--bg-fill)]'
                 }`}
               >

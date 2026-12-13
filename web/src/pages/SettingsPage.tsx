@@ -15,7 +15,9 @@ import {
   Button,
   ConfirmDialog,
   ErrorState,
-  FilterChip,
+  PageHeader,
+  PAGE_WIDTH,
+  PillTabs,
   GroupedCard,
   IconButton,
   OverflowMenu,
@@ -78,6 +80,15 @@ export const SettingsPage: FC = () => {
   } = ledger;
 
   const isNative = isNativePlatform();
+  const [desktop, setDesktop] = useState(() => window.matchMedia?.('(min-width: 1024px)').matches ?? false);
+
+  useEffect(() => {
+    const query = window.matchMedia?.('(min-width: 1024px)');
+    if (!query) return;
+    const update = () => setDesktop(query.matches);
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, []);
 
   const [section, setSection] = useState<TopSection>(
     shell.settingsSection === 'channels' ? 'channels' : 'categories'
@@ -94,7 +105,7 @@ export const SettingsPage: FC = () => {
   const [reordering, setReordering] = useState(false);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
 
-  const [drawerCategoryId, setDrawerCategoryId] = useState<number | null>(null);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
   const [deleting, setDeleting] = useState(false);
@@ -125,10 +136,7 @@ export const SettingsPage: FC = () => {
     [categories]
   );
 
-  const drawerCategory = useMemo(
-    () => categories.find((c) => c.id === drawerCategoryId) ?? null,
-    [categories, drawerCategoryId]
-  );
+  const selectedCategory = userCategories.find((c) => c.id === selectedCategoryId) ?? null;
 
   const assetChannels = useMemo(
     () =>
@@ -266,7 +274,7 @@ export const SettingsPage: FC = () => {
     try {
       if (pendingDelete.kind === 'category') {
         await api.deleteCategory(pendingDelete.item.id);
-        if (drawerCategoryId === pendingDelete.item.id) setDrawerCategoryId(null);
+        if (selectedCategoryId === pendingDelete.item.id) setSelectedCategoryId(null);
         showToast('success', '分类已删除');
       } else if (pendingDelete.kind === 'tag') {
         await api.deleteTag(pendingDelete.item.id);
@@ -288,19 +296,22 @@ export const SettingsPage: FC = () => {
   const isInitialLoading = configLoading && !configLoaded && categories.length === 0;
   const isInitialError = Boolean(configError) && !configLoaded && categories.length === 0;
 
+  const tagInspectorProps = {
+    onRequestDeleteTag: (tag: Tag) => setPendingDelete({ kind: 'tag', item: tag }),
+    onMutated: onConfigMutated,
+    showToast,
+  };
   return (
-    <div className="space-y-5">
-      {/* Top section switcher */}
-      <SegmentedControl
-        items={[
-          { key: 'categories', label: '分类与标签' },
-          { key: 'channels', label: '渠道与账户' },
-        ]}
-        value={section}
-        onChange={(k) => setSection(k as TopSection)}
-        ariaLabel="设置分区"
-        className="w-full sm:w-auto"
-      />
+    <>
+      <PageHeader title="设置" actions={
+        <SegmentedControl
+          items={[{ key: 'categories', label: '分类与标签' }, { key: 'channels', label: '渠道与账户' }]}
+          value={section}
+          onChange={(k) => setSection(k as TopSection)}
+          ariaLabel="设置分区"
+        />
+      } />
+      <div className={`${PAGE_WIDTH} space-y-5`}>
 
       {isInitialLoading ? (
         <SkeletonList groups={2} />
@@ -314,24 +325,12 @@ export const SettingsPage: FC = () => {
         <div className="space-y-4">
           {/* Expense / Income sub-switch + inline add */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div role="group" aria-label="分类类型" className="flex items-center gap-2">
-              <FilterChip
-                label="支出分类"
-                active={catType === 'expense'}
-                onClick={() => {
-                  setCatType('expense');
-                  setEditingCatId(null);
-                }}
-              />
-              <FilterChip
-                label="收入分类"
-                active={catType === 'income'}
-                onClick={() => {
-                  setCatType('income');
-                  setEditingCatId(null);
-                }}
-              />
-            </div>
+            <PillTabs items={[{ key: 'expense', label: '支出分类' }, { key: 'income', label: '收入分类' }]} value={catType} ariaLabel="分类类型" onChange={(type) => {
+              if (type === catType) return;
+              setCatType(type);
+              setSelectedCategoryId(null);
+              setEditingCatId(null);
+            }} />
 
             <form
               onSubmit={(e) => void handleAddCategory(e)}
@@ -343,7 +342,7 @@ export const SettingsPage: FC = () => {
                 onChange={(e) => setNewCatName(e.target.value)}
                 placeholder={`新增${catType === 'income' ? '收入' : '支出'}分类`}
                 aria-label="新增分类名称"
-                className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+                className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-[var(--bg-panel)] text-[14px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
               />
               <Button
                 type="submit"
@@ -358,8 +357,9 @@ export const SettingsPage: FC = () => {
             </form>
           </div>
 
-          {/* Editable user categories */}
-          <GroupedCard className="divide-y divide-[var(--separator)]">
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 space-y-4">
+          <div>
             {userCategories.length === 0 ? (
               <div className="px-4 py-8 text-center text-[13.5px] text-[var(--label-secondary)]">
                 暂无{catType === 'income' ? '收入' : '支出'}分类
@@ -371,9 +371,9 @@ export const SettingsPage: FC = () => {
                   <div
                     key={cat.id}
                     onClick={() => {
-                      if (!isEditing) setDrawerCategoryId(cat.id);
+                      if (!isEditing) setSelectedCategoryId(cat.id);
                     }}
-                    className="flex items-center justify-between gap-3 px-4 py-3 first:rounded-t-2xl last:rounded-b-2xl transition-colors hover:bg-[var(--bg-fill)] cursor-pointer"
+                    className={`flex items-center justify-between gap-3 rounded-[14px] px-3 py-3 transition-colors hover:bg-[var(--bg-panel)] ${selectedCategoryId === cat.id ? 'bg-[var(--bg-panel)]' : ''}`}
                   >
                     {isEditing ? (
                       <div
@@ -410,7 +410,7 @@ export const SettingsPage: FC = () => {
                       </div>
                     ) : (
                       <>
-                        <div className="min-w-0 flex-1">
+                        <button type="button" aria-pressed={selectedCategoryId === cat.id} onClick={() => setSelectedCategoryId(cat.id)} className="min-w-0 flex-1 text-left">
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
                               {cat.name}
@@ -419,15 +419,13 @@ export const SettingsPage: FC = () => {
                               <Badge tone="neutral">不计入统计</Badge>
                             )}
                           </div>
-                          <div className="mt-0.5 text-[12px] text-[var(--label-tertiary)] truncate">
-                            {cat.tags.length > 0
-                              ? `${cat.tags.length} 个标签：${cat.tags
-                                  .slice(0, 4)
-                                  .map((t) => t.name)
-                                  .join(' · ')}`
-                              : '暂无细分标签，点击添加'}
-                          </div>
-                        </div>
+                           {cat.tags.length > 0 && (
+                             <div className="mt-1 flex flex-wrap gap-1">
+                               {cat.tags.slice(0, 4).map((tag) => <span key={tag.id} className="max-w-full truncate rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11.5px] text-[var(--label-secondary)]">{tag.name}</span>)}
+                               {cat.tags.length > 4 && <span className="px-1 text-[12px] text-[var(--label-secondary)]">+{cat.tags.length - 4}</span>}
+                             </div>
+                           )}
+                        </button>
 
                         <div
                           className="flex items-center gap-1 flex-shrink-0"
@@ -477,7 +475,7 @@ export const SettingsPage: FC = () => {
                 );
               })
             )}
-          </GroupedCard>
+          </div>
 
           {/* Read-only system categories */}
           {systemCategories.length > 0 && (
@@ -485,7 +483,7 @@ export const SettingsPage: FC = () => {
               <h3 className="m-0 px-1.5 text-[13px] font-semibold text-[var(--label-secondary)]">
                 系统内置分类
               </h3>
-              <GroupedCard className="divide-y divide-[var(--separator)]">
+              <GroupedCard className="space-y-1">
                 {systemCategories.map((cat) => (
                   <div
                     key={cat.id}
@@ -500,6 +498,14 @@ export const SettingsPage: FC = () => {
               </GroupedCard>
             </section>
           )}
+          </div>
+          {desktop && (
+            <section aria-label="细分标签" className="min-w-0 rounded-[20px] bg-[var(--bg-panel)] p-5">
+              <h2 className="break-words text-[16px] font-semibold">{selectedCategory ? `${selectedCategory.name} · 细分标签` : '细分标签'}</h2>
+              {selectedCategory && <TagInspectorContent key={selectedCategory.id} category={selectedCategory} {...tagInspectorProps} />}
+            </section>
+          )}
+          </div>
         </div>
       ) : (
         /* Channels & Accounts section: 2 columns desktop / stacked mobile */
@@ -540,7 +546,7 @@ export const SettingsPage: FC = () => {
       )}
 
       {/* Appearance & Account block */}
-      <GroupedCard className="divide-y divide-[var(--separator)]">
+      <GroupedCard className="lg:hidden">
         <div className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <span className="text-[14.5px] font-medium text-[var(--label-primary)]">外观主题</span>
           <SegmentedControl
@@ -569,14 +575,10 @@ export const SettingsPage: FC = () => {
         </div>
       </GroupedCard>
 
-      {/* Tag management Drawer */}
-      <TagDrawer
-        category={drawerCategory}
-        onClose={() => setDrawerCategoryId(null)}
-        onRequestDeleteTag={(tag) => setPendingDelete({ kind: 'tag', item: tag })}
-        onMutated={onConfigMutated}
-        showToast={showToast}
-      />
+      </div>
+      {!desktop && section === 'categories' && selectedCategory && (
+        <TagDrawer category={selectedCategory} onClose={() => setSelectedCategoryId(null)} {...tagInspectorProps} />
+      )}
 
       {/* Channel Create / Edit Dialog */}
       {channelDialog && (
@@ -604,7 +606,7 @@ export const SettingsPage: FC = () => {
               ? '删除标签'
               : '删除渠道'
         }
-        description="若该项目已被已有账单引用，服务端将拦截删除以保护账目完整性。"
+        description="删除后不可恢复。"
         detail={pendingDelete?.item.name}
         confirmLabel="删除"
         cancelLabel="取消"
@@ -628,7 +630,7 @@ export const SettingsPage: FC = () => {
         }}
         onCancel={() => setLogoutConfirmOpen(false)}
       />
-    </div>
+    </>
   );
 };
 
@@ -668,7 +670,7 @@ const ChannelPanel: FC<ChannelPanelProps> = ({
         暂无{title}
       </div>
     ) : (
-      <div className="divide-y divide-[var(--separator)]">
+      <div className="space-y-1">
         {items.map((ch) => (
           <div key={ch.id} className="flex items-center justify-between gap-3 px-4 py-3 last:rounded-b-2xl">
             <div className="flex items-center gap-2 min-w-0">
@@ -696,17 +698,23 @@ const ChannelPanel: FC<ChannelPanelProps> = ({
   </GroupedCard>
 );
 
-interface TagDrawerProps {
-  category: Category | null;
-  onClose: () => void;
+interface TagInspectorProps {
+  category: Category;
   onRequestDeleteTag: (tag: Tag) => void;
   onMutated: () => Promise<void>;
   showToast: (type: 'success' | 'error' | 'info', msg: string) => void;
 }
 
-const TagDrawer: FC<TagDrawerProps> = ({
+function TagDrawer({ onClose, ...props }: TagInspectorProps & { onClose: () => void }) {
+  return (
+    <SheetDialog open onClose={onClose} variant="drawer" title={`${props.category.name} · 细分标签`}>
+      <TagInspectorContent key={props.category.id} {...props} />
+    </SheetDialog>
+  );
+}
+
+const TagInspectorContent: FC<TagInspectorProps> = ({
   category,
-  onClose,
   onRequestDeleteTag,
   onMutated,
   showToast,
@@ -719,15 +727,9 @@ const TagDrawer: FC<TagDrawerProps> = ({
   const [editingTagName, setEditingTagName] = useState('');
   const [savingTag, setSavingTag] = useState(false);
 
-  useEffect(() => {
-    setNewTagName('');
-    setEditingTagId(null);
-    setEditingTagName('');
-  }, [category?.id]);
-
   const handleAddTag = async (e: FormEvent) => {
     e.preventDefault();
-    if (!category || addingTagRef.current) return;
+    if (addingTagRef.current) return;
     const trimmed = newTagName.trim();
     if (!trimmed) return;
     if (category.tags.some((t) => t.name === trimmed)) {
@@ -754,7 +756,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
   };
 
   const commitRenameTag = async (tag: Tag) => {
-    if (!category || savingTag) return;
+    if (savingTag) return;
     const trimmed = editingTagName.trim();
     if (!trimmed) {
       showToast('error', '标签名称不能为空');
@@ -783,14 +785,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
   };
 
   return (
-    <SheetDialog
-      open={Boolean(category)}
-      onClose={onClose}
-      variant="drawer"
-      title={category ? `${category.name} · 细分标签` : '细分标签'}
-    >
-      {category && (
-        <div className="px-5 py-4 space-y-4">
+    <div className="space-y-4 pt-4">
           {/* Top add-tag form: input intentionally stays enabled while submitting to avoid dropping focus */}
           <form onSubmit={(e) => void handleAddTag(e)} className="flex items-center gap-2">
             <input
@@ -799,7 +794,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
               onChange={(e) => setNewTagName(e.target.value)}
               placeholder="新增细分标签"
               aria-label="新增细分标签"
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
             />
             <Button
               type="submit"
@@ -817,7 +812,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
               暂无细分标签
             </div>
           ) : (
-            <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--separator)] divide-y divide-[var(--separator)] overflow-hidden">
+            <div className="space-y-1 rounded-2xl bg-[var(--bg-surface)]">
               {category.tags.map((tag) => {
                 const isEditing = editingTagId === tag.id;
                 return (
@@ -885,9 +880,7 @@ const TagDrawer: FC<TagDrawerProps> = ({
               })}
             </div>
           )}
-        </div>
-      )}
-    </SheetDialog>
+    </div>
   );
 };
 
@@ -1031,7 +1024,7 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
               setName(e.target.value);
               setError(null);
             }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[15px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
           />
         </div>
 
@@ -1067,7 +1060,7 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
               setInitialBalanceStr(e.target.value);
               setError(null);
             }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
           />
         </div>
 
@@ -1089,7 +1082,7 @@ const ChannelDialog: FC<ChannelDialogProps> = ({
                 setCreditLimitStr(e.target.value);
                 setError(null);
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
             />
           </div>
         )}
@@ -1162,7 +1155,7 @@ const ExchangeRateCard: FC = () => {
         </div>
         <form className="space-y-1.5" onSubmit={(event) => void save(event)} noValidate>
           <div className="flex items-center gap-2 sm:max-w-xs">
-            <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
+            <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl bg-[var(--bg-grouped)] px-3 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
               <label htmlFor="exchange-rate-input" className="shrink-0 text-[13px] font-medium text-[var(--label-secondary)]">1 USD = ¥</label>
               <input
                 id="exchange-rate-input"
@@ -1275,7 +1268,7 @@ const NativeConnectionCard: FC<NativeConnectionCardProps> = ({
             }}
             placeholder="https://ledger.example.com"
             aria-label="服务器地址"
-            className="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--separator)] text-[14px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+            className="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[14px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
           />
           {error && (
             <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">

@@ -93,7 +93,7 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
     root.dataset.theme = resolvedTheme;
     root.style.colorScheme = resolvedTheme;
     const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute('content', resolvedTheme === 'dark' ? '#000000' : '#F2F2F7');
+    meta?.setAttribute('content', resolvedTheme === 'dark' ? '#0B0D14' : '#F8F6F2');
     void lifecycle.syncStatusBar(resolvedTheme);
   }, [resolvedTheme]);
 
