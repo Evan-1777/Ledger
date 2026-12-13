@@ -14,6 +14,11 @@ on:
       - 'web/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a signed APK to GitHub Releases
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,9 +70,13 @@ jobs:
       - name: Detect signing secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PUBLISH_RELEASE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "HAS_KEYSTORE=true" >> "$GITHUB_ENV"
+          elif [ "$PUBLISH_RELEASE" = true ]; then
+            echo "::error::Publishing requires Android signing secrets (ANDROID_KEYSTORE_BASE64 is missing)."
+            exit 1
           else
             echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
@@ -80,6 +89,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          : "${KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is missing}"
+          : "${KEY_ALIAS:?ANDROID_KEY_ALIAS is missing}"
+          : "${KEY_PASSWORD:?ANDROID_KEY_PASSWORD is missing}"
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ledger.jks"
           cat > android/key.properties <<EOF
           storeFile=$RUNNER_TEMP/ledger.jks
@@ -120,7 +132,9 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -128,15 +142,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Verify tag matches app version
-        working-directory: web
-        run: |
-          version=$(sed -n 's/^[[:space:]]*versionName[[:space:]]*"\([^"]*\)".*/\1/p' android/app/build.gradle | head -n 1)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match app version $version." >&2
-            exit 1
-          fi
 
       - name: Download release APK
         uses: actions/download-artifact@v4
@@ -146,12 +151,36 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" \
+          version=$(sed -n 's/^[[:space:]]*versionName[[:space:]]*"\([^"]*\)".*/\1/p; T; q' web/android/app/build.gradle)
+          tag="v$version"
+          if [ -z "$version" ] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::Expected a valid versionName in web/android/app/build.gradle."
+            exit 1
+          fi
+
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match app version $version."
+              exit 1
+            fi
+            tag_args=(--verify-tag)
+          else
+            # --target is ignored for an existing tag. Prefer the peeled commit for annotated tags.
+            refs=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
+            tag_commit=$(awk '$2 ~ /\^\{\}$/ { peeled=$1; next } { direct=$1 } END { print (peeled ? peeled : direct) }' <<< "$refs")
+            if [ -n "$tag_commit" ] && [ "$tag_commit" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $tag already points to a different commit. Bump versionName before publishing."
+              exit 1
+            fi
+            tag_args=(--target "$GITHUB_SHA")
+          fi
+
+          gh release create "$tag" \
             "ledger-release.apk#ledger-${version}.apk" \
             --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
+            "${tag_args[@]}" \
             --title "Ledger Android ${version}" \
             --generate-notes \
             --latest
