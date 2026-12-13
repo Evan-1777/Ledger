@@ -369,4 +369,30 @@ describe('RecordSheet', () => {
     expect(within(dialog).getByLabelText('金额')).toHaveValue('99.9');
     expect(within(dialog).getByLabelText('用途说明')).toHaveValue('晚餐聚会');
   });
+
+  it('blurs active input before opening tag picker and restores body scroll lock cleanly', async () => {
+    const user = userEvent.setup();
+    renderRecordHarness();
+    await waitFor(() => expect(api.getCategories).toHaveBeenCalled());
+
+    await user.click(screen.getByRole('button', { name: '打开记账' }));
+    const dialog = await screen.findByRole('dialog', { name: '记一笔' });
+
+    const amountInput = within(dialog).getByLabelText('金额');
+    await user.click(amountInput);
+    expect(document.activeElement).toBe(amountInput);
+
+    // Open tag picker -> blurs active input and keeps root scroll locked
+    await user.click(within(dialog).getByRole('button', { name: '细分标签' }));
+    expect(document.activeElement).not.toBe(amountInput);
+    const tagPicker = await screen.findByRole('dialog', { name: /选择「餐饮」标签/ });
+    await user.click(within(tagPicker).getByRole('option', { name: '午餐' }));
+
+    expect(screen.queryByRole('dialog', { name: /选择「餐饮」标签/ })).toBeNull();
+    expect(document.documentElement.style.overflow).toBe('hidden');
+
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    expect(document.documentElement.style.overflow).toBe('');
+    expect(document.body.style.overflow).toBe('');
+  });
 });

@@ -220,7 +220,7 @@ export const RecordSheet: FC = () => {
 
     // Focus amount input after SheetDialog mounts on desktop create mode
     const raf = requestAnimationFrame(() => {
-      amountInputRef.current?.focus();
+      amountInputRef.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
   }, [open, editingTransaction, recordDraft, categories, paymentMethods]);
@@ -371,6 +371,14 @@ export const RecordSheet: FC = () => {
       const alt = availableSourceChannels.find((c) => c.id !== nextId);
       setSourcePaymentMethodId(alt?.id ?? null);
     }
+  };
+
+  const openPicker = (target: Exclude<PickerTarget, null>) => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) {
+      active.blur();
+    }
+    setActivePicker(target);
   };
 
   const handleJumpToSettings = (section: 'categories' | 'channels') => {
@@ -736,7 +744,7 @@ export const RecordSheet: FC = () => {
                   value={selectedCategory?.name ?? '请选择分类'}
                   placeholder={!selectedCategory}
                   disabled={submitting || visibleCategories.length === 0}
-                  onClick={() => setActivePicker('category')}
+                  onClick={() => openPicker('category')}
                 />
                 <PickerRow
                   label="细分标签"
@@ -746,14 +754,14 @@ export const RecordSheet: FC = () => {
                   }
                   placeholder={!selectedTag}
                   disabled={submitting || !selectedCategory || missingTags}
-                  onClick={() => setActivePicker('tag')}
+                  onClick={() => openPicker('tag')}
                 />
                 <PickerRow
                   label={recordType === 'income' ? '存入账户' : '支付账户'}
                   value={selectedTargetChannel?.name ?? '请选择账户'}
                   placeholder={!selectedTargetChannel}
                   disabled={submitting || availableTargetChannels.length === 0}
-                  onClick={() => setActivePicker('targetChannel')}
+                  onClick={() => openPicker('targetChannel')}
                 />
               </>
             )}
@@ -765,14 +773,14 @@ export const RecordSheet: FC = () => {
                   value={selectedSourceChannel?.name ?? '请选择转出账户'}
                   placeholder={!selectedSourceChannel}
                   disabled={submitting || missingTransferChannels}
-                  onClick={() => setActivePicker('sourceChannel')}
+                  onClick={() => openPicker('sourceChannel')}
                 />
                 <PickerRow
                   label="转入账户"
                   value={selectedTargetChannel?.name ?? '请选择转入账户'}
                   placeholder={!selectedTargetChannel}
                   disabled={submitting || missingTransferChannels}
-                  onClick={() => setActivePicker('targetChannel')}
+                  onClick={() => openPicker('targetChannel')}
                 />
               </>
             )}
@@ -784,14 +792,14 @@ export const RecordSheet: FC = () => {
                   value={selectedTargetChannel?.name ?? '请选择负债账户'}
                   placeholder={!selectedTargetChannel}
                   disabled={submitting || missingLiabilityChannel}
-                  onClick={() => setActivePicker('targetChannel')}
+                  onClick={() => openPicker('targetChannel')}
                 />
                 <PickerRow
                   label="转出资金"
                   value={selectedSourceChannel?.name ?? '外部 / 未记录资金'}
                   placeholder={false}
                   disabled={submitting || missingLiabilityChannel}
-                  onClick={() => setActivePicker('sourceChannel')}
+                  onClick={() => openPicker('sourceChannel')}
                 />
               </>
             )}

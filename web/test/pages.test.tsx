@@ -279,6 +279,10 @@ describe('StreamPage', () => {
     // Day subtotal should only count 拿铁咖啡 (¥50.00), excluding 已退外卖 (¥30) and 机票垫付 (exclude_from_stats ¥200)
     expect(screen.getByText('支 ¥50.00')).toBeInTheDocument();
 
+    // Transaction row starts directly with its content button (no leading arrow TypeTile)
+    const rowTitleBtn = screen.getByText('拿铁咖啡').closest('button');
+    expect(rowTitleBtn?.previousElementSibling).toBeNull();
+
     // Transfer row has no refund button, while expense rows have 退款 / 撤销退款
     expect(screen.getAllByRole('button', { name: '退款' })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: '撤销退款' })).toHaveLength(1);

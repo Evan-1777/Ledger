@@ -10,7 +10,12 @@ export function computeResidualKeyboardInset(params: {
   nativeKeyboardHeight: number;
 }): number {
   const shrunk = Math.max(0, params.baselineHeight - params.currentInnerHeight);
-  const nativeResidual = Math.max(0, params.nativeKeyboardHeight - shrunk);
+  let nativeResidual = Math.max(0, params.nativeKeyboardHeight - shrunk);
+  // Android adjustResize shrinks WebView to the IME top while WindowInsetsCompat.Type.ime()
+  // includes the system navigation/gesture bar (~24-64dp); drop that bar-only remainder.
+  if (shrunk >= 120 && nativeResidual <= 64 && params.visualViewportDiff <= 60) {
+    nativeResidual = 0;
+  }
   return Math.max(params.visualViewportDiff, nativeResidual);
 }
 
@@ -93,9 +98,10 @@ export const lifecycle = {
   },
 
   bindKeyboardInset(): () => void {
-    const applyState = (px: number, open?: boolean) => {
+    const applyState = (px: number, open?: boolean, topPx = 0) => {
       if (typeof document === 'undefined') return;
       document.documentElement.style.setProperty('--kb-inset', `${Math.max(0, Math.round(px))}px`);
+      document.documentElement.style.setProperty('--kb-top', `${Math.max(0, Math.round(topPx))}px`);
       if (open === undefined) {
         delete document.documentElement.dataset.keyboardOpen;
       } else {
@@ -113,6 +119,7 @@ export const lifecycle = {
     let nativeKeyboardHeight = 0;
     let pendingRaf: number | null = null;
     let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+    let hideTimer: ReturnType<typeof setTimeout> | undefined;
     let nativeActive = true;
     let suspended = document.hidden;
     const cancelFrame = () => {
@@ -123,11 +130,16 @@ export const lifecycle = {
       clearTimeout(resumeTimer);
       resumeTimer = undefined;
     };
+    const cancelHideRecheck = () => {
+      clearTimeout(hideTimer);
+      hideTimer = undefined;
+    };
 
     const reconcile = (allowBaselineShrink = false) => {
       if (suspended) return;
       const vv = window.visualViewport;
-      const vvDiff = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      const vvOffsetTop = vv ? Math.max(0, vv.offsetTop) : 0;
+      const vvDiff = vv ? Math.max(0, window.innerHeight - vv.height - vvOffsetTop) : 0;
       const effectiveVvDiff = vvDiff > 60 ? vvDiff : 0;
 
       if (!nativeKeyboardOpen && effectiveVvDiff === 0) {
@@ -150,8 +162,9 @@ export const lifecycle = {
             })
           : effectiveVvDiff
         : 0;
+      const topPx = isOpen && vvOffsetTop > 0 ? vvOffsetTop : 0;
 
-      applyState(inset, isOpen);
+      applyState(inset, isOpen, topPx);
     };
 
     const scheduleReconcile = (allowBaselineShrink = false) => {
@@ -171,9 +184,10 @@ export const lifecycle = {
       if (suspended) {
         cancelFrame();
         cancelResumeCheck();
+        cancelHideRecheck();
         nativeKeyboardOpen = false;
         nativeKeyboardHeight = 0;
-        applyState(0, false);
+        applyState(0, false, 0);
       } else {
         reconcile(false);
         resumeTimer = setTimeout(() => {
@@ -206,6 +220,7 @@ export const lifecycle = {
       const onShow = ({ keyboardHeight }: { keyboardHeight: number }) => {
         if (!listening || suspended) return;
         cancelResumeCheck();
+        cancelHideRecheck();
         nativeKeyboardOpen = true;
         nativeKeyboardHeight = keyboardHeight;
         scheduleReconcile();
@@ -215,15 +230,23 @@ export const lifecycle = {
       register(Keyboard.addListener('keyboardWillHide', () => {
         if (!listening || suspended) return;
         cancelFrame();
+        cancelHideRecheck();
         nativeKeyboardOpen = false;
         nativeKeyboardHeight = 0;
         reconcile(false);
       }));
       register(Keyboard.addListener('keyboardDidHide', () => {
         if (!listening || suspended) return;
+        cancelHideRecheck();
         nativeKeyboardOpen = false;
         nativeKeyboardHeight = 0;
-        scheduleReconcile(true);
+        scheduleReconcile(false);
+        hideTimer = setTimeout(() => {
+          hideTimer = undefined;
+          if (listening && !suspended && !nativeKeyboardOpen) {
+            reconcile(true);
+          }
+        }, 250);
       }));
     }
 
@@ -232,6 +255,7 @@ export const lifecycle = {
       stopNative?.();
       cancelFrame();
       cancelResumeCheck();
+      cancelHideRecheck();
       window.removeEventListener('resize', onViewportChange);
       window.visualViewport?.removeEventListener('resize', onViewportChange);
       window.visualViewport?.removeEventListener('scroll', onViewportChange);

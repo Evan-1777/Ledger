@@ -34,7 +34,6 @@ import {
   SheetDialog,
   Skeleton,
   SkeletonList,
-  TypeTile,
 } from '../components/primitives';
 import {
   CloseIcon,
@@ -378,7 +377,7 @@ export const StreamPage: FC = () => {
         <div className="space-y-7">
           {dayGroups.map((group) => (
             <section key={group.dateKey} aria-label={group.dayInfo.primary}>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 px-1.5 mb-1.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 px-1.5 sm:px-2.5 mb-1.5">
                 <div className="flex items-baseline gap-1.5 min-w-0">
                   <h2 className="m-0 text-[13.5px] font-semibold text-[var(--label-primary)]">
                     {group.dayInfo.primary}
@@ -439,12 +438,10 @@ export const StreamPage: FC = () => {
                     <div
                       key={tx.id}
                       onClick={() => shell.openEditRecord(tx)}
-                      className={`group relative flex min-h-[60px] items-center gap-2 px-1.5 py-2 rounded-[14px] sm:gap-3 sm:px-2.5 lg:grid lg:grid-cols-[36px_minmax(0,1fr)_minmax(0,100px)_48px_minmax(100px,auto)_76px] transition-colors hover:bg-[var(--bg-panel)] active:bg-[var(--bg-fill-hover)] cursor-pointer ${
+                      className={`group relative flex min-h-[60px] items-center gap-2 px-1.5 py-2 rounded-[14px] sm:gap-3 sm:px-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,100px)_48px_minmax(100px,auto)_76px] transition-colors hover:bg-[var(--bg-panel)] active:bg-[var(--bg-fill-hover)] cursor-pointer ${
                         refunded ? 'opacity-65' : ''
                       }`}
                     >
-                      <TypeTile type={tx.type} className="w-[34px] h-[34px] sm:w-9 sm:h-9" />
-
                       <button type="button" onClick={(e) => { e.stopPropagation(); shell.openEditRecord(tx); }} className="min-w-0 flex-1 text-left">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">

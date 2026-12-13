@@ -5,11 +5,7 @@ import {
   AlertIcon,
   CheckIcon,
   CloseIcon,
-  ExpenseIcon,
-  IncomeIcon,
   MoreHorizontalIcon,
-  RepaymentIcon,
-  TransferIcon,
 } from './Icons';
 import { useOverlayRegistration } from './OverlayStack';
 import { resolveTone } from '../lib/format.ts';
@@ -20,12 +16,15 @@ import { lifecycle } from '../native/lifecycle';
 
 let scrollLockCount = 0;
 let savedBodyOverflow = '';
+let savedHtmlOverflow = '';
 
 function lockBodyScroll(): () => void {
   if (typeof document === 'undefined') return () => {};
   if (scrollLockCount === 0) {
     savedBodyOverflow = document.body.style.overflow;
+    savedHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
   }
   scrollLockCount += 1;
   let released = false;
@@ -35,6 +34,7 @@ function lockBodyScroll(): () => void {
     scrollLockCount = Math.max(0, scrollLockCount - 1);
     if (scrollLockCount === 0) {
       document.body.style.overflow = savedBodyOverflow;
+      document.documentElement.style.overflow = savedHtmlOverflow;
     }
   };
 }
@@ -45,9 +45,29 @@ function focusFirstElement(container: HTMLElement | null) {
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
   );
   if (focusable) {
-    focusable.focus();
+    focusable.focus({ preventScroll: true });
   } else {
-    container.focus();
+    container.focus({ preventScroll: true });
+  }
+}
+
+function scrollTargetIntoSheetBody(body: HTMLElement | null, target: HTMLElement | null) {
+  if (!body || !target || !body.contains(target)) return;
+  const bodyRect = body.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const pad = 12;
+  let delta = 0;
+  if (targetRect.top < bodyRect.top + pad) {
+    delta = targetRect.top - (bodyRect.top + pad);
+  } else if (targetRect.bottom > bodyRect.bottom - pad) {
+    delta = targetRect.bottom - (bodyRect.bottom - pad);
+  }
+  if (delta !== 0) {
+    if (typeof body.scrollBy === 'function') {
+      body.scrollBy({ top: delta, behavior: 'smooth' });
+    } else {
+      body.scrollTop += delta;
+    }
   }
 }
 
@@ -502,42 +522,6 @@ export const AmountText: FC<AmountTextProps> = ({
 
 export const Amount = AmountText;
 
-/* ============================== TypeTile ============================== */
-
-export interface TypeTileProps {
-  type?: string | null;
-  className?: string;
-}
-
-export const TypeTile: FC<TypeTileProps> = ({ type, className = '' }) => {
-  const style: Record<AmountTone, string> = {
-    expense: 'bg-[var(--tone-expense-soft)] text-[var(--tone-expense)]',
-    income: 'bg-[var(--tone-income-soft)] text-[var(--tone-income)]',
-    transfer: 'bg-[var(--tone-transfer-soft)] text-[var(--tone-transfer)]',
-    repay: 'bg-[var(--tone-repay-soft)] text-[var(--tone-repay)]',
-  };
-  const tone = resolveTone(type);
-  const icon =
-    tone === 'expense' ? (
-      <ExpenseIcon size={17} />
-    ) : tone === 'income' ? (
-      <IncomeIcon size={17} />
-    ) : tone === 'transfer' ? (
-      <TransferIcon size={17} />
-    ) : (
-      <RepaymentIcon size={17} />
-    );
-
-  return (
-    <div
-      aria-hidden="true"
-      className={`w-9 h-9 rounded-[11px] flex items-center justify-center flex-shrink-0 ${style[tone]} ${className}`}
-    >
-      {icon}
-    </div>
-  );
-};
-
 /* ============================== ProgressRail (+ Rail alias) ============================== */
 
 export interface ProgressRailProps {
@@ -600,7 +584,6 @@ export const SkeletonList: FC<{ groups?: number }> = ({ groups = 2 }) => (
         <div>
           {Array.from({ length: 3 }).map((_, r) => (
             <div key={r} className="flex items-center gap-3 px-4 py-3">
-              <Skeleton className="w-9 h-9 rounded-[11px] flex-shrink-0" />
               <div className="flex-1 flex flex-col gap-1.5">
                 <Skeleton className="h-3.5 w-2/5" />
                 <Skeleton className="h-3 w-3/5" />
@@ -701,6 +684,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
   const id = useId();
   const titleId = `${id}-title`;
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ start: number; offset: number; pointer: number; handle: HTMLElement } | null>(null);
   const focusTimerRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
@@ -741,8 +725,18 @@ export const SheetDialog: FC<SheetDialogProps> = ({
       cancelAnimationFrame(raf);
       interrupt();
     });
+    const onViewportResize = () => {
+      const active = document.activeElement as HTMLElement | null;
+      if (!document.hidden && active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) {
+        scrollTargetIntoSheetBody(bodyRef.current, active);
+      }
+    };
+    window.addEventListener('resize', onViewportResize);
+    window.visualViewport?.addEventListener('resize', onViewportResize);
     return () => {
       stop();
+      window.removeEventListener('resize', onViewportResize);
+      window.visualViewport?.removeEventListener('resize', onViewportResize);
       cancelAnimationFrame(raf);
       interrupt();
       unlock();
@@ -777,8 +771,8 @@ export const SheetDialog: FC<SheetDialogProps> = ({
 
   return createPortal(
     <div
-      style={{ bottom: 'var(--kb-inset)' }}
-      className={`fixed inset-x-0 top-0 z-[1200] flex ${
+      style={{ top: 'var(--kb-top, 0px)', bottom: 'var(--kb-inset)' }}
+      className={`fixed inset-x-0 z-[1200] flex ${
         isDrawer
           ? 'items-end lg:items-stretch lg:justify-end'
           : 'items-end lg:items-center lg:justify-center lg:p-6'
@@ -803,9 +797,9 @@ export const SheetDialog: FC<SheetDialogProps> = ({
           focusTimerRef.current = window.setTimeout(() => {
             focusTimerRef.current = null;
             if (!document.hidden && document.activeElement === target) {
-              target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+              scrollTargetIntoSheetBody(bodyRef.current, target);
             }
-          }, 120);
+          }, 140);
         }}
         style={{
           transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
@@ -854,6 +848,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         )}
 
         <div
+          ref={bodyRef}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
           style={!footer ? { paddingBottom: 'var(--sheet-safe-bottom)' } : undefined}
         >

@@ -335,6 +335,7 @@ describe('native/lifecycle keyboard inset reconciliation & baseline protection',
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
     Object.defineProperty(window, 'visualViewport', { configurable: true, writable: true, value: originalVisualViewport });
     document.documentElement.style.removeProperty('--kb-inset');
+    document.documentElement.style.removeProperty('--kb-top');
     delete document.documentElement.dataset.keyboardOpen;
   });
 
@@ -356,6 +357,16 @@ describe('native/lifecycle keyboard inset reconciliation & baseline protection',
         nativeKeyboardHeight: 340,
       })
     ).toBe(340);
+
+    // Android adjustResize shrinks WebView to IME top while Type.ime().bottom includes the ~48px nav bar
+    expect(
+      computeResidualKeyboardInset({
+        baselineHeight: 840,
+        currentInnerHeight: 548,
+        visualViewportDiff: 0,
+        nativeKeyboardHeight: 340,
+      })
+    ).toBe(0);
   });
 
   test('adjustResize keeps data-keyboard-open="true" across vv/window resize and corrects early native event', async () => {
@@ -481,5 +492,45 @@ describe('native/lifecycle keyboard inset reconciliation & baseline protection',
     expect(document.documentElement.dataset.keyboardOpen).toBe('false');
 
     unbind();
+  });
+
+  test('delayed keyboardDidHide restore and visualViewport.offsetTop do not poison baseline or leave gap', async () => {
+    const unbind = lifecycle.bindKeyboardInset();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // First keyboard open under adjustResize (with 48px nav bar included in nativeKeyboardHeight)
+    setViewport(548, 548);
+    keyboardListeners.get('keyboardDidShow')?.({ keyboardHeight: 340 });
+    vi.advanceTimersByTime(20);
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+
+    // Picker opens: keyboardDidHide fires BEFORE WebView finishes restoring innerHeight back to 840
+    keyboardListeners.get('keyboardDidHide')?.();
+    vi.advanceTimersByTime(20);
+    // WebView finishes restoring 60ms later, then user taps another input before 250ms settle
+    setViewport(840, 840);
+    window.dispatchEvent(new Event('resize'));
+    setViewport(548, 548);
+    keyboardListeners.get('keyboardWillShow')?.({ keyboardHeight: 340 });
+    vi.advanceTimersByTime(300);
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('0px');
+
+    // Also verifies visualViewport.offsetTop is reflected in --kb-top when panned
+    setViewport(840, 420);
+    vvOffsetTop = 80;
+    emitVv('scroll');
+    expect(document.documentElement.style.getPropertyValue('--kb-top')).toBe('80px');
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('340px');
+
+    // When native keyboard is dismissed and only visualViewport pans, inset subtracts offsetTop
+    keyboardListeners.get('keyboardWillHide')?.();
+    setViewport(840, 500);
+    vvOffsetTop = 80;
+    emitVv('scroll');
+    expect(document.documentElement.style.getPropertyValue('--kb-top')).toBe('80px');
+    expect(document.documentElement.style.getPropertyValue('--kb-inset')).toBe('260px');
+
+    unbind();
+    expect(document.documentElement.style.getPropertyValue('--kb-top')).toBe('0px');
   });
 });

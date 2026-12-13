@@ -79,6 +79,7 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --sheet-safe-bottom: var(--safe-bottom);
   --kb-inset: 0px;
+  --kb-top: 0px;
   --tabbar-h: 60px;
 
   /* Typography */

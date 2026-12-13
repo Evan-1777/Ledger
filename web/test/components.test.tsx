@@ -228,6 +228,65 @@ describe('UI primitives contracts (SheetDialog, Button, Badge, OverflowMenu)', (
     const dialog = screen.getByRole('dialog', { name: '记一笔' });
     expect(dialog.style.paddingBottom).toBe('');
     expect(dialog.parentElement?.style.bottom).toBe('var(--kb-inset)');
+    expect(dialog.parentElement?.style.top).toBe('var(--kb-top, 0px)');
+    expect(document.documentElement.style.overflow).toBe('hidden');
+    expect(document.body.style.overflow).toBe('hidden');
+  });
+
+  test('SheetDialog scrolls internal body rather than document/scrollIntoView on input focus', () => {
+    vi.useFakeTimers();
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoViewSpy = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
+    try {
+      render(
+        <OverlayStackProvider>
+          <SheetDialog open onClose={vi.fn()} title="记一笔">
+            <input aria-label="用途说明" />
+          </SheetDialog>
+        </OverlayStackProvider>
+      );
+
+      // Let initial mount rAF focusFirstElement settle before focusing input
+      vi.advanceTimersByTime(20);
+
+      const dialog = screen.getByRole('dialog', { name: '记一笔' });
+      const bodyEl = dialog.querySelector('.overflow-y-auto') as HTMLElement;
+      const scrollBySpy = vi.fn();
+      bodyEl.scrollBy = scrollBySpy;
+      vi.spyOn(bodyEl, 'getBoundingClientRect').mockReturnValue({
+        top: 100,
+        bottom: 400,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: 300,
+        x: 0,
+        y: 100,
+        toJSON: () => {},
+      });
+
+      const input = screen.getByLabelText('用途说明');
+      vi.spyOn(input, 'getBoundingClientRect').mockReturnValue({
+        top: 420,
+        bottom: 460,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: 40,
+        x: 0,
+        y: 420,
+        toJSON: () => {},
+      });
+
+      input.focus();
+      vi.advanceTimersByTime(150);
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+      expect(scrollBySpy).toHaveBeenCalledWith({ top: 72, behavior: 'smooth' });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      vi.useRealTimers();
+    }
   });
 
   test('Button prevents line wrapping and renders spinner when loading', () => {
