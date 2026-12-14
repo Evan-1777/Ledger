@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+
+// Give slow CI runners headroom for async list refresh assertions.
+configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();
