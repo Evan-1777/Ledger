@@ -48,3 +48,4 @@ key.properties
 .idea/
 .vscode/
 .codebuddy/
+.codegraph/
