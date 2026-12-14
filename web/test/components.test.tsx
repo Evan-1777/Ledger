@@ -5,6 +5,7 @@ import { OverlayStackProvider, useOverlayStack } from '../src/components/Overlay
 import type { OverlayStackAPI } from '../src/components/OverlayStack';
 import { Badge, Button, ConfirmDialog, OverflowMenu, SheetDialog } from '../src/components/primitives';
 import { DonutChart } from '../src/components/Charts';
+import { Toast } from '../src/components/Toast';
 import type { CategoryStat } from '../src/lib/api';
 
 function NestedOverlayHarness({
@@ -323,5 +324,46 @@ describe('UI primitives contracts (SheetDialog, Button, Badge, OverflowMenu)', (
 
     const trigger = screen.getByRole('button', { name: '更多操作' });
     expect(trigger).toHaveStyle({ width: '36px', height: '36px' });
+  });
+
+  test('shell layering, no-blur scrim, accent button and bottom Toast anchor', () => {
+    const { unmount } = render(
+      <OverlayStackProvider>
+        <SheetDialog open onClose={vi.fn()} title="记一笔">
+          <div>sheet-content</div>
+        </SheetDialog>
+      </OverlayStackProvider>
+    );
+    const sheetWrapper = document.querySelector('.z-\\[60\\]');
+    expect(sheetWrapper).not.toBeNull();
+    const scrim = sheetWrapper?.querySelector('[aria-hidden="true"]');
+    expect(scrim?.className ?? '').not.toContain('backdrop-blur');
+    expect(screen.getByRole('dialog').className).toContain('z-[61]');
+    unmount();
+
+    const confirm = render(
+      <OverlayStackProvider>
+        <ConfirmDialog open title="确认" onConfirm={vi.fn()} onCancel={vi.fn()} />
+      </OverlayStackProvider>
+    );
+    expect(document.querySelector('.z-\\[70\\]')).not.toBeNull();
+    expect(screen.getByRole('alertdialog').className).toContain('z-[71]');
+    confirm.unmount();
+
+    const toast = render(
+      <Toast
+        toasts={[{ id: 't1', type: 'info', message: '已保存' }]}
+        onDismiss={vi.fn()}
+      />
+    );
+    const toastHost = document.querySelector('.z-\\[80\\]');
+    expect(toastHost).not.toBeNull();
+    expect(toastHost?.className).toContain('bottom-[calc(144px+var(--safe-bottom))]');
+    expect(document.querySelector('[role="status"]')?.className ?? '').not.toContain('backdrop');
+    toast.unmount();
+
+    render(<Button variant="accent">保存</Button>);
+    const accentBtn = screen.getByRole('button', { name: '保存' });
+    expect(accentBtn.className).toContain('bg-[var(--accent)]');
   });
 });

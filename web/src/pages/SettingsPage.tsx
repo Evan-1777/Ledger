@@ -40,7 +40,7 @@ import {
   TrashIcon,
 } from '../components/Icons';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.4.0';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.0.0';
 
 type TopSection = 'categories' | 'channels';
 
@@ -342,7 +342,7 @@ export const SettingsPage: FC = () => {
                 onChange={(e) => setNewCatName(e.target.value)}
                 placeholder={`新增${catType === 'income' ? '收入' : '支出'}分类`}
                 aria-label="新增分类名称"
-                className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-[var(--bg-panel)] text-[14px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
+                className="flex-1 min-w-0 h-[44px] px-4 rounded-[var(--r-pill)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] text-[14px] text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] outline-none focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
               />
               <Button
                 type="submit"
@@ -359,7 +359,7 @@ export const SettingsPage: FC = () => {
 
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-4">
-          <div>
+          <GroupedCard>
             {userCategories.length === 0 ? (
               <div className="px-4 py-8 text-center text-[13.5px] text-[var(--label-secondary)]">
                 暂无{catType === 'income' ? '收入' : '支出'}分类
@@ -373,7 +373,7 @@ export const SettingsPage: FC = () => {
                     onClick={() => {
                       if (!isEditing) setSelectedCategoryId(cat.id);
                     }}
-                    className={`flex items-center justify-between gap-3 rounded-[14px] px-3 py-3 transition-colors hover:bg-[var(--bg-panel)] ${selectedCategoryId === cat.id ? 'bg-[var(--bg-panel)]' : ''}`}
+                    className={`relative flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-panel)] after:pointer-events-none after:absolute after:bottom-0 after:left-4 after:right-16 after:h-px after:bg-[var(--separator)] last:after:hidden ${selectedCategoryId === cat.id ? 'bg-[var(--bg-panel)]' : ''}`}
                   >
                     {isEditing ? (
                       <div
@@ -421,7 +421,7 @@ export const SettingsPage: FC = () => {
                           </div>
                            {cat.tags.length > 0 && (
                              <div className="mt-1 flex flex-wrap gap-1">
-                               {cat.tags.slice(0, 4).map((tag) => <span key={tag.id} className="max-w-full truncate rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11.5px] text-[var(--label-secondary)]">{tag.name}</span>)}
+                               {cat.tags.slice(0, 4).map((tag) => <span key={tag.id} className="max-w-full truncate rounded-full bg-[var(--bg-fill)] px-2 py-0.5 text-[11.5px] text-[var(--label-secondary)]">{tag.name}</span>)}
                                {cat.tags.length > 4 && <span className="px-1 text-[12px] text-[var(--label-secondary)]">+{cat.tags.length - 4}</span>}
                              </div>
                            )}
@@ -475,7 +475,7 @@ export const SettingsPage: FC = () => {
                 );
               })
             )}
-          </div>
+          </GroupedCard>
 
           {/* Read-only system categories */}
           {systemCategories.length > 0 && (
@@ -500,7 +500,7 @@ export const SettingsPage: FC = () => {
           )}
           </div>
           {desktop && (
-            <section aria-label="细分标签" className="min-w-0 rounded-[20px] bg-[var(--bg-panel)] p-5">
+            <section aria-label="细分标签" className="min-w-0 rounded-[var(--r-lg)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] p-5">
               <h2 className="break-words text-[16px] font-semibold">{selectedCategory ? `${selectedCategory.name} · 细分标签` : '细分标签'}</h2>
               {selectedCategory && <TagInspectorContent key={selectedCategory.id} category={selectedCategory} {...tagInspectorProps} />}
             </section>
@@ -672,7 +672,7 @@ const ChannelPanel: FC<ChannelPanelProps> = ({
     ) : (
       <div className="space-y-1">
         {items.map((ch) => (
-          <div key={ch.id} className="flex items-center justify-between gap-3 px-4 py-3 last:rounded-b-2xl">
+          <div key={ch.id} className="relative flex items-center justify-between gap-3 px-4 py-3 after:pointer-events-none after:absolute after:bottom-0 after:left-4 after:right-4 after:h-px after:bg-[var(--separator)] last:after:hidden">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
                 {ch.name}
@@ -812,7 +812,7 @@ const TagInspectorContent: FC<TagInspectorProps> = ({
               暂无细分标签
             </div>
           ) : (
-            <div className="space-y-1 rounded-2xl bg-[var(--bg-surface)]">
+            <div className="space-y-1 rounded-[16px] bg-[var(--bg-panel)] px-2">
               {category.tags.map((tag) => {
                 const isEditing = editingTagId === tag.id;
                 return (
@@ -1225,7 +1225,7 @@ const NativeConnectionCard: FC<NativeConnectionCardProps> = ({
     <GroupedCard className="p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ServerIcon size={17} className="text-[var(--accent)]" />
+          <ServerIcon size={17} className="text-[var(--accent-text)]" />
           <h3 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">
             连接与服务器
           </h3>

@@ -251,21 +251,53 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
     expect(exitSpy).toHaveBeenCalledTimes(1);
   });
 
-  test('renders mobile status-bar safe-top guard above PageHeader and below overlays', async () => {
+  test('unified topbar switches to glass state after scrolling past 36px', async () => {
     renderShell();
     await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
 
-    const guard = screen.getByTestId('mobile-safe-top-guard');
-    expect(guard).toHaveAttribute('aria-hidden', 'true');
-    expect(guard).toHaveClass(
-      'lg:hidden',
-      'fixed',
-      'inset-x-0',
-      'top-0',
-      'z-40',
-      'h-[var(--safe-top)]',
-      'bg-[var(--bg-canvas)]',
-      'pointer-events-none'
-    );
+    const topbar = document.querySelector('.shell-topbar');
+    expect(topbar).not.toBeNull();
+    expect(topbar).toHaveAttribute('data-scrolled', 'false');
+    expect(screen.queryByTestId('mobile-safe-top-guard')).not.toBeInTheDocument();
+
+    Object.defineProperty(window, 'scrollY', { value: 80, configurable: true });
+    fireEvent.scroll(window);
+    await waitFor(() => expect(topbar).toHaveAttribute('data-scrolled', 'true'));
+
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+    fireEvent.scroll(window);
+    await waitFor(() => expect(topbar).toHaveAttribute('data-scrolled', 'false'));
+  });
+
+  test('mobile dock renders 5 icon-only items with aria labels, sliding indicator and haptics', async () => {
+    const hapticSpy = vi.spyOn(lifecycle, 'impactLight').mockImplementation(() => {});
+    renderShell();
+    await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
+
+    const dock = document.querySelector('.shell-dock');
+    expect(dock).not.toBeNull();
+    const dockButtons = Array.from(dock!.querySelectorAll('button'));
+    expect(dockButtons).toHaveLength(5);
+    expect(dockButtons.map((b) => b.getAttribute('aria-label'))).toEqual([
+      '流水',
+      '统计',
+      '订阅',
+      '资产',
+      '设置',
+    ]);
+    for (const btn of dockButtons) {
+      expect(btn.textContent?.trim() ?? '').toBe('');
+      expect(btn.querySelectorAll('svg')).toHaveLength(1);
+    }
+    expect(dockButtons[0]).toHaveAttribute('aria-current', 'page');
+
+    const indicator = document.querySelector('.shell-dock-indicator') as HTMLElement;
+    expect(indicator.style.transform).toBe('translateX(0%)');
+
+    fireEvent.click(dockButtons[1]);
+    await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stats'));
+    expect(indicator.style.transform).toBe('translateX(100%)');
+    expect(dockButtons[1]).toHaveAttribute('aria-current', 'page');
+    expect(hapticSpy).toHaveBeenCalled();
   });
 });

@@ -84,23 +84,24 @@ export const GroupedCard: FC<GroupedCardProps> = ({
   className = '',
   children,
 }) => {
-  const base = variant === 'plain'
-    ? 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[20px]'
-    : 'bg-[var(--bg-panel)] rounded-[20px]';
+  const base =
+    variant === 'grouped'
+      ? 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[var(--r-lg)]'
+      : variant === 'hero'
+        ? 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[var(--r-lg)]'
+        : 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[var(--r-lg)]';
   return <div className={`${base} ${className}`}>{children}</div>;
 };
 
 export const Panel = GroupedCard;
 
-export const PAGE_WIDTH = 'mx-auto w-full max-w-[1080px] px-5 sm:px-8';
+export const PAGE_WIDTH = 'mx-auto w-full px-[16px] md:max-w-[720px] lg:max-w-[1120px] lg:px-[28px]';
 
 export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
-    <header className="sticky top-[var(--safe-top)] lg:top-0 z-30 lg:rounded-t-[22px] bg-[var(--bg-surface)]">
-      <div className={`${PAGE_WIDTH} flex min-h-[60px] flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 lg:min-h-[68px]`}>
-        <h1 className="text-[24px] font-bold tracking-tight">{title}</h1>
-        {actions}
-      </div>
+    <header className={`${PAGE_WIDTH} flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 pb-4`}>
+      <h1 className="m-0 text-[26px] font-bold tracking-[-0.02em] text-[var(--fg-primary)]">{title}</h1>
+      {actions}
     </header>
   );
 }
@@ -111,7 +112,7 @@ export function HeroBand({ primary, metrics, footer }: {
   footer?: ReactNode;
 }) {
   return (
-    <section className="rounded-[20px] bg-[var(--bg-panel)] p-4 sm:p-6">
+    <section className="rounded-[var(--r-lg)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] p-4 sm:p-5 lg:p-6">
       <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="min-w-0">{primary}</div>
         {metrics && (
@@ -150,7 +151,7 @@ export function PillTabs<T extends string>({ items, value, onChange, ariaLabel }
           type="button"
           aria-pressed={key === value}
           onClick={() => onChange(key)}
-          className={`inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold whitespace-nowrap sm:px-3.5 ${
+          className={`inline-flex min-h-[44px] lg:min-h-[36px] items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold whitespace-nowrap sm:px-3.5 ${
             key === value
               ? 'bg-[var(--action-primary)] text-[var(--action-primary-fg)]'
               : 'text-[var(--label-secondary)] hover:bg-[var(--bg-panel)] hover:text-[var(--label-primary)]'
@@ -192,7 +193,7 @@ export const IconButton: FC<IconButtonProps> = ({
     tone === 'danger'
       ? 'text-[var(--label-secondary)] hover:text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)]'
       : tone === 'accent'
-        ? 'text-[var(--accent)] hover:bg-[var(--accent-soft)]'
+        ? 'text-[var(--accent-text)] hover:bg-[var(--accent-soft)]'
         : 'text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]';
 
   return (
@@ -218,6 +219,7 @@ export const IconButton: FC<IconButtonProps> = ({
 
 export type ButtonVariant =
   | 'primary'
+  | 'accent'
   | 'secondary'
   | 'tinted'
   | 'ghost'
@@ -242,12 +244,13 @@ export interface ButtonProps {
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   primary: 'bg-[var(--action-primary)] text-[var(--action-primary-fg)] hover:bg-[var(--action-primary-hover)]',
+  accent: 'bg-[var(--accent)] text-[var(--fg-on-accent)] hover:brightness-105 shadow-[var(--accent-shadow)]',
   secondary:
     'bg-[var(--bg-panel)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
   subtle:
     'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
   tinted:
-    'bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-95',
+    'bg-[var(--accent-soft)] text-[var(--accent-text)] hover:brightness-95',
   ghost: 'bg-transparent text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]',
   destructive: 'bg-[var(--tone-expense)] text-[var(--on-expense)] hover:brightness-105',
   danger: 'bg-[var(--tone-expense)] text-[var(--on-expense)] hover:brightness-105',
@@ -279,7 +282,7 @@ export const Button: FC<ButtonProps> = ({
     disabled={disabled || loading}
     aria-busy={loading || undefined}
     onClick={onClick}
-    className={`inline-flex items-center justify-center gap-1.5 font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all duration-150 ${fullWidth ? 'w-full min-w-0' : 'flex-shrink-0'} ${BUTTON_VARIANT[variant]} ${BUTTON_SIZE[size]} ${className}`}
+    className={`inline-flex items-center justify-center gap-1.5 font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.95] transition-all duration-[140ms] ${fullWidth ? 'w-full min-w-0' : 'flex-shrink-0'} ${BUTTON_VARIANT[variant]} ${BUTTON_SIZE[size]} ${className}`}
   >
     {loading && (
       <span
@@ -358,7 +361,7 @@ export const SegmentedControl: FC<SegmentedControlProps> = ({
       {items.length > 0 && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[9px] bg-[var(--bg-segment-thumb)] shadow-[var(--shadow-segment)] transition-transform duration-200 ease-[var(--ease-spring)]"
+          className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[9px] bg-[var(--bg-segment-thumb)] shadow-[var(--shadow-segment)] transition-transform duration-[190ms] ease-[var(--ease-apple)]"
           style={{
             width: `calc((100% - 6px) / ${items.length})`,
             transform: `translateX(${activeIdx * 100}%)`,
@@ -379,7 +382,11 @@ export const SegmentedControl: FC<SegmentedControlProps> = ({
             aria-label={typeof item.label === 'string' ? item.label : undefined}
             tabIndex={selected ? 0 : -1}
             disabled={disabled}
-            onClick={() => !disabled && onChange(item.key)}
+            onClick={() => {
+              if (disabled) return;
+              lifecycle.impactLight();
+              onChange(item.key);
+            }}
             onKeyDown={(e) => handleKeyDown(e, idx)}
             className={`relative z-10 inline-flex items-center justify-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-[9px] text-[13px] font-semibold transition-colors duration-150 ${
               disabled ? 'cursor-not-allowed' : 'cursor-pointer'
@@ -418,8 +425,8 @@ export interface BadgeProps {
 
 const BADGE_TONE: Record<BadgeTone, string> = {
   neutral: 'bg-[var(--bg-fill)] text-[var(--label-secondary)]',
-  brand: 'bg-[var(--accent-soft)] text-[var(--accent)]',
-  accent: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+  brand: 'bg-[var(--accent-soft)] text-[var(--accent-text)]',
+  accent: 'bg-[var(--accent-soft)] text-[var(--accent-text)]',
   expense: 'bg-[var(--tone-expense-soft)] text-[var(--tone-expense)]',
   income: 'bg-[var(--tone-income-soft)] text-[var(--tone-income)]',
   transfer: 'bg-[var(--tone-transfer-soft)] text-[var(--tone-transfer)]',
@@ -456,11 +463,11 @@ export const FilterChip: FC<FilterChipProps> = ({
     type="button"
     aria-pressed={active}
     onClick={onClick}
-    className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-[10px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+    className={`inline-flex items-center gap-1.5 min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-[10px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
       active ? label === '全部'
         ? 'bg-[var(--action-primary)] text-[var(--action-primary-fg)]'
-        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
-        : 'bg-[var(--bg-panel)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]'
+        : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+        : 'bg-[var(--bg-surface)] text-[var(--label-primary)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-fill-hover)]'
     } ${className}`}
   >
     {active && label !== '全部' && <CheckIcon size={13} />}
@@ -772,7 +779,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
   return createPortal(
     <div
       style={{ top: 'var(--kb-top, 0px)', bottom: 'var(--kb-inset)' }}
-      className={`fixed inset-x-0 z-[1200] flex ${
+      className={`fixed inset-x-0 z-[60] flex ${
         isDrawer
           ? 'items-end lg:items-stretch lg:justify-end'
           : 'items-end lg:items-center lg:justify-center lg:p-6'
@@ -781,7 +788,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
       <div
         aria-hidden="true"
         onClick={() => !locked && onClose()}
-        className="fixed inset-0 bg-[var(--scrim)] backdrop-blur-[2px] animate-fade-in"
+        className="fixed inset-0 bg-[var(--scrim)] animate-fade-in"
       />
       <div
         ref={panelRef}
@@ -804,10 +811,10 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         style={{
           transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
         }}
-        className={`sheet-surface relative z-10 w-full flex flex-col bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] overflow-hidden outline-none ${
+        className={`sheet-surface relative z-[61] w-full flex flex-col bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] overflow-hidden outline-none ${
           isDrawer
-            ? 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[400px] lg:rounded-none lg:rounded-l-[24px] lg:animate-slide-right'
-            : 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[24px] animate-slide-up lg:max-h-[90dvh] lg:max-w-[480px] lg:rounded-[22px] lg:animate-scale-in'
+            ? 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[var(--r-sheet)] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[400px] lg:rounded-none lg:rounded-l-[var(--r-sheet)] lg:animate-slide-right'
+            : 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[var(--r-sheet)] animate-slide-up lg:max-h-[90dvh] lg:max-w-[480px] lg:rounded-[22px] lg:animate-scale-in'
         } ${className}`}
       >
         {/* Mobile swipe grabber */}
@@ -820,7 +827,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
           onLostPointerCapture={resetDrag}
           className="lg:hidden flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing flex-shrink-0"
         >
-          <span className="w-9 h-1 rounded-full bg-[var(--label-tertiary)]/30" />
+          <span className="w-9 h-1 rounded-full bg-[var(--separator-strong)]" />
         </div>
 
         {(title || headerRight) && (
@@ -925,7 +932,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
   if (!open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[1400] flex items-center justify-center p-5">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-5">
       <div
         aria-hidden="true"
         onClick={() => !loading && onCancel()}
@@ -936,7 +943,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description || detail ? descId : undefined}
-        className="relative z-10 w-full max-w-[340px] rounded-[22px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] p-5 animate-scale-in"
+        className="relative z-[71] w-full max-w-[340px] rounded-[22px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] p-5 animate-scale-in"
       >
         <h3 id={titleId} className="m-0 text-[17px] font-semibold text-[var(--label-primary)]">
           {title}
@@ -1097,7 +1104,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
           aria-label={label}
           onKeyDown={handleMenuKeyDown}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute right-0 z-[1100] min-w-[160px] p-1.5 rounded-2xl bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] animate-scale-in ${
+          className={`absolute right-0 z-[50] min-w-[160px] p-1.5 rounded-2xl bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] animate-scale-in ${
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >
@@ -1189,7 +1196,7 @@ export function PickerSheet<T extends string | number = string | number>({
                   <div
                     className={`text-[15px] truncate ${
                       selected
-                        ? 'font-semibold text-[var(--accent)]'
+                        ? 'font-semibold text-[var(--accent-text)]'
                         : 'font-medium text-[var(--label-primary)]'
                     }`}
                   >
@@ -1202,7 +1209,7 @@ export function PickerSheet<T extends string | number = string | number>({
                   )}
                 </div>
                 {selected && (
-                  <span className="text-[var(--accent)] flex-shrink-0">
+                  <span className="text-[var(--accent-text)] flex-shrink-0">
                     <CheckIcon size={18} />
                   </span>
                 )}

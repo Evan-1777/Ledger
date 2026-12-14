@@ -47,10 +47,10 @@ export const AssetsPage: FC = () => {
   const manageChannels = () => shell.navigateToSettings('channels');
   const header = <PageHeader title="资产" actions={
     <div className="flex items-center gap-2">
-      <IconButton label={assetsHidden ? '显示金额' : '隐藏金额'} pressed={assetsHidden} onClick={toggleAssetsHidden} className="!rounded-full !bg-[var(--bg-panel)]">
+      <IconButton label={assetsHidden ? '显示金额' : '隐藏金额'} pressed={assetsHidden} onClick={toggleAssetsHidden} className="!rounded-full !bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
         {assetsHidden ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
       </IconButton>
-      <IconButton label="管理账户" onClick={manageChannels} className="!rounded-full !bg-[var(--bg-panel)]"><SettingsIcon size={18} /></IconButton>
+      <IconButton label="管理账户" onClick={manageChannels} className="!rounded-full !bg-[var(--bg-surface)] shadow-[var(--shadow-card)]"><SettingsIcon size={18} /></IconButton>
     </div>
   } />;
 
@@ -188,7 +188,7 @@ export const AssetsPage: FC = () => {
                       if (!isPositive) return;
                       setActiveAssetId((prev) => (prev === ch.id ? null : ch.id));
                     }}
-                    className={`flex items-center justify-between gap-3 px-4 py-3.5 transition-all ${
+                    className={`relative flex items-center justify-between gap-3 px-4 py-3.5 transition-all after:pointer-events-none after:absolute after:bottom-0 after:left-4 after:right-4 after:h-px after:bg-[var(--separator)] last:after:hidden ${
                       isPositive ? 'cursor-pointer hover:bg-[var(--bg-fill)]' : ''
                     } ${isHighlighted ? 'bg-[var(--accent-soft)]' : ''} ${
                       isDimmed ? 'opacity-55' : ''
@@ -260,7 +260,7 @@ export const AssetsPage: FC = () => {
                   : 0;
 
                 return (
-                  <div key={ch.id} className="rounded-2xl bg-[var(--bg-surface)] px-4 py-3.5 space-y-2.5">
+                  <div key={ch.id} className="rounded-[16px] bg-[var(--bg-panel)] px-4 py-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">

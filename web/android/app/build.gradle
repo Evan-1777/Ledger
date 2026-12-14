@@ -16,7 +16,7 @@ android {
         applicationId "com.evan1777.ledger"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 11
+        versionCode 12
         versionName = providers.environmentVariable('LEDGER_ANDROID_VERSION')
                 .orElse(providers.gradleProperty('ledgerVersionName')).get()
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

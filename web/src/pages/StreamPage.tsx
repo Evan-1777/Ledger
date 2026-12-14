@@ -269,7 +269,7 @@ export const StreamPage: FC = () => {
       <PageHeader title="流水" actions={
         <div className="flex w-full min-w-0 items-center gap-2 sm:w-[min(70%,420px)]">
           <div className="relative min-w-0 flex-1">
-            <SearchIcon size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--label-secondary)]" />
+            <SearchIcon size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--fg-tertiary)]" />
             <input
               ref={shell.streamSearchInputRef}
               type="search"
@@ -277,7 +277,7 @@ export const StreamPage: FC = () => {
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="搜索用途、分类或备注"
               aria-label="搜索流水"
-              className="h-11 w-full rounded-full bg-[var(--bg-panel)] pl-9 pr-9 text-[14px] placeholder:text-[var(--label-tertiary)] sm:h-10 [&::-webkit-search-cancel-button]:appearance-none"
+              className="h-[44px] w-full rounded-[var(--r-pill)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] pl-10 pr-9 text-[14px] text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] lg:h-[40px] [&::-webkit-search-cancel-button]:appearance-none"
             />
             {searchInput ? (
               <button type="button" aria-label="清除搜索" onClick={handleClearSearch} className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full text-[var(--label-secondary)] hover:bg-[var(--bg-fill)]">
@@ -285,7 +285,7 @@ export const StreamPage: FC = () => {
               </button>
             ) : <kbd aria-hidden="true" className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded bg-[var(--bg-grouped)] px-1.5 text-[12px] text-[var(--label-secondary)] sm:inline">/</kbd>}
           </div>
-          <button type="button" aria-label="筛选流水" aria-pressed={hasActiveFilterDimensions} onClick={openFilterSheet} className={`relative grid size-11 shrink-0 place-items-center rounded-full sm:size-10 ${hasActiveFilterDimensions ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-fill-hover)]'}`}>
+          <button type="button" aria-label="筛选流水" aria-pressed={hasActiveFilterDimensions} onClick={openFilterSheet} className={`relative grid size-[44px] shrink-0 place-items-center rounded-[var(--r-pill)] transition-colors cursor-pointer lg:size-[40px] ${hasActiveFilterDimensions ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]' : 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'}`}>
             <FilterIcon size={17} />
             {filterCount > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--action-primary)] px-1 text-[10px] leading-4 text-[var(--action-primary-fg)]">{filterCount}</span>}
           </button>
@@ -301,13 +301,13 @@ export const StreamPage: FC = () => {
           aria-label="当前筛选条件"
           className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[var(--accent-soft)]"
         >
-          <div className="min-w-0 text-[13px] font-medium text-[var(--accent)] truncate">
+          <div className="min-w-0 text-[13px] font-medium text-[var(--accent-text)] truncate">
             {summaryParts.join(' · ')}
           </div>
           <button
             type="button"
             onClick={clearAllFilters}
-            className="text-[13px] font-semibold text-[var(--accent)] hover:opacity-80 flex-shrink-0 cursor-pointer"
+            className="text-[13px] font-semibold text-[var(--accent-text)] hover:opacity-80 flex-shrink-0 cursor-pointer"
           >
             清除
           </button>
@@ -403,8 +403,8 @@ export const StreamPage: FC = () => {
                 </div>
               </div>
 
-              <div>
-                {group.items.map((tx) => {
+              <GroupedCard>
+                {group.items.map((tx, txIdx) => {
                   const refunded = isRefunded(tx);
                   const canRefund = tx.type === 'expense' || tx.type === 'income';
                   const refundBusy = pendingRefundIds.has(tx.id);
@@ -438,13 +438,11 @@ export const StreamPage: FC = () => {
                     <div
                       key={tx.id}
                       onClick={() => shell.openEditRecord(tx)}
-                      className={`group relative flex min-h-[60px] items-center gap-2 px-1.5 py-2 rounded-[14px] sm:gap-3 sm:px-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,100px)_48px_minmax(100px,auto)_76px] transition-colors hover:bg-[var(--bg-panel)] active:bg-[var(--bg-fill-hover)] cursor-pointer ${
-                        refunded ? 'opacity-65' : ''
-                      }`}
+                      className="group relative flex min-h-[60px] items-center gap-2 px-4 py-2 sm:gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,100px)_48px_minmax(100px,auto)_76px] transition-colors hover:bg-[var(--bg-panel)] active:bg-[var(--bg-fill-hover)] cursor-pointer"
                     >
                       <button type="button" onClick={(e) => { e.stopPropagation(); shell.openEditRecord(tx); }} className="min-w-0 flex-1 text-left">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
+                          <span className={`text-[15px] font-medium truncate ${refunded ? 'text-[var(--fg-secondary)]' : 'text-[var(--fg-primary)]'}`}>
                             {title}
                           </span>
                         </div>
@@ -518,10 +516,16 @@ export const StreamPage: FC = () => {
                           ]}
                         />
                       </div>
+                      {txIdx < group.items.length - 1 && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute bottom-0 left-4 right-4 h-px bg-[var(--separator)]"
+                        />
+                      )}
                     </div>
                   );
                 })}
-              </div>
+              </GroupedCard>
             </section>
           ))}
           {unfiltered && txHasMore === true && (

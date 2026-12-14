@@ -63,7 +63,7 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
 
   return (
     <div className="min-h-dvh flex items-center justify-center px-5 py-10 bg-[var(--bg-canvas)]">
-      <GroupedCard variant="plain" className="w-full max-w-[368px] shadow-[var(--shadow-workspace)] p-6 sm:p-7 animate-scale-in">
+      <GroupedCard className="w-full max-w-[368px] p-6 sm:p-7 animate-scale-in">
         <div className="flex flex-col items-center text-center mb-6">
           <BrandIcon size={44} className="mb-3" />
           <h1 className="m-0 text-[22px] font-bold tracking-[-0.02em] text-[var(--label-primary)]">
@@ -144,7 +144,7 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
             </div>
           )}
 
-          <Button type="submit" variant="primary" size="lg" loading={busy} className="w-full mt-1">
+          <Button type="submit" variant="accent" size="lg" loading={busy} className="w-full mt-1">
             {native ? '连接并解锁' : '解锁'}
           </Button>
         </form>

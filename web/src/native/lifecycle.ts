@@ -1,4 +1,5 @@
 import { App } from '@capacitor/app';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Keyboard } from '@capacitor/keyboard';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { isNativePlatform } from './platform';
@@ -83,6 +84,11 @@ export const lifecycle = {
   exitApp(): void {
     if (!isNativePlatform()) return;
     void App.exitApp();
+  },
+
+  impactLight(): void {
+    if (!isNativePlatform()) return;
+    void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
   },
 
   async syncStatusBar(theme: 'light' | 'dark'): Promise<void> {

@@ -18,6 +18,7 @@
           var root = document.documentElement;
           root.dataset.theme = resolved;
           root.style.colorScheme = resolved;
+          root.style.backgroundColor = resolved === 'dark' ? '#0B0D14' : '#F8F6F2';
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0B0D14' : '#F8F6F2');
         } catch (e) {}

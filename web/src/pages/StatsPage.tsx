@@ -225,10 +225,10 @@ export const StatsPage: FC = () => {
             setPerspective(next as Perspective);
             setSelectedCategoryId(null);
           }} ariaLabel="统计视角" />
-          <button type="button" onClick={openFilterSheet} aria-label="筛选统计区间与维度" aria-pressed={hasCustomFilter} className="inline-flex min-h-10 min-w-0 items-center gap-2 rounded-full bg-[var(--bg-panel)] px-3 text-left text-[13px] font-semibold hover:bg-[var(--bg-fill-hover)]">
-            <CalendarIcon size={16} className="shrink-0 text-[var(--accent)]" />
+          <button type="button" onClick={openFilterSheet} aria-label="筛选统计区间与维度" aria-pressed={hasCustomFilter} className="inline-flex min-h-[44px] lg:min-h-[38px] min-w-0 items-center gap-2 rounded-[var(--r-pill)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] px-3 text-left text-[13px] font-semibold hover:bg-[var(--bg-fill)]">
+            <CalendarIcon size={16} className="shrink-0 text-[var(--accent-text)]" />
             <span className="min-w-0 break-words">{rangeSummaryLabel} · {dimensionSummary}</span>
-            <FilterIcon size={15} className="shrink-0 text-[var(--accent)]" />
+            <FilterIcon size={15} className="shrink-0 text-[var(--accent-text)]" />
           </button>
         </div>
       } />

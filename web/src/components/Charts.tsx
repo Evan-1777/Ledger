@@ -238,7 +238,7 @@ export const DonutChart: FC<DonutChartProps> = ({
 
       {/* In-place tag drill-down */}
       {selected && (
-        <div className="p-3.5 rounded-2xl bg-[var(--bg-surface)] animate-fade-in">
+        <div className="p-3.5 rounded-[16px] bg-[var(--bg-panel)] animate-fade-in">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[13.5px] font-semibold text-[var(--label-primary)] truncate">
@@ -253,7 +253,7 @@ export const DonutChart: FC<DonutChartProps> = ({
                 <button
                   type="button"
                   onClick={() => onViewStream(selected)}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-[12px] font-semibold cursor-pointer hover:brightness-95 transition"
+                  className="px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] text-[12px] font-semibold cursor-pointer hover:brightness-95 transition"
                 >
                   查看流水
                 </button>
@@ -277,7 +277,7 @@ export const DonutChart: FC<DonutChartProps> = ({
               {selected.tags.map((tg) => (
                 <span
                   key={tg.id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--bg-panel)] text-[12.5px]"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--bg-fill)] text-[12.5px]"
                 >
                   <span className="font-medium text-[var(--label-primary)]">{tg.name}</span>
                   <span className="tabular-nums text-[var(--label-secondary)]">{money(tg.amount)}</span>

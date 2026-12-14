@@ -23,6 +23,8 @@ import {
 } from '../src/lib/cache';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Keyboard } from '@capacitor/keyboard';
+import { Haptics } from '@capacitor/haptics';
+import { StatusBar } from '@capacitor/status-bar';
 import { computeResidualKeyboardInset, lifecycle } from '../src/native/lifecycle';
 
 const appListeners = new Map<string, (state: { isActive: boolean }) => void>();
@@ -66,6 +68,11 @@ vi.mock('@capacitor/status-bar', () => ({
     setBackgroundColor: vi.fn(async () => {}),
   },
   Style: { Dark: 'DARK', Light: 'LIGHT' },
+}));
+
+vi.mock('@capacitor/haptics', () => ({
+  Haptics: { impact: vi.fn(async () => {}) },
+  ImpactStyle: { Light: 'LIGHT' },
 }));
 
 describe('native/serverUrl policy', () => {
@@ -532,5 +539,33 @@ describe('native/lifecycle keyboard inset reconciliation & baseline protection',
 
     unbind();
     expect(document.documentElement.style.getPropertyValue('--kb-top')).toBe('0px');
+  });
+});
+
+describe('native/lifecycle haptics & status bar sync', () => {
+  test('impactLight stays silent on web and invokes Haptics.impact on native', () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    lifecycle.impactLight();
+    expect(Haptics.impact).not.toHaveBeenCalled();
+
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    lifecycle.impactLight();
+    expect(Haptics.impact).toHaveBeenCalledWith({ style: 'LIGHT' });
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+  });
+
+  test('syncStatusBar uses canvas colors and style per theme on native', async () => {
+    vi.mocked(StatusBar.setStyle).mockClear();
+    vi.mocked(StatusBar.setBackgroundColor).mockClear();
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+
+    await lifecycle.syncStatusBar('dark');
+    expect(StatusBar.setStyle).toHaveBeenCalledWith({ style: 'DARK' });
+    expect(StatusBar.setBackgroundColor).toHaveBeenCalledWith({ color: '#0B0D14' });
+
+    await lifecycle.syncStatusBar('light');
+    expect(StatusBar.setStyle).toHaveBeenCalledWith({ style: 'LIGHT' });
+    expect(StatusBar.setBackgroundColor).toHaveBeenCalledWith({ color: '#F8F6F2' });
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
   });
 });

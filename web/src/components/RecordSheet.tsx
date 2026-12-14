@@ -585,7 +585,7 @@ export const RecordSheet: FC = () => {
             <Button
               type="submit"
               form="record-sheet-form"
-              variant="primary"
+              variant="accent"
               size="lg"
               loading={submitting}
               disabled={isBlocked || submitting}
@@ -626,7 +626,7 @@ export const RecordSheet: FC = () => {
                   type="button"
                   onClick={() => setFeeExpanded(true)}
                   disabled={submitting}
-                  className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent)] hover:opacity-80 transition-opacity cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent-text)] hover:opacity-80 transition-opacity cursor-pointer"
                 >
                   <PlusIcon size={13} />
                   <span>手续费</span>
@@ -664,7 +664,7 @@ export const RecordSheet: FC = () => {
                 >
                   手续费
                 </label>
-                <div className="flex-1 flex items-baseline gap-1 bg-[var(--bg-surface)] rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-[var(--accent)]">
+                <div className="flex-1 flex items-baseline gap-1 bg-[var(--bg-panel)] rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-[var(--accent)]">
                   <span className="text-[13px] text-[var(--label-secondary)]">¥</span>
                   <input
                     id="record-fee-input"

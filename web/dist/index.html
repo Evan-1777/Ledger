@@ -18,13 +18,14 @@
           var root = document.documentElement;
           root.dataset.theme = resolved;
           root.style.colorScheme = resolved;
+          root.style.backgroundColor = resolved === 'dark' ? '#0B0D14' : '#F8F6F2';
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0B0D14' : '#F8F6F2');
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-CJkvs_IO.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DGQLaRq6.css">
+    <script type="module" crossorigin src="/assets/index-DSNRHBxB.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CNgIt95D.css">
   </head>
   <body>
     <div id="root"></div>

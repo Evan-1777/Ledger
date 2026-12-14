@@ -19,6 +19,7 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  GroupedCard,
   HeroBand,
   HeroMetric,
   PageHeader,
@@ -313,8 +314,8 @@ export const SubscriptionsPage: FC = () => {
         <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-2">
           <SegmentedControl items={FILTER_ITEMS} value={filter} onChange={(k) => setFilter(k as SubscriptionFilter)} ariaLabel="订阅状态筛选" className="order-last w-full sm:order-none sm:w-auto" />
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <Button variant="secondary" size="sm" className="!rounded-full" onClick={() => setGroupDialog({ mode: 'create' })}>新建分组</Button>
-            <Button size="sm" className="!rounded-full" onClick={() => setSubDialog({ mode: 'create', defaultGroupId: orderedGroups[0]?.id ?? null })}>
+            <Button variant="secondary" size="sm" className="!rounded-full !bg-[var(--bg-surface)] shadow-[var(--shadow-card)]" onClick={() => setGroupDialog({ mode: 'create' })}>新建分组</Button>
+            <Button variant="accent" size="sm" className="!rounded-full" onClick={() => setSubDialog({ mode: 'create', defaultGroupId: orderedGroups[0]?.id ?? null })}>
               <PlusIcon size={15} /><span>添加订阅</span>
             </Button>
           </div>
@@ -474,6 +475,7 @@ export const SubscriptionsPage: FC = () => {
                   </div>
                 </div>
 
+                <GroupedCard>
                 <div data-subscription-list>
                     {section.items.length === 0 ? (
                       <div className="px-4 py-5 flex items-center justify-between gap-2 text-[13.5px] text-[var(--label-tertiary)]">
@@ -510,9 +512,9 @@ export const SubscriptionsPage: FC = () => {
                             data-subscription-row={sub.id}
                             data-lifted={lifted || undefined}
                             style={offset ? { transform: `translateY(${offset}px)` } : undefined}
-                            className={`relative flex items-stretch gap-1 rounded-xl hover:bg-[var(--bg-panel)] ${lifted
-                              ? 'z-20 scale-[1.015] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] ring-1 ring-[var(--accent)]/30'
-                              : 'transition-transform duration-180 ease-[var(--ease-spring)] motion-reduce:transition-none'}`}
+                            className={`relative flex items-stretch gap-1 rounded-[12px] hover:bg-[var(--bg-panel)] after:pointer-events-none after:absolute after:bottom-0 after:left-3 after:right-3 after:h-px after:bg-[var(--separator)] last:after:hidden ${lifted
+                              ? 'z-20 scale-[1.015] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] ring-1 ring-[var(--accent-soft)]'
+                              : 'transition-transform duration-[190ms] ease-[var(--ease-apple)] motion-reduce:transition-none'}`}
                           >
                             <button
                               type="button"
@@ -602,6 +604,7 @@ export const SubscriptionsPage: FC = () => {
                       })
                     )}
                 </div>
+                </GroupedCard>
               </section>
             );
           })}
