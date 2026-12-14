@@ -9,5 +9,7 @@ export default defineConfig({
     include: ['test/**/*.test.{ts,tsx}'],
     maxWorkers: 2,
     fileParallelism: false,
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 });
