@@ -27,7 +27,6 @@ import {
   PageHeader,
   PAGE_WIDTH,
   PillTabs,
-  IconButton,
   OverflowMenu,
   ProgressRail,
   SegmentedControl,
@@ -38,7 +37,6 @@ import {
 import {
   CloseIcon,
   FilterIcon,
-  RefundIcon,
   SearchIcon,
   StreamIcon,
   UndoIcon,
@@ -438,7 +436,7 @@ export const StreamPage: FC = () => {
                     <div
                       key={tx.id}
                       onClick={() => shell.openEditRecord(tx)}
-                      className="group relative flex min-h-[60px] items-center gap-2 px-4 py-2 sm:gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,100px)_48px_minmax(100px,auto)_76px] transition-colors hover:bg-[var(--bg-panel)] active:bg-[var(--bg-fill-hover)] cursor-pointer"
+                      className="relative flex min-h-[60px] items-center gap-2 px-4 py-2 sm:gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,100px)_48px_minmax(100px,auto)_36px] transition-colors hover:bg-[var(--bg-panel)] active:bg-[var(--bg-fill-hover)] cursor-pointer"
                     >
                       <button type="button" onClick={(e) => { e.stopPropagation(); shell.openEditRecord(tx); }} className="min-w-0 flex-1 text-left">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -472,22 +470,7 @@ export const StreamPage: FC = () => {
                           )}
                         </div>
 
-                      <div className="flex shrink-0 items-center justify-end gap-1">
-                        {canRefund && (
-                          <IconButton
-                            label={refunded ? '撤销退款' : '退款'}
-                            size={36}
-                            className="hidden lg:inline-flex lg:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                            disabled={refundBusy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleToggleRefund(tx);
-                            }}
-                          >
-                            {refunded ? <UndoIcon size={16} /> : <RefundIcon size={16} />}
-                          </IconButton>
-                        )}
-
+                      <div className="flex shrink-0 items-center justify-end">
                         <OverflowMenu
                           label={`更多操作：${title}`}
                           size={36}

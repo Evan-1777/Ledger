@@ -271,7 +271,8 @@ describe('StreamPage', () => {
     vi.useRealTimers();
   });
 
-  it('excludes refunded and exclude_from_stats transactions from day subtotal and only renders refund button for expense/income', async () => {
+  it('excludes refunded and exclude_from_stats transactions from day subtotal and exposes refund action only inside overflow menu for expense/income', async () => {
+    const user = userEvent.setup();
     renderWithShell('stream');
 
     await waitFor(() => expect(screen.getByText('拿铁咖啡')).toBeInTheDocument());
@@ -283,10 +284,20 @@ describe('StreamPage', () => {
     const rowTitleBtn = screen.getByText('拿铁咖啡').closest('button');
     expect(rowTitleBtn?.previousElementSibling).toBeNull();
 
-    // Transfer row has no refund button, while expense rows have 退款 / 撤销退款
-    expect(screen.getAllByRole('button', { name: '退款' })).toHaveLength(2);
-    expect(screen.getAllByRole('button', { name: '撤销退款' })).toHaveLength(1);
+    // Refund actions are tucked into the overflow menu rather than rendered as inline buttons
+    expect(screen.queryByRole('button', { name: '退款' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '撤销退款' })).not.toBeInTheDocument();
     expect(screen.getByText('已退款')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '更多操作：拿铁咖啡' }));
+    expect(screen.getByRole('menuitem', { name: '标记退款' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '更多操作：已退外卖' }));
+    expect(screen.getByRole('menuitem', { name: '撤销退款' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '更多操作：账户转账' }));
+    expect(screen.queryByRole('menuitem', { name: '标记退款' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '撤销退款' })).not.toBeInTheDocument();
   });
 
   it('expands the current list without remounting its rows and confirms the history terminal', async () => {
@@ -321,7 +332,7 @@ describe('StreamPage', () => {
     expect(windows).toHaveBeenLastCalledWith({ days: 120 });
   });
 
-  it('supports inline reversible refund toggle', async () => {
+  it('supports reversible refund toggle from overflow menu', async () => {
     const user = userEvent.setup();
     const refundSpy = vi.spyOn(api, 'refundTransaction').mockResolvedValue({
       ...SAMPLE_TXS[0],
@@ -335,10 +346,12 @@ describe('StreamPage', () => {
     renderWithShell('stream');
     await waitFor(() => expect(screen.getByText('拿铁咖啡')).toBeInTheDocument());
 
-    await user.click(screen.getAllByRole('button', { name: '退款' })[0]);
+    await user.click(screen.getByRole('button', { name: '更多操作：拿铁咖啡' }));
+    await user.click(screen.getByRole('menuitem', { name: '标记退款' }));
     await waitFor(() => expect(refundSpy).toHaveBeenCalledWith(1));
 
-    await user.click(screen.getByRole('button', { name: '撤销退款' }));
+    await user.click(screen.getByRole('button', { name: '更多操作：已退外卖' }));
+    await user.click(screen.getByRole('menuitem', { name: '撤销退款' }));
     await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith(2));
   });
 
