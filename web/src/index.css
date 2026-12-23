@@ -62,7 +62,7 @@
 
   --scrim: oklch(8% 0.010 55 / 0.64);
   --hairline-card: var(--ui-border-subtle);
-  --capsule-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+  --capsule-shadow: inset 0 0 0 1px var(--ui-border-default);
   --focus-ring-soft: color-mix(in oklch, var(--ui-control-focus-ring) 32%, transparent);
 }
 
@@ -83,7 +83,7 @@
 
     --scrim: oklch(8% 0.010 55 / 0.64);
     --hairline-card: var(--ui-border-subtle);
-    --capsule-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+    --capsule-shadow: inset 0 0 0 1px var(--ui-border-default);
     --focus-ring-soft: color-mix(in oklch, var(--ui-control-focus-ring) 32%, transparent);
   }
 }
@@ -521,21 +521,6 @@
   .capsule-item[data-active="true"] {
     color: var(--ui-text-primary);
     font-weight: var(--ui-font-weight-semibold);
-  }
-
-  /* High-contrast shape marker inside active segment (01 §7) */
-  .capsule-item[aria-selected="true"]::after,
-  .capsule-item[data-active="true"]::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    bottom: 4px;
-    width: 14px;
-    height: 2px;
-    border-radius: 9999px;
-    background-color: var(--ui-accent-solid);
-    transform: translateX(-50%);
-    pointer-events: none;
   }
 
   .capsule-item:disabled {
