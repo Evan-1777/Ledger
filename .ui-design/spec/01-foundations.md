@@ -1,10 +1,10 @@
 # 01 视觉基础、低边框材质与胶囊控件
 
-本文件定义的全部 CSS 变量均由 `tokens/base.json` 与 `tokens/themes/*.json` 经统一扁平化公式编译生成：**路径各段 `camelCase` 转 `kebab-case`，以 `-` 连接并加 `--ui-` 前缀**（例如 `surface.interactiveHover` → `--ui-surface-interactive-hover`）。
+在 `tokens/tokens.json` 中查基础标尺 `base` 和主题 `themes.<id>.modes.<appearance>`。`tokens/tokens.css` 中的语义变量按组内路径生成。各段从 `camelCase` 转为 `kebab-case`，用 `-` 连接并加 `--ui-` 前缀（如 `surface.interactiveHover` → `--ui-surface-interactive-hover`）。
 
 ## 1. 排版与字体分发
 
-- **默认字体栈**（`tokens/base.json` 为唯一来源，主题文件不设 `font` 键）：
+- **默认字体栈**（取自 `tokens/tokens.json` 的 `base.font`，主题不设 `font` 键）：
   - 正文 `--ui-font-sans` 与标题 `--ui-font-display` 统一以 `"Google Sans Flex", "HarmonyOS Sans SC"` 为默认首选，附系统无衬线回退。
   - 代码与等宽读数使用 `--ui-font-mono`（`"JetBrains Mono"` + 等宽回退）。
 - **字号、行高与字重阶梯**：
@@ -30,7 +30,7 @@
 
 ## 3. 表面层级与结构线
 
-两套风格均以 OKLCH 色彩空间构建清晰的 3.4%–4.2% 表面明度梯队（`mono` 为微冷中性 `hue 250`，`warm` 为纸感炭黑 `hue 56–76` + 陶土强调 `hue 44–50`）：
+Mono 以微冷的石墨中性色区分层次，Warm 保留暖纸面、暖炭色与陶土强调色。按用途选表面，当前色值取自 `tokens/tokens.json` 中对应主题与外观。Web 直接引用语义变量，避免把示例中的明度或色相写入组件。
 
 1. **留白分层**：优先用 `--ui-space-*` 划分组内与组间距离。
 2. **表面明度差**：
@@ -49,7 +49,7 @@
 
 ## 4. 文本、强调色与状态语义
 
-- **文本层级**：`--ui-text-primary`、`--ui-text-secondary`、`--ui-text-muted`、`--ui-text-inverse`。
+- **文本层级**：`--ui-text-primary`、`--ui-text-secondary`、`--ui-text-muted`、`--ui-text-inverse`。 正常文字与实际背景对比至少 4.5:1，必要的控件边界、焦点和状态标记至少 3:1。浅边线仅作分组。必须靠轮廓识别时使用强边线并核对相邻颜色。
 - **强调色与单一覆写入口**：
   - 语义变量：`--ui-accent-solid`、`--ui-accent-hover`、`--ui-accent-soft`、`--ui-accent-text`、`--ui-accent-contrast`。
   - 覆写钩子：`--ui-override-accent`（作用于 `solid`）、`--ui-override-accent-hover`、`--ui-override-accent-soft`、`--ui-override-accent-text`（未显式设置时回退至 `--ui-override-accent`）、`--ui-override-accent-contrast`。
@@ -58,29 +58,42 @@
   - 警告：`--ui-status-warning-fg` / `--ui-status-warning-bg` / `--ui-status-warning-border`
   - 危险：`--ui-status-danger-fg` / `--ui-status-danger-bg` / `--ui-status-danger-border`
   - 信息：`--ui-status-info-fg` / `--ui-status-info-bg` / `--ui-status-info-border`
-- **局部强制深色/反转表面**：
-  - 在浅色主题下渲染全屏专注层、媒体播放器、灯箱等强制深色局部区域时，必须在覆盖层容器同步声明 `data-theme="<id>" data-appearance="dark"` 并添加 `.dark` 类名（以兼容自定义与工具类深色选择器），使 `--ui-accent-solid` 与 `--ui-accent-contrast` 自动成套切换；禁止在浅色上下文中混用浅色 `--ui-accent-contrast` 与自建暗底色。
+- **外观与局部反转**。在同一节点声明 `data-theme` 和显式 `data-appearance="light"` 或 `"dark"`。显式值优先于本节点和祖先的 `.dark` 及系统偏好。未指定外观时，带主题的节点在深色类作用域或系统深色下取深色，否则取浅色。跟随系统前移除显式值与手动深色类，检查祖先。无主题属性的根默认用包中第一个主题的浅色，不能代替系统跟随。
+  - 局部播放器等反转表面也要成套切换前景、背景与外观。同步组件库与自定义深色类，避免只改底色。
   - 若项目在 `:root` 配置了浅色专属 `--ui-override-accent*`，须在该局部深色覆盖层选择器作用域内提供对应深色覆写，或将其置为 `initial`（触发 CSS 自定义属性无效值回退至深色默认色值），避免浅色覆写穿透继承且不误清全站深色覆写。
 
 ## 5. 浮层通透材质与实底降级
 
-仅命令面板、模态弹窗、悬浮控制器与临时菜单按需使用通透材质：
+玻璃用于让悬浮控件与滚动内容保持可辨的前后关系。正文、编辑面、常驻侧栏保持实底，Warm 的纸面不加滤镜。一个位置只模糊一层。
 
-- 背景：`--ui-glass-surface`；边线：`--ui-glass-border`；模糊：`backdrop-filter: blur(var(--ui-glass-blur))`。
-- 降级策略：当浏览器满足 `@supports not (backdrop-filter: blur(1px))`、用户启用 `@media (prefers-reduced-transparency: reduce)` 或移动端 WebView 性能受限时，`tokens.css` 自动将 `--ui-glass-surface` 切换为 `--ui-glass-fallback-surface` 实底，保证深浅模式正文对比度稳定。
+| 位置 | 默认组合 | 交互与边界 |
+|---|---|---|
+| 手机悬浮底栏 | 玻璃表面、背景模糊、细边，浅色加轻投影 | 深色靠表面明度和细边。选中项加不透明衬底与形态标记，不再模糊 |
+| 滚动顶栏 | 顶部与画布连续，内容经过时改用玻璃表面和背景模糊 | 默认无投影。背景接近时只补接触内容的一边 |
+| 独立悬浮按钮 | 如画布上的播放键，可用同款玻璃和轮廓 | 按压用交互态实底，焦点可见。栏内按钮复用栏的材质。高风险确认保留短标签与实底 |
+| 临时菜单、命令面板 | 有需要才用同款材质 | 与玻璃导航相叠时用实底，不叠加模糊 |
+
+取主题的 `--ui-glass-surface`（含透明度）、`--ui-glass-border`、`backdrop-filter: blur(var(--ui-glass-blur))` 与 `--ui-shadow-float`。不要降低整个容器的 opacity。用明暗内容穿过控件检查合成后的对比度。文字或图标不清楚就改用 `--ui-glass-fallback-surface`，停用滤镜。
+
+当浏览器匹配 `prefers-reduced-transparency: reduce` 或不支持 `backdrop-filter`，分发 CSS 将玻璃背景换为实底并将模糊半径归零。受限 WebView、宿主的减少透明度设置或滚动性能不足由应用主动选实底和 `backdrop-filter: none`。
 
 ## 6. 动效、层级与图标
 
 - **动效**：过渡时长严格控制在 `--ui-motion-duration-fast`（`150ms`）与 `--ui-motion-duration-normal`（`200ms`），缓动统一使用 `--ui-motion-easing-standard`；尊重 `@media (prefers-reduced-motion: reduce)` 关闭非必要位移与过渡。
 - **层级**：`--ui-z-index-base`（`0`）、`--ui-z-index-sticky`（`100`）、`--ui-z-index-overlay`（`200`）、`--ui-z-index-modal`（`300`）、`--ui-z-index-popover`（`400`）、`--ui-z-index-tooltip`（`500`）。
 - **线性图标**：默认 `--ui-icon-size-md`（`16px`），小号 `--ui-icon-size-sm`（`14px`），大号 `--ui-icon-size-lg`（`20px`），描边 `--ui-icon-stroke-width`（`1.75`）。
-- **同角色一致**：跨页面、跨窗口复用同一控件的字号、图标、内距、圆角与状态反馈。常规紧凑按钮保持 `28–32px` 级。图标与文字行框居中对齐，文字和计数共用基线。空间变化时只调整排布和命中范围（见 `spec/02-layout.md` §4–5）。
+- **同角色一致**：跨页面、跨窗口复用同一控件的字号、图标、内距、圆角与状态反馈。常规紧凑按钮保持 `28–32px` 级。图标与文字行框居中对齐，文字和计数共用基线。空间变化时先调整排布和命中范围，输入方式变化时按 §8 切换密度（见 `spec/02-layout.md` §4–5）。
 
-## 7. 整体胶囊滑块与滑动胶囊切换器
+## 7. 滑块与滑动胶囊切换器
+
+先判断用户在调节参数还是定位内容。可操作的滑块都要能辨认当前位置、已调范围与焦点，提供可访问名称和当前值，保证触控命中与平台键盘操作。只读进度不显示拖动手柄。
+
+- **调节精密参数**。曝光、缩放等需要精确读数、步进或重置的操作，使用下方整体胶囊滑块。同类参数沿用相同的读数与重置方式。
+- **定位和连续控制**。播放定位需要看清当前位置与拖动目标，按需显示时间预览或可抓取的手柄。音量等连续控制可沿用平台惯用滑块。沿用主题轨道、填充与焦点角色，不为没有默认值的操作添加重置、零点或微刻度。
 
 ### 整体胶囊滑块（PrecisionSlider）
 
-禁止直接暴露未定制的原生 `<input type="range">` 默认轨道或外凸圆形/胶囊旋钮。
+精密调节的轨道和填充保持完整的胶囊轮廓，不使用外凸旋钮。Web 可保留原生 `range` 的输入语义并定制可见轨道。
 
 - **视觉尺寸**：外胶囊凹槽高 `--ui-slider-capsule-height`（`12px`）、内边距 `--ui-slider-capsule-padding`（`2px`）、圆角 `--ui-slider-radius`（`9999px`），底色 `--ui-control-track`。
 - **填充条与微刻度**：槽内填充高 `--ui-slider-fill-height`（`8px`）、最小可见宽 `--ui-slider-fill-min-width`（`8px`），无外凸圆钮；支持单向（`0 → max`）与有符号双向零点填充（如 `-100 → 0 → +100`）。`--ui-control-detent` 微刻度必须与填充条置于 `padding: var(--ui-slider-capsule-padding)`（`2px`）内层的同一相对坐标系容器内，避免相对外槽定位产生 2px 偏移；当 `|value - defaultValue| < step / 2`（避免小数步长下如 `|0.2 - 0.3| < 0.1` 的 IEEE-754 浮点误判）时隐藏微刻度。
@@ -89,8 +102,24 @@
 
 ### 滑动胶囊切换器（CapsuleTabs）
 
-2–5 项的页面、视图或模式切换优先采用与胶囊滑块同源的滑动胶囊切换器，替代带边框的传统标签栏：
+2–5 项局部视图或模式切换优先采用滑动胶囊切换器。手机一级目的地按 `spec/02-layout.md` §6 导航。
 
 - **轨道**：圆角 `--ui-capsule-switcher-rail-radius`（`9999px`），内边距 `--ui-capsule-switcher-padding`（`2px`），底色统一使用 `--ui-control-track`，避免与所在容器同底色导致凹槽消失。
-- **滑块**：槽内单个平滑位移的胶囊滑块，过渡时长 `--ui-capsule-switcher-slide-duration`（`200ms`），缓动 `--ui-motion-easing-standard`。默认优先**中性抬升滑块**：浅色模式使用 `--ui-surface-elevated`；深色模式因两套内置主题的 `--ui-surface-elevated` 明度低于 `--ui-control-track`，暂复用 `--ui-surface-interactive-active`（注：内置主题深色下该组合仅 `+3.5%` ΔL 且 `--ui-shadow-float` 为 `none`，需在深色视口核验可读性，偏弱时可辅以 `--ui-border-subtle` 细边）。仅在需要强强调且面积克制时选用 `--ui-accent-solid` + `--ui-accent-contrast`。
+- **滑块**：槽内单个滑块按选中项的实际位置和宽度移动，使用 `--ui-capsule-switcher-slide-duration` 和 `--ui-motion-easing-standard`。浅色用 `--ui-surface-elevated`，深色用 `--ui-surface-interactive-active`。中性底差只提供层次，选中项须另有清楚的形态标记，如高对比短线或实心图标，不能只靠微弱明度差。需要强调时用 `--ui-accent-solid` 配 `--ui-accent-contrast`。
 - **尺寸与对齐**：页面级项高 `--ui-capsule-switcher-item-height`（`32px`），加上下槽内边距后外高 `36px`。滑块与选中项共用槽内坐标，按实际位置和宽度对齐，重排后重新测量。
+
+## 8. 常用控件的默认尺寸
+
+以下为逻辑像素。按 §1–2、§6 的字号、间距、圆角和图标标尺组合。尺寸是常用起点，内容变长或系统文字放大时允许增高。原生控件保留平台度量，实际热区按平台与 `spec/02-layout.md` §4 的较大要求执行。
+
+| 角色 | 键鼠工作区 | 手机与触控 | 共同规则 |
+|---|---|---|---|
+| 主按钮、次按钮 | 高 32，密集工具栏可用 28 | 独立按钮高 44，栏内可保留紧凑外观 | 14px 中等字重，左右各 12，图文间距 8，控件圆角 8。同行等高，主次由颜色区分 |
+| 图标动作 | 32 方形，图标 16 | 热区至少 44 方形，图标 20 | 图标居中，重复行内动作默认透明。不要给每个图标加独立底块 |
+| 侧栏导航 | 高频工具行高 32，阅读与写作 40（02 §1），左右各 8 | 抽屉行高至少 44，左右各 16 | 图标、名称、尾部计数对齐，间距 8。选中用浅强调底、强调文字和短线或实心图标。手机底栏另见 02 §6 |
+| 菜单 | 单行高 32，左右各 8 | 行高至少 44，左右各 16 | 容器内边距 4，圆角 12。整组共用图标列，名称左对齐、快捷键或勾选靠末端。无图标时整组释放该列 |
+| 列表与设置 | 单行 36，双行 56 | 单行 48，双行 64 | 主标题与副文相隔 4，行首和正文对齐。尾部放当前值、开关或下钻指示，避免重复说明 |
+| 搜索与单行输入 | 高 32，字号 14 | 高 44，字号 16 | 左右各 12，圆角 8。标签独立可见，清除动作只在有内容时出现，错误贴近字段 |
+| 对话框 | 短确认宽约 400，内距 24 | 左右至少留 16，内距 16，长任务转整页 | 圆角 12，正文到动作区间距 20，按钮间距 8。文字放不下时纵排，沿用平台确认顺序 |
+
+行高指整行最小占用高度，不是文字行高。输入框、主按钮和菜单在同一产品中按角色复用。按压与焦点见 `spec/03-states-and-copy.md` §1。

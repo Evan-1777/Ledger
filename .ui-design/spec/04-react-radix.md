@@ -19,11 +19,8 @@ import './styles/app.css';
 
 - 从 `tokens/radix-theme.json` 读取当前 `theme`（`mono` / `warm`）与 `appearance`（`light` / `dark`）对应的基线 props 传入 `<Theme>`。
 - `mono` 基线固定为 `grayColor: "slate"`、`accentColor: "gray"`；`warm` 基线固定为 `grayColor: "sand"`、`accentColor: "bronze"`。禁止在业务组件上零散添加 `highContrast` 补丁修正主色偏灰问题，统一由 `tokens.css` 的桥接层把 `--accent-9` 等映射为高对比近黑/近白或陶土色。
-- 切换主题与明暗时同步更新根节点 `document.documentElement`：
-  - `data-theme="mono" | "warm"`
-  - `data-appearance="light" | "dark"`（系统跟随时移除该属性或按需由 `@media (prefers-color-scheme: dark)` 生效）
-  - 深色模式下同步切换 `.dark` 类名以兼容自定义选择器。
-- 局部强制深色覆盖层需同步包裹 `<Theme appearance="dark">`，完整属性与 `:root` 覆写继承处理详见 `spec/01-foundations.md` §4。
+- 在 `document.documentElement` 设置包内可用的 `data-theme`。手动外观同步 `data-appearance`、`.dark` 和 Radix 的 `appearance`。跟随系统时移除手动属性与类，监听系统外观变化，同步 Radix 预设。
+- 局部反转在同一容器显式设置主题与外观，配套嵌套 `<Theme>`。检查弹层挂载位置是否继承该作用域。显式外观优先，撤销后按祖先深色类与系统偏好解析，覆写继承见 `spec/01-foundations.md` §4。
 
 ## 3. Radix Themes 内部变量桥接清单
 
@@ -63,6 +60,13 @@ import './styles/app.css';
 ## 5. 组件变体与低边框约束
 
 - 按 `spec/00-principles.md` §4 选择 `IconButton`（`lucide-react` + `aria-label`）或带短标签的 `Button`。补充说明用 `Tooltip`（`delayDuration={350}`）。
-- 常规操作优先 `ghost` 或 `soft`，重复行内动作优先 `ghost`，主操作按需用 `solid`。检查负边距是否导致热区重叠。
-- 按 `spec/01-foundations.md` §7 封装数值滑块和分段切换，可定制原生 `range` 与 Radix `SegmentedControl`。
+- 常规操作优先 `ghost` 或 `soft`，重复行内动作优先 `ghost`，主操作按需用 `solid`。检查负边距是否导致热区重叠。自定义按钮遵循 `spec/03-states-and-copy.md` §1。不要给所有变体统一覆盖 `:hover` 和 `:active`，实心按钮保留 Radix 的强调色和反色文字组合。
+- 按 `spec/01-foundations.md` §7 区分精密参数和播放定位。精密调节可定制原生 `range` 或 Radix 滑块的轨道与填充，保留键盘步进和读数。播放定位提供当前时间和可拖动位置。分段切换可定制 Radix `SegmentedControl`。
 - 分区、局部重排和触控遵循 `spec/02-layout.md`。容器宽度变化可用 CSS 容器查询或 `ResizeObserver` 响应。
+
+## 6. Web 与 Electron 导航
+
+窗口控件、拖动区和可点击区分开。手机按 `spec/02-layout.md` §6 监听实际滚动容器，用内容起点控制标题与玻璃背景。按 02 §4 计入安全区，用实测底栏高度设置内容留白与滚动内边距。输入时检查可视视口并响应键盘尺寸变化。将详情与返回写入应用导航历史，恢复选中项和滚动位置。选中目的地用 `aria-current="page"`。减少动效时停用滚动位移，透明度和宿主降级按 `spec/01-foundations.md` §5–6。
+
+- **窗口与快捷键**。按 02 §1 选择密度。Electron 自绘标题区将按钮、菜单、搜索和可选文本排除出拖动区。浏览器内不模拟系统控制键。菜单标注本平台快捷键，输入控件和输入法组合期间不抢占文本命令。
+- **手机编辑与返回**。按 02 §7 将详情、搜索范围和选中对象关联到导航状态。模态面板限制焦点在面板内，关闭后回到触发项。由最上层处理 Escape 或返回，避免一次操作同时关闭面板和退出页面。按实际可见高度调整输入区，不重复叠加键盘高度和底部安全区。
