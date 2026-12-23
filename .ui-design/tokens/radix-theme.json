@@ -1,0 +1,20 @@
+{
+  "warm": {
+    "light": {
+      "appearance": "light",
+      "grayColor": "sand",
+      "accentColor": "bronze",
+      "radius": "medium",
+      "scaling": "100%",
+      "panelBackground": "solid"
+    },
+    "dark": {
+      "appearance": "dark",
+      "grayColor": "sand",
+      "accentColor": "bronze",
+      "radius": "medium",
+      "scaling": "100%",
+      "panelBackground": "solid"
+    }
+  }
+}
