@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="warm">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#F8F6F2" />
+    <meta name="theme-color" content="#f5f1ea" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232554E8'/%3E%3Cpath d='M10 24V8h3.2v13h8.8v3z' fill='%23fff'/%3E%3Ccircle cx='21' cy='11' r='2' fill='%23fff' fill-opacity='.72'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%239a4e2a'/%3E%3Cpath d='M10 24V8h3.2v13h8.8v3z' fill='%23fcfaf7'/%3E%3Ccircle cx='21' cy='11' r='2' fill='%23fcfaf7' fill-opacity='.78'/%3E%3C/svg%3E"
     />
     <title>Ledger</title>
     <script>
@@ -16,16 +16,24 @@
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var resolved = mode === 'dark' || (mode !== 'light' && prefersDark) ? 'dark' : 'light';
           var root = document.documentElement;
-          root.dataset.theme = resolved;
+          root.dataset.theme = 'warm';
+          root.dataset.appearance = resolved;
+          root.classList.toggle('dark', resolved === 'dark');
           root.style.colorScheme = resolved;
-          root.style.backgroundColor = resolved === 'dark' ? '#0B0D14' : '#F8F6F2';
+          var bg = resolved === 'dark' ? '#1c1815' : '#f5f1ea';
+          root.style.backgroundColor = bg;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0B0D14' : '#F8F6F2');
+          if (meta) meta.setAttribute('content', bg);
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-D2A8VpO9.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CUqPbIbX.css">
+    <script type="module" crossorigin src="/assets/index-wFku6IGx.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/vendor-react-DbjLvp_5.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-radix-BFnI9cHe.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-query-ADhKMp3g.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-icons-DM4FCNaY.js">
+    <link rel="stylesheet" crossorigin href="/assets/vendor-radix-DrrCDJrq.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-BoswKO82.css">
   </head>
   <body>
     <div id="root"></div>

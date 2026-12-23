@@ -1,4 +1,4 @@
-import type { Subscription, SubscriptionCurrency, SubscriptionGroup } from '../lib/api';
+import type { BillingCycle, Subscription, SubscriptionCurrency, SubscriptionGroup } from '../lib/api';
 
 export type SubscriptionFilter = 'all' | 'active' | 'paused';
 
@@ -22,6 +22,32 @@ export interface SubscriptionSummary {
   hasActiveUsd: boolean;
 }
 
+export const CYCLE_LABELS: Record<BillingCycle, string> = {
+  weekly: '每周',
+  monthly: '每月',
+  quarterly: '每季',
+  yearly: '每年',
+};
+
+const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const;
+
+export function formatBillingSchedule(sub: Pick<Subscription, 'billing_cycle' | 'billing_day' | 'billing_month'>): string {
+  const cycle = sub.billing_cycle ?? 'monthly';
+  if (cycle === 'weekly') {
+    const idx = Math.min(7, Math.max(1, sub.billing_day)) - 1;
+    return `每${WEEKDAY_NAMES[idx]}`;
+  }
+  if (cycle === 'yearly') {
+    const m = sub.billing_month ?? 1;
+    return `每年 ${m}月${sub.billing_day}日`;
+  }
+  if (cycle === 'quarterly') {
+    const qm = sub.billing_month ?? 1;
+    return `每季第${qm}月 ${sub.billing_day}日`;
+  }
+  return `每月 ${sub.billing_day} 日`;
+}
+
 export function startOfLocalDay(now: Date): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
@@ -30,11 +56,44 @@ export function daysInMonth(year: number, monthIndex: number): number {
   return new Date(year, monthIndex + 1, 0).getDate();
 }
 
-/** Next billing date at local midnight; short months clamp to their last day. */
-export function nextRenewalDate(billingDay: number, now: Date): Date {
+/** Next billing date at local midnight; supports weekly/monthly/quarterly/yearly cycles. */
+export function nextRenewalDate(
+  billingDay: number,
+  now: Date,
+  cycle: BillingCycle = 'monthly',
+  billingMonth?: number | null
+): Date {
   const today = startOfLocalDay(now);
   const year = today.getFullYear();
   const month = today.getMonth();
+
+  if (cycle === 'weekly') {
+    // billingDay: 1=Mon..7=Sun; JS getDay: 0=Sun..6=Sat
+    const targetJsDay = billingDay % 7;
+    const currentJsDay = today.getDay();
+    const delta = (targetJsDay - currentJsDay + 7) % 7;
+    return new Date(year, month, today.getDate() + delta);
+  }
+
+  if (cycle === 'yearly') {
+    const mIndex = Math.min(12, Math.max(1, billingMonth ?? 1)) - 1;
+    const thisYear = new Date(year, mIndex, Math.min(billingDay, daysInMonth(year, mIndex)));
+    if (thisYear >= today) return thisYear;
+    return new Date(year + 1, mIndex, Math.min(billingDay, daysInMonth(year + 1, mIndex)));
+  }
+
+  if (cycle === 'quarterly') {
+    const offsetInQuarter = Math.min(3, Math.max(1, billingMonth ?? 1)) - 1;
+    const candidateMonths = [0, 3, 6, 9].map((qStart) => qStart + offsetInQuarter);
+    for (const mIndex of candidateMonths) {
+      const candidate = new Date(year, mIndex, Math.min(billingDay, daysInMonth(year, mIndex)));
+      if (candidate >= today) return candidate;
+    }
+    const nextYearMonth = candidateMonths[0];
+    return new Date(year + 1, nextYearMonth, Math.min(billingDay, daysInMonth(year + 1, nextYearMonth)));
+  }
+
+  // monthly (default)
   const thisMonth = new Date(year, month, Math.min(billingDay, daysInMonth(year, month)));
   if (thisMonth >= today) {
     return thisMonth;
@@ -55,8 +114,27 @@ export function formatRenewalDate(date: Date): string {
 
 export function toCnyCents(amountCents: number, currency: SubscriptionCurrency, usdCnyRate: number): number {
   if (currency !== 'USD') return amountCents;
-  // The stored rate has four decimal places; scale it before rounding half-cents.
-  return Math.round(amountCents * Math.round(usdCnyRate * 10_000) / 10_000);
+  return Math.round((amountCents * Math.round(usdCnyRate * 10_000)) / 10_000);
+}
+
+/** Normalized monthly equivalent in CNY cents for any billing cycle. */
+export function toMonthlyEquivalentCents(
+  amountCents: number,
+  currency: SubscriptionCurrency,
+  usdCnyRate: number,
+  cycle: BillingCycle = 'monthly'
+): number {
+  const cny = toCnyCents(amountCents, currency, usdCnyRate);
+  switch (cycle) {
+    case 'weekly':
+      return Math.round((cny * 52) / 12);
+    case 'quarterly':
+      return Math.round(cny / 3);
+    case 'yearly':
+      return Math.round(cny / 12);
+    default:
+      return cny;
+  }
 }
 
 export function summarizeSubscriptions(subs: Subscription[], now: Date, usdCnyRate = 7.25): SubscriptionSummary {
@@ -71,22 +149,30 @@ export function summarizeSubscriptions(subs: Subscription[], now: Date, usdCnyRa
     if (sub.status !== 'active') continue;
     activeCount += 1;
     if (sub.currency === 'USD') hasActiveUsd = true;
+    const cycle = sub.billing_cycle ?? 'monthly';
     const cnyCents = toCnyCents(sub.amount_cents, sub.currency, usdCnyRate);
-    monthlyCents += cnyCents;
-    const diff = calendarDayDiff(today, nextRenewalDate(sub.billing_day, now));
+    monthlyCents += toMonthlyEquivalentCents(sub.amount_cents, sub.currency, usdCnyRate, cycle);
+    const diff = calendarDayDiff(today, nextRenewalDate(sub.billing_day, now, cycle, sub.billing_month));
     if (diff >= 0 && diff <= 6) {
       upcomingCents += cnyCents;
       upcomingCount += 1;
     }
   }
 
-  return { monthlyCents, annualCents: monthlyCents * 12, upcomingCents, upcomingCount, activeCount, hasActiveUsd };
+  return {
+    monthlyCents,
+    annualCents: monthlyCents * 12,
+    upcomingCents,
+    upcomingCount,
+    activeCount,
+    hasActiveUsd,
+  };
 }
 
 export function mergeSubsetOrder(allGroupIds: number[], visibleIds: number[], reorderedVisibleIds: number[]): number[] {
   const visible = new Set(visibleIds);
   let index = 0;
-  return allGroupIds.map((id) => visible.has(id) ? reorderedVisibleIds[index++] : id);
+  return allGroupIds.map((id) => (visible.has(id) ? reorderedVisibleIds[index++] : id));
 }
 
 export function buildSubscriptionSections(
@@ -110,7 +196,13 @@ export function buildSubscriptionSections(
       allIds: groupSubs.map((sub) => sub.id),
       activeCount: groupSubs.filter((sub) => sub.status === 'active').length,
       totalCount: groupSubs.length,
-      monthlyCents: groupSubs.reduce((sum, sub) => (sub.status === 'active' ? sum + toCnyCents(sub.amount_cents, sub.currency, usdCnyRate) : sum), 0),
+      monthlyCents: groupSubs.reduce(
+        (sum, sub) =>
+          sub.status === 'active'
+            ? sum + toMonthlyEquivalentCents(sub.amount_cents, sub.currency, usdCnyRate, sub.billing_cycle ?? 'monthly')
+            : sum,
+        0
+      ),
     });
   };
 

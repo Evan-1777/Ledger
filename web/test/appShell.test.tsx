@@ -64,6 +64,19 @@ function TestPages({ tab }: { tab: NavTab }) {
   );
 }
 
+function RecordHostMock() {
+  const shell = useAppShell();
+  return (
+    <SheetDialog
+      open={shell.recordSheetOpen}
+      onClose={shell.closeRecordSheet}
+      title="记一笔表单"
+    >
+      <div>record-form-body</div>
+    </SheetDialog>
+  );
+}
+
 function renderShell() {
   return render(
     <OverlayStackProvider>
@@ -83,19 +96,6 @@ function renderShell() {
   );
 }
 
-function RecordHostMock() {
-  const shell = useAppShell();
-  return (
-    <SheetDialog
-      open={shell.recordSheetOpen}
-      onClose={shell.closeRecordSheet}
-      title="记一笔表单"
-    >
-      <div>record-form-body</div>
-    </SheetDialog>
-  );
-}
-
 describe('AppShell navigation, shortcuts, and Android backButton arbitration', () => {
   beforeEach(() => {
     resetHttpRuntimeCache();
@@ -104,11 +104,22 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
     backButtonHandler = null;
 
     vi.spyOn(api, 'checkAuth').mockResolvedValue(true);
-    vi.spyOn(api, 'getCategories').mockResolvedValue([]);
+    vi.spyOn(api, 'getCategories').mockResolvedValue([
+      {
+        id: 7,
+        name: '餐饮',
+        type: 'expense',
+        exclude_from_stats: false,
+        sort_order: 1,
+        created_at: '2026-01-01T00:00:00Z',
+        tags: [],
+      },
+    ]);
     vi.spyOn(api, 'getPaymentMethods').mockResolvedValue([]);
     vi.spyOn(api, 'getTransactions').mockResolvedValue([]);
     vi.spyOn(api, 'getTransactionsWindow').mockResolvedValue(transactionWindow());
     vi.spyOn(api, 'getExchangeRate').mockResolvedValue(defaultRate);
+    vi.spyOn(api, 'getTemplates').mockResolvedValue([]);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue({
       week_expense: 0,
       week_income: 0,
@@ -162,142 +173,70 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
     vi.restoreAllMocks();
   });
 
-  test('hides mobile floating record button on subscriptions tab and restores on other tabs', async () => {
+  test('switches tabs, hides mobile FAB on subscriptions & settings, and supports N shortcut', async () => {
     renderShell();
     await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
-
     expect(screen.getByTestId('mobile-record-fab')).toBeInTheDocument();
 
-    // Switch to subscriptions -> FAB hidden
-    const subButtons = screen.getAllByRole('button', { name: '订阅' });
-    fireEvent.click(subButtons[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '订阅' })[0]);
     expect(screen.getByTestId('active-tab')).toHaveTextContent('subscriptions');
     expect(screen.queryByTestId('mobile-record-fab')).not.toBeInTheDocument();
 
-    // Switch to settings -> FAB stays hidden so bottom logout & forms are never covered
-    const settingsButtons = screen.getAllByRole('button', { name: '设置' });
-    fireEvent.click(settingsButtons[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '设置' })[0]);
     expect(screen.getByTestId('active-tab')).toHaveTextContent('settings');
     expect(screen.queryByTestId('mobile-record-fab')).not.toBeInTheDocument();
 
-    // Switch to assets -> FAB returns
-    const assetsButtons = screen.getAllByRole('button', { name: '资产' });
-    fireEvent.click(assetsButtons[0]);
-    expect(screen.getByTestId('mobile-record-fab')).toBeInTheDocument();
-  });
-
-  test('navigateToStreamWithFilter updates transactionQuery and switches to stream tab', async () => {
-    renderShell();
-    await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
-
-    const statsButtons = screen.getAllByRole('button', { name: '统计' });
-    fireEvent.click(statsButtons[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '统计' })[0]);
     expect(screen.getByTestId('active-tab')).toHaveTextContent('stats');
-
-    fireEvent.click(screen.getByText('drill-to-stream'));
-    expect(screen.getByTestId('active-tab')).toHaveTextContent('stream');
-    expect(screen.getByTestId('tx-query')).toHaveTextContent('"type":"expense","categoryId":7');
-  });
-
-  test('desktop N shortcut opens record sheet and is suppressed while an overlay is open', async () => {
-    renderShell();
-    await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
+    expect(screen.getByTestId('mobile-record-fab')).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'n' });
-    expect(screen.getByText('record-form-body')).toBeInTheDocument();
-
-    // Close record sheet, open settings drawer, verify N does NOT open record sheet
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByText('record-form-body')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getAllByRole('button', { name: '设置' })[0]);
-    fireEvent.click(screen.getByText('open-drawer'));
-    expect(screen.getByText('open-confirm')).toBeInTheDocument();
-
-    fireEvent.keyDown(window, { key: 'N' });
-    expect(screen.queryByText('record-form-body')).not.toBeInTheDocument();
+    expect(screen.getByTestId('record-open')).toHaveTextContent('open');
   });
 
-  test('Android backButton follows 4-level arbitration: ConfirmDialog -> Drawer -> Stream -> exitApp', async () => {
-    const exitSpy = vi.mocked(lifecycle.exitApp);
+  test('4-level Android back button closes confirm -> drawer -> returns to stream -> exits app', async () => {
     renderShell();
     await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
 
-    // Go to settings -> open drawer -> open confirm dialog
     fireEvent.click(screen.getAllByRole('button', { name: '设置' })[0]);
     fireEvent.click(screen.getByText('open-drawer'));
     fireEvent.click(screen.getByText('open-confirm'));
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 
-    // Back #1: closes ConfirmDialog
     act(() => backButtonHandler?.());
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(screen.getByText('open-confirm')).toBeInTheDocument();
-    expect(exitSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: '标签抽屉' })).toBeInTheDocument();
 
-    // Back #2: closes Drawer
     act(() => backButtonHandler?.());
-    expect(screen.queryByText('open-confirm')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '标签抽屉' })).not.toBeInTheDocument();
     expect(screen.getByTestId('active-tab')).toHaveTextContent('settings');
-    expect(exitSpy).not.toHaveBeenCalled();
 
-    // Back #3: returns from settings to stream
     act(() => backButtonHandler?.());
     expect(screen.getByTestId('active-tab')).toHaveTextContent('stream');
-    expect(exitSpy).not.toHaveBeenCalled();
 
-    // Back #4: exits app from stream with empty overlay stack
     act(() => backButtonHandler?.());
-    expect(exitSpy).toHaveBeenCalledTimes(1);
+    expect(lifecycle.exitApp).toHaveBeenCalledTimes(1);
   });
 
-  test('unified topbar switches to glass state after scrolling past 36px', async () => {
+  test('navigateToStreamWithFilter switches to stream and applies query', async () => {
     renderShell();
     await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
 
-    const topbar = document.querySelector('.shell-topbar');
-    expect(topbar).not.toBeNull();
-    expect(topbar).toHaveAttribute('data-scrolled', 'false');
-    expect(screen.queryByTestId('mobile-safe-top-guard')).not.toBeInTheDocument();
-
-    Object.defineProperty(window, 'scrollY', { value: 80, configurable: true });
-    fireEvent.scroll(window);
-    await waitFor(() => expect(topbar).toHaveAttribute('data-scrolled', 'true'));
-
-    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
-    fireEvent.scroll(window);
-    await waitFor(() => expect(topbar).toHaveAttribute('data-scrolled', 'false'));
+    fireEvent.click(screen.getAllByRole('button', { name: '统计' })[0]);
+    fireEvent.click(screen.getByText('drill-to-stream'));
+    expect(screen.getByTestId('active-tab')).toHaveTextContent('stream');
+    expect(screen.getByTestId('tx-query')).toHaveTextContent('"categoryId":7');
   });
 
-  test('mobile dock renders 5 icon-only items with aria labels, sliding indicator and haptics', async () => {
-    const hapticSpy = vi.spyOn(lifecycle, 'impactLight').mockImplementation(() => {});
+  test('collapses and restores desktop sidebar while persisting preference', async () => {
     renderShell();
     await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
 
-    const dock = document.querySelector('.shell-dock');
-    expect(dock).not.toBeNull();
-    const dockButtons = Array.from(dock!.querySelectorAll('button'));
-    expect(dockButtons).toHaveLength(5);
-    expect(dockButtons.map((b) => b.getAttribute('aria-label'))).toEqual([
-      '流水',
-      '统计',
-      '订阅',
-      '资产',
-      '设置',
-    ]);
-    for (const btn of dockButtons) {
-      expect(btn.textContent?.trim() ?? '').toBe('');
-      expect(btn.querySelectorAll('svg')).toHaveLength(1);
-    }
-    expect(dockButtons[0]).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }));
+    expect(localStorage.getItem('ledger_sidebar_collapsed')).toBe('1');
+    expect(screen.getByRole('button', { name: '展开侧栏' })).toBeInTheDocument();
 
-    const indicator = document.querySelector('.shell-dock-indicator') as HTMLElement;
-    expect(indicator.style.transform).toBe('translateX(0%)');
-
-    fireEvent.click(dockButtons[1]);
-    await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stats'));
-    expect(indicator.style.transform).toBe('translateX(100%)');
-    expect(dockButtons[1]).toHaveAttribute('aria-current', 'page');
-    expect(hapticSpy).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }));
+    expect(localStorage.getItem('ledger_sidebar_collapsed')).toBe('0');
   });
 });

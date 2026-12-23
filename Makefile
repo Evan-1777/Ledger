@@ -1,9 +1,4 @@
-.PHONY: all build build-web build-server cap-sync test dev-server dev-web clean app-format app-analyze app-test app-web app-dev
-
-FLUTTER ?= flutter
-DART ?= dart
-PUB_CACHE ?= $(CURDIR)/.pub-cache
-export PUB_CACHE
+.PHONY: all build build-web build-server cap-sync test dev-server dev-web clean
 
 all: build
 
@@ -38,22 +33,6 @@ dev-server:
 # Run Vite frontend dev server with HMR
 dev-web:
 	@cd web && npm run dev
-
-# Flutter client checks and web build
-app-format:
-	@cd app && $(DART) --suppress-analytics format --output=none --set-exit-if-changed lib test
-
-app-analyze:
-	@cd app && $(FLUTTER) pub get && $(FLUTTER) analyze
-
-app-test:
-	@cd app && $(FLUTTER) test
-
-app-web:
-	@cd app && $(FLUTTER) build web
-
-app-dev:
-	@cd app && $(FLUTTER) run -d web-server --web-port 5174
 
 # Clean generated build artifacts and restore fallback index
 clean:

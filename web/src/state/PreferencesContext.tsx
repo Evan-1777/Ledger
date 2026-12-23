@@ -56,7 +56,6 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
   const [assetsHidden, setAssetsHiddenState] = useState<boolean>(readSyncInitialAssetsHidden);
 
-  // Hydrate async preferences (e.g. Capacitor Preferences on Android)
   useEffect(() => {
     let active = true;
     void Promise.all([kvStorage.get(THEME_KEY), kvStorage.get(ASSETS_HIDDEN_KEY)]).then(
@@ -75,7 +74,6 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
     };
   }, []);
 
-  // Track OS color scheme changes
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -87,14 +85,17 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
 
-  // Apply theme to DOM, theme-color meta, and native status bar
+  // Sync .ui-design/ warm theme attributes, .dark class, theme-color, and Capacitor status bar
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = resolvedTheme;
+    root.dataset.theme = 'warm';
+    root.dataset.appearance = resolvedTheme;
+    root.classList.toggle('dark', resolvedTheme === 'dark');
     root.style.colorScheme = resolvedTheme;
-    root.style.backgroundColor = resolvedTheme === 'dark' ? '#0B0D14' : '#F8F6F2';
+    const bg = resolvedTheme === 'dark' ? '#1c1815' : '#f5f1ea';
+    root.style.backgroundColor = bg;
     const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute('content', resolvedTheme === 'dark' ? '#0B0D14' : '#F8F6F2');
+    meta?.setAttribute('content', bg);
     void lifecycle.syncStatusBar(resolvedTheme);
   }, [resolvedTheme]);
 

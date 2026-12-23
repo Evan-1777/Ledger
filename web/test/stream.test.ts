@@ -1,4 +1,4 @@
-import { test, describe } from 'vitest';
+import { test, describe, expect } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   getDayInfo,
@@ -7,6 +7,7 @@ import {
   buildMetaParts,
   formatAmount,
   isRefunded,
+  groupTransactionsByDay,
 } from '../src/pages/streamUtils.ts';
 
 test('formats earlier history using the local date and includes only a different year', () => {
@@ -187,5 +188,53 @@ describe('streamUtils - formatAmount', () => {
     const res = formatAmount(1234567.89, 'income');
     assert.strictEqual(res.amountStr, '1,234,567.89');
     assert.strictEqual(res.formattedText, '+¥1,234,567.89');
+  });
+});
+
+describe('partial refund helpers and net daily totals', () => {
+  test('computes partial refund net effective amount and subtracts it from day totals', () => {
+    const base = new Date(2026, 11, 20, 12, 0, 0);
+    const txs = [
+      {
+        id: 101,
+        type: 'expense' as const,
+        amount_cents: -10000,
+        amount: -100,
+        description: '部分退款订单',
+        payment_method_id: 1,
+        payment_method_name: '微信',
+        category_id: 1,
+        category_name: '餐饮',
+        tag_id: 1,
+        tag_name: '晚餐',
+        transacted_at: new Date(2026, 11, 20, 10, 0, 0).toISOString(),
+        created_at: new Date(2026, 11, 20, 10, 0, 0).toISOString(),
+        refunded_at: new Date(2026, 11, 20, 11, 0, 0).toISOString(),
+        refund_amount_cents: 3500,
+        refund_amount: 35,
+      },
+      {
+        id: 102,
+        type: 'expense' as const,
+        amount_cents: -5000,
+        amount: -50,
+        description: '全额退款订单',
+        payment_method_id: 1,
+        payment_method_name: '微信',
+        category_id: 1,
+        category_name: '餐饮',
+        tag_id: 1,
+        tag_name: '晚餐',
+        transacted_at: new Date(2026, 11, 20, 9, 0, 0).toISOString(),
+        created_at: new Date(2026, 11, 20, 9, 0, 0).toISOString(),
+        refunded_at: new Date(2026, 11, 20, 11, 0, 0).toISOString(),
+        refund_amount_cents: 5000,
+        refund_amount: 50,
+      },
+    ];
+    const groups = groupTransactionsByDay(txs, new Set(), base);
+    expect(groups).toHaveLength(1);
+    // 100 - 35 = 65; 50 - 50 = 0
+    expect(groups[0].expenseTotal).toBe(65);
   });
 });

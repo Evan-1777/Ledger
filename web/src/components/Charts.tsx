@@ -1,483 +1,299 @@
-import { useId, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { FC } from 'react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type { CategoryStat, MonthlyTrend } from '../lib/api';
-import { formatMoney, formatPercent } from '../lib/format.ts';
+import { formatMoney, formatPercent } from '../lib/format';
+import { trendLabel } from '../pages/statsUtils';
+import { donutColor } from '../lib/palette';
+import { ChevronRightIcon } from './Icons';
 
-const money = (v: number) => formatMoney(v, { sign: 'none', withCurrency: false });
-
-const EXPENSE_SCALE = [
-  'var(--chart-1)',
-  'var(--chart-2)',
-  'var(--chart-3)',
-  'var(--chart-4)',
-  'var(--chart-5)',
-  'var(--chart-6)',
-];
-
-const INCOME_SCALE = [
-  'var(--tone-income)',
-  'var(--chart-5)',
-  'var(--chart-1)',
-  'var(--chart-2)',
-  'var(--chart-3)',
-  'var(--chart-6)',
-];
-
-export const chartColor = (index: number, perspective: 'expense' | 'income' = 'expense'): string => {
-  const scale = perspective === 'income' ? INCOME_SCALE : EXPENSE_SCALE;
-  return scale[Math.abs(index) % scale.length];
-};
-
-export const donutColor = (index: number): string => chartColor(index, 'expense');
-
-/* ============================== DonutChart ============================== */
+export { donutColor };
 
 export interface DonutChartProps {
-  /** Primary items list (falls back to legacy `data` prop during Phase 3 transition) */
-  items?: CategoryStat[];
-  data?: CategoryStat[];
-  title?: string;
-  emptyLabel?: string;
-  total?: number;
-  perspective?: 'expense' | 'income';
-  selectedCategoryId?: number | null;
-  onSelectCategory?: (id: number | null) => void;
-  onViewStream?: (category: CategoryStat) => void;
-  ariaLabel?: string;
+  data: CategoryStat[];
+  total: number;
+  mode?: 'expense' | 'income';
+  onSelectCategory?: (categoryId: number, tagId?: number) => void;
 }
 
 export const DonutChart: FC<DonutChartProps> = ({
-  items,
   data,
-  title,
-  emptyLabel = '暂无分类统计',
-  total: totalOverride,
-  perspective = 'expense',
-  selectedCategoryId,
+  total,
+  mode = 'expense',
   onSelectCategory,
-  onViewStream,
-  ariaLabel,
 }) => {
-  const list = items ?? data ?? [];
-  const [internalSelectedId, setInternalSelectedId] = useState<number | null>(null);
-  const activeId = selectedCategoryId !== undefined ? selectedCategoryId : internalSelectedId;
+  const [selectedId, setSelectedId] = useState<number | null>(null);
 
-  const setActiveId = (nextId: number | null) => {
-    if (onSelectCategory) {
-      onSelectCategory(nextId);
-    }
-    if (selectedCategoryId === undefined) {
-      setInternalSelectedId(nextId);
-    }
-  };
+  const selectedCategory = useMemo(
+    () => data.find((c) => c.id === selectedId) ?? null,
+    [data, selectedId]
+  );
 
-  const selected = activeId !== null ? list.find((d) => d.id === activeId) ?? null : null;
-  const computedTotal =
-    totalOverride !== undefined
-      ? totalOverride
-      : list.reduce((sum, item) => sum + (Number.isFinite(item.amount) ? Math.max(0, item.amount) : 0), 0);
-  const safeTotal = Number.isFinite(computedTotal) && computedTotal > 0 ? computedTotal : 0;
-
-  const R = 56;
-  const CIRC = 2 * Math.PI * R;
-
-  let offset = 0;
-  const segments =
-    safeTotal > 0
-      ? list
-          .filter((item) => Number.isFinite(item.amount) && item.amount > 0)
-          .map((item, idx) => {
-            const ratio = Math.min(1, item.amount / safeTotal);
-            const len = ratio * CIRC;
-            const inset = ratio === 1 ? 0 : Math.min(6.5, len / 2);
-            const dash = Math.max(0, len - 2 * inset);
-            const seg = {
-              item,
-              color: chartColor(idx, perspective),
-              dasharray: `${dash.toFixed(3)} ${(CIRC - dash).toFixed(3)}`,
-              dashoffset: -(offset + inset),
-            };
-            offset += len;
-            return seg;
-          })
-      : [];
-
-  const centerTitle = selected
-    ? selected.name
-    : title ?? (perspective === 'income' ? '收入合计' : '支出合计');
-  const centerValue = money(selected ? selected.amount : safeTotal);
-  const centerFontSize =
-    centerValue.length >= 13 ? 11.5 : centerValue.length >= 10 ? 13.5 : 16.5;
-
-  const toggleCategory = (id: number) => {
-    setActiveId(activeId === id ? null : id);
-  };
-
-  if (list.length === 0) {
+  if (!data || data.length === 0 || total <= 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-8 text-center">
-        <svg
-          width={120}
-          height={120}
-          viewBox="0 0 148 148"
-          role="img"
-          aria-label={ariaLabel ?? emptyLabel}
-        >
-          <circle
-            cx="74"
-            cy="74"
-            r={R}
-            fill="none"
-            stroke="var(--bg-fill)"
-            strokeWidth="11"
-          />
-          <text
-            x="74"
-            y="78"
-            textAnchor="middle"
-            fontSize="13"
-            fontWeight="600"
-            fill="var(--label-tertiary)"
-          >
-            0.00
-          </text>
-        </svg>
-        <p className="m-0 mt-2 text-[13px] text-[var(--label-secondary)]">{emptyLabel}</p>
+      <div className="flex h-[220px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
+        当前区间暂无{mode === 'income' ? '收入' : '支出'}构成
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-3.5">
-      <div className="flex items-center gap-3 flex-wrap">
-        <svg
-          width={136}
-          height={136}
-          viewBox="0 0 148 148"
-          role="img"
-          aria-label={ariaLabel ?? (perspective === 'income' ? '收入构成环形图' : '支出构成环形图')}
-          className="flex-shrink-0 mx-auto sm:mx-0"
-        >
-          <g transform="rotate(-90 74 74)" fill="none" strokeWidth="11" strokeLinecap="round">
-            <circle cx="74" cy="74" r={R} stroke="var(--bg-fill)" />
-            {segments.map((seg) => {
-              const dimmed = selected !== null && selected.id !== seg.item.id;
-              return (
-                <circle
-                  key={seg.item.id}
-                  cx="74"
-                  cy="74"
-                  r={R}
-                  stroke={seg.color}
-                  strokeDasharray={seg.dasharray}
-                  strokeDashoffset={seg.dashoffset}
-                  opacity={dimmed ? 0.3 : 1}
-                  className="cursor-pointer transition-opacity duration-150"
-                  onClick={() => toggleCategory(seg.item.id)}
-                />
-              );
-            })}
-          </g>
-          <text
-            x="74"
-            y="67"
-            textAnchor="middle"
-            fontSize="11"
-            fill="var(--label-secondary)"
-          >
-            {centerTitle.length > 7 ? `${centerTitle.slice(0, 7)}…` : centerTitle}
-          </text>
-          <text
-            x="74"
-            y="88"
-            textAnchor="middle"
-            fontSize={centerFontSize}
-            fontWeight="700"
-            fill="var(--label-primary)"
-            style={{ fontVariantNumeric: 'tabular-nums' }}
-          >
-            {centerValue}
-          </text>
-        </svg>
-
-        {/* Interactive Legend */}
-        <div className="min-w-0 basis-[190px] grow flex flex-col gap-0.5">
-          {list.map((d, i) => {
-            const pressed = selected?.id === d.id;
-            return (
-              <button
-                key={d.id}
-                type="button"
-                aria-pressed={pressed}
-                onClick={() => toggleCategory(d.id)}
-                className={`flex items-center gap-2 px-2 py-2 rounded-xl text-left cursor-pointer transition-colors duration-150 ${
-                  pressed
-                    ? 'bg-[var(--accent-soft)]'
-                    : 'hover:bg-[var(--bg-fill)]'
-                }`}
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-1 items-center gap-5 min-[600px]:grid-cols-[190px_minmax(0,1fr)]">
+        <div className="relative mx-auto h-[184px] w-[184px] shrink-0">
+          <ResponsiveContainer width="100%" height="100%" minWidth={160} minHeight={160}>
+            <PieChart>
+              <Pie
+                data={data}
+                dataKey="amount"
+                nameKey="name"
+                cx="50%"
+                cy="50%"
+                innerRadius={58}
+                outerRadius={82}
+                paddingAngle={2}
+                stroke="none"
+                isAnimationActive={false}
+                onClick={(entry) => {
+                  const id = (entry as unknown as CategoryStat)?.id;
+                  if (typeof id === 'number') {
+                    setSelectedId((prev) => (prev === id ? null : id));
+                  }
+                }}
               >
-                <span
-                  aria-hidden="true"
-                  className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                  style={{ background: chartColor(i, perspective) }}
-                />
-                <span className="min-w-0 flex-1 break-words text-[13.5px] font-medium text-[var(--label-primary)]">
-                  {d.name}
-                </span>
-                <span className="tabular-nums text-[13.5px] font-semibold text-[var(--label-primary)]">
-                  {money(d.amount)}
-                </span>
-                <span className="tabular-nums text-[12px] text-[var(--label-secondary)] min-w-[38px] text-right shrink-0">
-                  {formatPercent(d.percentage)}
-                </span>
-              </button>
-            );
-          })}
+                {data.map((entry, idx) => {
+                  const dimmed = selectedId !== null && selectedId !== entry.id;
+                  return (
+                    <Cell
+                      key={entry.id}
+                      fill={donutColor(idx, mode)}
+                      fillOpacity={dimmed ? 0.28 : 1}
+                      style={{ cursor: 'pointer' }}
+                    />
+                  );
+                })}
+              </Pie>
+            </PieChart>
+          </ResponsiveContainer>
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+            <span className="max-w-[96px] truncate text-[11px] text-[var(--ui-text-muted)]">
+              {selectedCategory ? selectedCategory.name : mode === 'income' ? '总收入' : '总支出'}
+            </span>
+            <span className="num mt-0.5 text-[15px] font-semibold text-[var(--ui-text-primary)]">
+              {formatMoney(selectedCategory ? selectedCategory.amount : total, {
+                sign: 'none',
+                withCurrency: false,
+              })}
+            </span>
+            {selectedCategory ? (
+              <span className="num text-[11px] text-[var(--ui-text-muted)]">
+                {formatPercent(selectedCategory.percentage)}
+              </span>
+            ) : null}
+          </div>
         </div>
-      </div>
 
-      {/* In-place tag drill-down */}
-      {selected && (
-        <div className="p-3.5 rounded-[16px] bg-[var(--bg-panel)] animate-fade-in">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[13.5px] font-semibold text-[var(--label-primary)] truncate">
-                {selected.name} · 细分标签
-              </span>
-              <span className="tabular-nums text-[12.5px] text-[var(--label-secondary)]">
-                {money(selected.amount)}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {onViewStream && (
+        <ul className="flex min-w-0 flex-col gap-1">
+          {data.map((cat, idx) => {
+            const active = selectedId === cat.id;
+            return (
+              <li key={cat.id}>
                 <button
                   type="button"
-                  onClick={() => onViewStream(selected)}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] text-[12px] font-semibold cursor-pointer hover:brightness-95 transition"
+                  onClick={() => setSelectedId((prev) => (prev === cat.id ? null : cat.id))}
+                  className={`flex w-full items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--ui-accent-soft)]'
+                      : 'hover:bg-[var(--ui-surface-interactive-hover)]'
+                  }`}
                 >
-                  查看流水
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: donutColor(idx, mode) }}
+                    />
+                    <span className="truncate text-[13px] font-medium text-[var(--ui-text-primary)]">
+                      {cat.name}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <span className="num text-[13px] font-medium text-[var(--ui-text-primary)]">
+                      {formatMoney(cat.amount, { sign: 'none', withCurrency: false })}
+                    </span>
+                    <span className="num w-[46px] text-right text-[12px] text-[var(--ui-text-muted)]">
+                      {formatPercent(cat.percentage)}
+                    </span>
+                  </div>
                 </button>
-              )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      {selectedCategory ? (
+        <div className="rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-3.5">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[12px] font-semibold text-[var(--ui-text-primary)]">
+              {selectedCategory.name} · 细分标签
+            </span>
+            {onSelectCategory ? (
               <button
                 type="button"
-                onClick={() => setActiveId(null)}
-                className="px-2.5 py-1 rounded-lg bg-[var(--bg-fill)] text-[var(--label-secondary)] text-[12px] font-semibold cursor-pointer hover:text-[var(--label-primary)] transition"
+                onClick={() => onSelectCategory(selectedCategory.id)}
+                className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[var(--ui-accent-text)] hover:underline cursor-pointer"
               >
-                返回全部
+                查看流水
+                <ChevronRightIcon size={13} />
               </button>
-            </div>
+            ) : null}
           </div>
-
-          {selected.tags.length === 0 ? (
-            <p className="m-0 mt-2.5 text-[12.5px] text-[var(--label-tertiary)]">
-              该分类下暂无细分标签记录
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5 mt-2.5">
-              {selected.tags.map((tg) => (
-                <span
-                  key={tg.id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--bg-fill)] text-[12.5px]"
-                >
-                  <span className="font-medium text-[var(--label-primary)]">{tg.name}</span>
-                  <span className="tabular-nums text-[var(--label-secondary)]">{money(tg.amount)}</span>
-                  <span className="tabular-nums text-[11.5px] text-[var(--label-tertiary)]">
-                    {formatPercent(tg.percentage)}
+          <div className="flex flex-col gap-1.5">
+            {selectedCategory.tags.map((tag) => (
+              <div
+                key={tag.id}
+                className="flex items-center justify-between gap-2 rounded-[6px] px-2 py-1 text-[13px] hover:bg-[var(--ui-surface-interactive-hover)]"
+              >
+                {onSelectCategory ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectCategory(selectedCategory.id, tag.id)}
+                    className="min-w-0 flex-1 truncate text-left text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] cursor-pointer"
+                  >
+                    {tag.name}
+                  </button>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate text-[var(--ui-text-secondary)]">
+                    {tag.name}
                   </span>
-                </span>
-              ))}
-            </div>
-          )}
+                )}
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <span className="num font-medium text-[var(--ui-text-primary)]">
+                    {formatMoney(tag.amount, { sign: 'none', withCurrency: false })}
+                  </span>
+                  <span className="num w-[44px] text-right text-[12px] text-[var(--ui-text-muted)]">
+                    {formatPercent(tag.percentage)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 };
 
-/* ============================== TrendChart ============================== */
-
 export interface TrendChartProps {
   data: MonthlyTrend[];
-  ariaLabel?: string;
 }
 
-export const TrendChart: FC<TrendChartProps> = ({ data, ariaLabel = '近六个月收支趋势' }) => {
-  const trendGradId = useId();
-  const [activeIdx, setActiveIdx] = useState<number | null>(null);
+export const TrendChart: FC<TrendChartProps> = ({ data }) => {
+  const chartData = useMemo(
+    () =>
+      data.map((item) => ({
+        ...item,
+        label: trendLabel(item.month),
+      })),
+    [data]
+  );
 
-  const W = 360;
-  const H = 172;
-  const LEFT = 36;
-  const RIGHT = W - 18;
-  const TOP = 26;
-  const BOTTOM = 128;
-
-  if (data.length === 0) {
+  if (!data || data.length === 0) {
     return (
-      <div className="py-8 text-center text-[13px] text-[var(--label-secondary)]">
-        暂无月度趋势数据
+      <div className="flex h-[220px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
+        暂无趋势数据
       </div>
     );
   }
 
-  const peak = Math.max(
-    ...data.map((t) => Math.max(Number.isFinite(t.expense) ? t.expense : 0, Number.isFinite(t.income) ? t.income : 0)),
-    1
-  );
-  const target = Math.max(2000, peak / 4);
-  const magnitude = 10 ** Math.floor(Math.log10(target));
-  const tickStep = ([2, 5, 10].find((n) => n * magnitude >= target) ?? 10) * magnitude;
-  const tickCount = Math.ceil(peak / tickStep);
-  const maxY = Math.max(2, tickCount) * tickStep;
-  const ticks = Array.from({ length: maxY / tickStep + 1 }, (_, i) => i * tickStep);
-  const step = data.length > 1 ? (RIGHT - LEFT) / (data.length - 1) : 0;
-  const xAt = (i: number) => (data.length > 1 ? LEFT + i * step : W / 2);
-  const yAt = (v: number) => {
-    const safe = Number.isFinite(v) && v > 0 ? v : 0;
-    return Number((BOTTOM - (safe / maxY) * (BOTTOM - TOP)).toFixed(2));
-  };
-
-  const linePath = (pick: (t: MonthlyTrend) => number) =>
-    data.map((t, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(2)} ${yAt(pick(t))}`).join(' ');
-
-  const incomeAreaPath =
-    data.length > 1
-      ? `${linePath((t) => t.income)} L${xAt(data.length - 1).toFixed(2)} ${BOTTOM} L${xAt(0).toFixed(2)} ${BOTTOM} Z`
-      : '';
-
-  const focusIdx = activeIdx !== null && activeIdx < data.length ? activeIdx : data.length - 1;
-  const focusPoint = data[focusIdx];
-
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-1 text-[12px] text-[var(--label-secondary)]">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--tone-expense)]" />
-            支出
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--tone-income)]" />
-            收入
-          </span>
-        </div>
-        {focusPoint && (
-          <div className="tabular-nums flex items-center gap-2.5 text-[12px]">
-            <span className="font-medium text-[var(--label-primary)]">{focusPoint.month}</span>
-            <span className="text-[var(--tone-expense)]">支 {money(focusPoint.expense)}</span>
-            <span className="text-[var(--tone-income)]">收 {money(focusPoint.income)}</span>
-          </div>
-        )}
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-end gap-4 text-[12px] text-[var(--ui-text-muted)]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--fin-expense)' }} />
+          支出
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--fin-income)' }} />
+          收入
+        </span>
       </div>
 
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-auto"
-        role="img"
-        aria-label={ariaLabel}
-        onMouseLeave={() => setActiveIdx(null)}
-      >
-        <defs>
-          <linearGradient id={trendGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="var(--tone-income)" stopOpacity="0.11" />
-            <stop offset="100%" stopColor="var(--tone-income)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-
-        {ticks.map((tick) => (
-          <g key={tick}>
-            <line x1={LEFT} y1={yAt(tick)} x2={RIGHT} y2={yAt(tick)} stroke="currentColor" opacity=".055" />
-            <text x={LEFT - 7} y={yAt(tick) + 3} textAnchor="end" fontSize="10" fill="var(--label-secondary)">
-              {tick ? `${tick / 1000}k` : '0'}
-            </text>
-          </g>
-        ))}
-
-        {data.length > 1 && <path d={incomeAreaPath} fill={`url(#${trendGradId})`} />}
-        {data.length > 1 && (
-          <path
-            d={linePath((t) => t.expense)}
-            fill="none"
-            stroke="var(--tone-expense)"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-        {data.length > 1 && (
-          <path
-            d={linePath((t) => t.income)}
-            fill="none"
-            stroke="var(--tone-income)"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-
-        {data.map((t, i) => {
-          const x = xAt(i);
-          const isFocused = i === focusIdx;
-          const monthNum = t.month.includes('-') ? t.month.split('-')[1] : t.month;
-          return (
-            <g
-              key={t.month}
-              className="cursor-pointer"
-              tabIndex={0}
-              onFocus={() => setActiveIdx(i)}
-              onMouseEnter={() => setActiveIdx(i)}
-              onClick={() => setActiveIdx(i)}
-            >
-              <rect
-                x={Math.max(0, x - 24)}
-                y={TOP - 10}
-                width={48}
-                height={BOTTOM - TOP + 34}
-                fill="transparent"
-              />
-              {isFocused && (
-                <line
-                  x1={x}
-                  y1={TOP}
-                  x2={x}
-                  y2={BOTTOM}
-                  stroke="var(--separator)"
-                  strokeWidth="1"
-                  strokeDasharray="3 3"
-                />
-              )}
-              {isFocused && <>
-              <circle
-                cx={x}
-                cy={yAt(t.expense)}
-                r={4.5}
-                fill="var(--bg-panel)"
-                stroke="var(--tone-expense)"
-                strokeWidth="2"
-              />
-              <circle
-                cx={x}
-                cy={yAt(t.income)}
-                r={4.5}
-                fill="var(--bg-panel)"
-                stroke="var(--tone-income)"
-                strokeWidth="2"
-              />
-              </>}
-              <text
-                x={x}
-                y={148}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight={isFocused ? '600' : '400'}
-                fill={isFocused ? 'var(--label-primary)' : 'var(--label-secondary)'}
-              >
-                {Number(monthNum)}月
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+      <div className="h-[216px] w-full">
+        <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
+          <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--ui-border-subtle)" vertical={false} />
+            <XAxis
+              dataKey="label"
+              tick={{ fill: 'var(--ui-text-muted)', fontSize: 12 }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <YAxis
+              tick={{ fill: 'var(--ui-text-muted)', fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : String(v))}
+            />
+            <RechartsTooltip
+              content={({ active, payload, label }) => {
+                if (!active || !payload || payload.length === 0) return null;
+                const expense = Number(payload.find((p) => p.dataKey === 'expense')?.value ?? 0);
+                const income = Number(payload.find((p) => p.dataKey === 'income')?.value ?? 0);
+                return (
+                  <div className="warm-float rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
+                    <div className="mb-1 font-semibold text-[var(--ui-text-primary)]">{label}</div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-[var(--ui-text-muted)]">支出</span>
+                      <span className="num font-medium" style={{ color: 'var(--fin-expense)' }}>
+                        ¥{formatMoney(expense, { sign: 'none', withCurrency: false })}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-[var(--ui-text-muted)]">收入</span>
+                      <span className="num font-medium" style={{ color: 'var(--fin-income)' }}>
+                        ¥{formatMoney(income, { sign: 'none', withCurrency: false })}
+                      </span>
+                    </div>
+                  </div>
+                );
+              }}
+            />
+            <Area
+              type="monotone"
+              dataKey="income"
+              name="收入"
+              stroke="var(--fin-income)"
+              strokeWidth={2}
+              fill="var(--fin-income)"
+              fillOpacity={0.12}
+              isAnimationActive={false}
+            />
+            <Area
+              type="monotone"
+              dataKey="expense"
+              name="支出"
+              stroke="var(--fin-expense)"
+              strokeWidth={2}
+              fill="var(--fin-expense)"
+              fillOpacity={0.14}
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 };

@@ -17,26 +17,26 @@ import { usePreferences } from '../state/PreferencesContext';
 import type { ThemeMode } from '../state/PreferencesContext';
 import { useSession } from '../state/SessionContext';
 import { useOverlayStack } from './OverlayStack';
-import { Toast } from './Toast';
-import { ConfirmDialog } from './primitives';
+import { ToastViewport } from './Toast';
+import { Button, ConfirmDialog, IconButton } from './primitives';
 import {
   AssetsIcon,
-  BrandIcon,
-  LogOutIcon,
+  LogoutIcon,
   MonitorIcon,
   MoonIcon,
   PlusIcon,
   ServerIcon,
   SettingsIcon,
-  SidebarIcon,
+  SidebarCollapseIcon,
+  SidebarExpandIcon,
   StatsIcon,
   StreamIcon,
-  SubscriptionIcon,
+  SubscriptionsIcon,
   SunIcon,
 } from './Icons';
 
 export type NavTab = 'stream' | 'stats' | 'subscriptions' | 'assets' | 'settings';
-export type SettingsSection = 'categories' | 'channels' | 'connection';
+export type SettingsSection = 'categories' | 'channels' | 'templates' | 'connection';
 
 export interface RecordDraft {
   type: RecordType;
@@ -99,17 +99,17 @@ function isEditableElement(target: EventTarget | null): boolean {
 const NAV_ITEMS: ReadonlyArray<{
   key: NavTab;
   label: string;
-  renderIcon: (filled: boolean) => ReactNode;
+  renderIcon: (size: number) => ReactNode;
 }> = [
-  { key: 'stream', label: '流水', renderIcon: (f) => <StreamIcon size={21} filled={f} /> },
-  { key: 'stats', label: '统计', renderIcon: (f) => <StatsIcon size={21} filled={f} /> },
-  { key: 'subscriptions', label: '订阅', renderIcon: (f) => <SubscriptionIcon size={21} filled={f} /> },
-  { key: 'assets', label: '资产', renderIcon: (f) => <AssetsIcon size={21} filled={f} /> },
-  { key: 'settings', label: '设置', renderIcon: (f) => <SettingsIcon size={21} filled={f} /> },
+  { key: 'stream', label: '流水', renderIcon: (s) => <StreamIcon size={s} /> },
+  { key: 'stats', label: '统计', renderIcon: (s) => <StatsIcon size={s} /> },
+  { key: 'subscriptions', label: '订阅', renderIcon: (s) => <SubscriptionsIcon size={s} /> },
+  { key: 'assets', label: '资产', renderIcon: (s) => <AssetsIcon size={s} /> },
+  { key: 'settings', label: '设置', renderIcon: (s) => <SettingsIcon size={s} /> },
 ];
 
 const THEME_OPTIONS: ReadonlyArray<{ mode: ThemeMode; label: string; icon: ReactNode }> = [
-  { mode: 'system', label: '跟随系统', icon: <MonitorIcon size={15} /> },
+  { mode: 'system', label: '系统', icon: <MonitorIcon size={15} /> },
   { mode: 'light', label: '浅色', icon: <SunIcon size={15} /> },
   { mode: 'dark', label: '深色', icon: <MoonIcon size={15} /> },
 ];
@@ -130,7 +130,6 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('categories');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
 
   // Unified record sheet & draft state
   const [recordSheetOpen, setRecordSheetOpen] = useState(false);
@@ -142,21 +141,12 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const activeTabRef = useRef<NavTab>(activeTab);
   activeTabRef.current = activeTab;
 
-  // Topbar glass state follows window scroll > 36px (§3.3)
-  useEffect(() => {
-    const sync = () => setScrolled(window.scrollY > 36);
-    sync();
-    window.addEventListener('scroll', sync, { passive: true });
-    return () => window.removeEventListener('scroll', sync);
-  }, []);
-
   useEffect(() => {
     try {
       window.scrollTo(0, 0);
     } catch {
       // Ignore environments without scroll support
     }
-    setScrolled(false);
   }, [activeTab]);
 
   const toggleSidebar = useCallback(() => {
@@ -172,20 +162,22 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   }, []);
 
   const setActiveTab = useCallback((tab: NavTab) => {
-    if (tab === 'settings') {
-      setSettingsSection('categories');
+    if (tab !== activeTabRef.current) {
+      void lifecycle.impactLight();
     }
-    lifecycle.impactLight();
     setActiveTabState(tab);
+    if (tab !== 'settings') {
+      setSettingsSection('categories');
+      setReturnToRecord(false);
+    }
   }, []);
 
   const navigateToSettings = useCallback(
     (section: SettingsSection, opts?: { preserveDraft?: RecordDraft | null }) => {
-      if (opts?.preserveDraft !== undefined) {
+      if (opts?.preserveDraft) {
         setRecordDraft(opts.preserveDraft);
         setReturnToRecord(true);
         setRecordSheetOpen(false);
-        setEditingTransaction(null);
       }
       setSettingsSection(section);
       setActiveTabState('settings');
@@ -195,8 +187,10 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
 
   const navigateToStreamWithFilter = useCallback(
     (partialQuery: Partial<TransactionQuery>) => {
-      setTransactionQuery({ ...partialQuery });
+      setTransactionQuery({ type: 'all', ...partialQuery });
       setActiveTabState('stream');
+      setSettingsSection('categories');
+      setReturnToRecord(false);
     },
     [setTransactionQuery]
   );
@@ -204,26 +198,33 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const openNewRecord = useCallback((initialDraft?: Partial<RecordDraft>) => {
     setEditingTransaction(null);
     if (initialDraft) {
-      setRecordDraft((prev) => ({
-        type: initialDraft.type ?? prev?.type ?? 'expense',
-        amount: initialDraft.amount ?? prev?.amount ?? '',
-        fee: initialDraft.fee ?? prev?.fee ?? '',
-        feeExpanded: initialDraft.feeExpanded ?? prev?.feeExpanded ?? false,
-        description: initialDraft.description ?? prev?.description ?? '',
-        categoryId: initialDraft.categoryId ?? prev?.categoryId ?? null,
-        tagId: initialDraft.tagId ?? prev?.tagId ?? null,
-        paymentMethodId: initialDraft.paymentMethodId ?? prev?.paymentMethodId ?? null,
-        sourcePaymentMethodId:
-          initialDraft.sourcePaymentMethodId ?? prev?.sourcePaymentMethodId ?? null,
-        transactedAt: initialDraft.transactedAt ?? prev?.transactedAt ?? '',
-      }));
+      setRecordDraft({
+        type: initialDraft.type ?? 'expense',
+        amount: initialDraft.amount ?? '',
+        fee: initialDraft.fee ?? '',
+        feeExpanded: initialDraft.feeExpanded ?? false,
+        description: initialDraft.description ?? '',
+        categoryId: initialDraft.categoryId ?? null,
+        tagId: initialDraft.tagId ?? null,
+        paymentMethodId: initialDraft.paymentMethodId ?? null,
+        sourcePaymentMethodId: initialDraft.sourcePaymentMethodId ?? null,
+        transactedAt: initialDraft.transactedAt ?? '',
+      });
+    } else {
+      setRecordDraft(null);
     }
     setRecordSheetOpen(true);
   }, []);
 
   const openEditRecord = useCallback((tx: Transaction) => {
     setEditingTransaction(tx);
+    setRecordDraft(null);
     setRecordSheetOpen(true);
+  }, []);
+
+  const closeRecordSheet = useCallback(() => {
+    setRecordSheetOpen(false);
+    setEditingTransaction(null);
   }, []);
 
   const saveRecordDraft = useCallback((draft: RecordDraft | null) => {
@@ -235,26 +236,13 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     setReturnToRecord(false);
   }, []);
 
-  const closeRecordSheet = useCallback(() => {
-    clearRecordDraft();
-    setRecordSheetOpen(false);
-    setEditingTransaction(null);
-  }, [clearRecordDraft]);
-
-  useEffect(() => {
-    if (activeTab === 'subscriptions' || activeTab === 'settings') void refreshExchangeRate();
-  }, [activeTab, refreshExchangeRate]);
-
   const resumeRecordFromSettings = useCallback(() => {
     setReturnToRecord(false);
     setEditingTransaction(null);
     setRecordSheetOpen(true);
   }, []);
 
-  // Bind native/web keyboard inset CSS variable
-  useEffect(() => lifecycle.bindKeyboardInset(), []);
-
-  // Desktop global keyboard shortcuts: 'N' (new record), '/' (focus stream search)
+  // Desktop keyboard shortcuts: N = new record, / = focus stream search
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -265,9 +253,10 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
         e.preventDefault();
         openNewRecord();
       } else if (e.key === '/' && activeTabRef.current === 'stream') {
-        if (streamSearchInputRef.current) {
+        const input = streamSearchInputRef.current;
+        if (input) {
           e.preventDefault();
-          streamSearchInputRef.current.focus();
+          input.focus();
         }
       }
     };
@@ -275,23 +264,26 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [overlayStack, openNewRecord]);
 
-  // Android hardware backButton 4-level arbitration:
-  // 1. OverlayStack top (ConfirmDialog -> Drawer -> Sheet; locked stays blocked)
-  // 2. Non-stream tab -> switch back to 'stream'
-  // 3. Stream tab -> exitApp()
+  // Capacitor Android lifecycle: keyboard inset, foreground refresh, 4-level back arbitration
   useEffect(() => {
-    return lifecycle.onBackButton(() => {
-      if (overlayStack?.hasOpenOverlay()) {
-        overlayStack.dismissTop();
-        return;
-      }
+    const unbindKeyboard = lifecycle.bindKeyboardInset();
+    const unsubResume = lifecycle.onForegroundResume(() => {
+      void refreshExchangeRate();
+    });
+    const unsubBack = lifecycle.onBackButton(() => {
+      if (overlayStack?.dismissTop()) return;
       if (activeTabRef.current !== 'stream') {
-        setActiveTabState('stream');
+        setActiveTab('stream');
         return;
       }
       lifecycle.exitApp();
     });
-  }, [overlayStack]);
+    return () => {
+      unbindKeyboard();
+      unsubResume();
+      unsubBack();
+    };
+  }, [overlayStack, setActiveTab, refreshExchangeRate]);
 
   const contextValue = useMemo<AppShellContextValue>(
     () => ({
@@ -331,266 +323,274 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     ]
   );
 
-  const serverHost = useMemo(() => {
-    if (!serverUrl) return null;
-    try {
-      return new URL(serverUrl).host;
-    } catch {
-      return serverUrl;
-    }
-  }, [serverUrl]);
-
   const showMobileFab = activeTab !== 'subscriptions' && activeTab !== 'settings';
-  const activeNav = NAV_ITEMS.find((item) => item.key === activeTab) ?? NAV_ITEMS[0];
-  const activeIndex = NAV_ITEMS.findIndex((item) => item.key === activeTab);
+  const activeNavLabel = NAV_ITEMS.find((i) => i.key === activeTab)?.label ?? '流水';
 
   return (
     <AppShellContext.Provider value={contextValue}>
-      <div className="min-h-dvh flex bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
-        {/* Desktop Floating Liquid Glass Sidebar (>=1024px, §4.6) */}
+      <div className="flex min-h-[100dvh] w-full bg-[var(--ui-surface-canvas)] text-[var(--ui-text-primary)]">
+        {/* Expanded+ Collapsible Desktop Sidebar (>= 840px per .ui-design spec/02-layout) */}
         <aside
           aria-label="主导航"
-          className="hidden lg:flex flex-shrink-0 sticky top-0 h-dvh p-3 z-[30]"
+          style={{ width: sidebarCollapsed ? 68 : 232 }}
+          className="hidden min-[840px]:sticky min-[840px]:top-0 min-[840px]:flex min-[840px]:h-[100dvh] min-[840px]:shrink-0 min-[840px]:flex-col border-r border-[var(--ui-border-subtle)] bg-[var(--ui-surface-panel)] transition-[width] duration-200 ease-out"
         >
-          <div
-            className={`liquid-glass flex flex-col h-full rounded-[22px] p-[10px] transition-[width] duration-[190ms] ease-[var(--ease-apple)] ${
-              sidebarCollapsed ? 'w-[82px]' : 'w-[242px]'
-            }`}
-          >
-            {/* Brand & collapse toggle */}
-            <div
-              className={`flex items-center px-2 pt-2 pb-3 ${
-                sidebarCollapsed ? 'justify-center' : 'justify-between'
-              }`}
+          {/* Brand + collapse toggle */}
+          <div className="flex h-14 items-center justify-between px-3.5">
+            {!sidebarCollapsed ? (
+              <div className="flex min-w-0 items-center gap-2.5 pl-1">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ui-accent-solid)] text-[13px] font-bold text-[var(--ui-accent-contrast)]">
+                  L
+                </span>
+                <span className="truncate text-[15px] font-semibold tracking-[-0.015em] text-[var(--ui-text-primary)]">
+                  Ledger
+                </span>
+              </div>
+            ) : null}
+            <IconButton
+              label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+              size={34}
+              onClick={toggleSidebar}
+              className={sidebarCollapsed ? 'mx-auto' : ''}
             >
-              {!sidebarCollapsed && (
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <BrandIcon size={26} />
-                  <span className="text-[17px] font-bold tracking-[-0.02em] text-[var(--fg-primary)] truncate">
-                    Ledger
-                  </span>
-                </div>
-              )}
-              <button
-                type="button"
-                aria-label={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}
-                onClick={toggleSidebar}
-                className="w-10 h-10 rounded-[10px] inline-flex items-center justify-center text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-fill)] transition-colors cursor-pointer"
-              >
-                <SidebarIcon size={18} />
-              </button>
-            </div>
-
-            {/* 5 Primary Navigation Items */}
-            <nav className="flex-1 flex flex-col gap-1 overflow-y-auto py-1">
-              {NAV_ITEMS.map((item) => {
-                const active = activeTab === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    aria-label={sidebarCollapsed ? item.label : undefined}
-                    title={sidebarCollapsed ? item.label : undefined}
-                    onClick={() => setActiveTab(item.key)}
-                    className={`flex items-center gap-3 h-[44px] rounded-[12px] text-[14.5px] transition-colors duration-[140ms] cursor-pointer ${
-                      sidebarCollapsed ? 'justify-center px-0' : 'px-3'
-                    } ${
-                      active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold'
-                        : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-fill)] font-medium'
-                    }`}
-                  >
-                    <span className="flex shrink-0">{item.renderIcon(active)}</span>
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Bottom utilities: 3-state theme + native server indicator + logout */}
-            <div className="pt-2 border-t border-[var(--separator)] flex flex-wrap items-center justify-center gap-2">
-              {!sidebarCollapsed ? (
-                <>
-                  <div
-                    role="group"
-                    aria-label="外观主题"
-                    className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-[var(--bg-fill)] flex-1 min-w-[100px]"
-                  >
-                    {THEME_OPTIONS.map((opt) => {
-                      const selected = themeMode === opt.mode;
-                      return (
-                        <button
-                          key={opt.mode}
-                          type="button"
-                          aria-label={opt.label}
-                          aria-pressed={selected}
-                          title={opt.label}
-                          onClick={() => setThemeMode(opt.mode)}
-                          className={`h-8 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
-                            selected
-                              ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[var(--shadow-card)]'
-                              : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                          }`}
-                        >
-                          {opt.icon}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="退出登录"
-                    title="退出登录"
-                    onClick={() => setLogoutConfirmOpen(true)}
-                    className="w-9 h-9 rounded-[10px] inline-flex items-center justify-center text-[var(--fg-secondary)] hover:text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)] transition-colors cursor-pointer"
-                  >
-                    <LogOutIcon size={17} />
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  aria-label="切换外观主题"
-                  onClick={() => {
-                    const order: ThemeMode[] = ['system', 'light', 'dark'];
-                    const next = order[(order.indexOf(themeMode) + 1) % order.length];
-                    setThemeMode(next);
-                  }}
-                  className="w-10 h-10 mx-auto rounded-[10px] inline-flex items-center justify-center text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-fill)] transition-colors cursor-pointer"
-                >
-                  {themeMode === 'dark' ? (
-                    <MoonIcon size={17} />
-                  ) : themeMode === 'light' ? (
-                    <SunIcon size={17} />
-                  ) : (
-                    <MonitorIcon size={17} />
-                  )}
-                </button>
-              )}
-
-              {native && serverHost && !sidebarCollapsed && (
-                <button
-                  type="button"
-                  onClick={() => navigateToSettings('connection')}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-[var(--fg-secondary)] hover:bg-[var(--bg-fill)] transition-colors cursor-pointer w-full justify-center truncate"
-                >
-                  <ServerIcon size={14} className="flex-shrink-0" />
-                  <span className="truncate">{serverHost}</span>
-                </button>
-              )}
-
-              {sidebarCollapsed && (
-                <button
-                  type="button"
-                  aria-label="退出登录"
-                  title="退出登录"
-                  onClick={() => setLogoutConfirmOpen(true)}
-                  className="w-10 h-10 mx-auto rounded-[10px] inline-flex items-center justify-center text-[var(--fg-secondary)] hover:text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)] transition-colors cursor-pointer"
-                >
-                  <LogOutIcon size={17} />
-                </button>
-              )}
-            </div>
+              {sidebarCollapsed ? <SidebarExpandIcon size={17} /> : <SidebarCollapseIcon size={17} />}
+            </IconButton>
           </div>
-        </aside>
 
-        {/* Main Column: Unified Topbar + Page Body */}
-        <div className="flex-1 min-w-0 flex flex-col">
-          <header className="shell-topbar" data-scrolled={scrolled ? 'true' : 'false'}>
-            <div className="min-w-0 flex items-center gap-2">
-              <span className="shell-topbar-title" aria-hidden={!scrolled}>
-                {activeNav.label}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {returnToRecord && activeTab === 'settings' && (
-                <button
-                  type="button"
-                  aria-label="返回继续记账"
-                  onClick={resumeRecordFromSettings}
-                  className="inline-flex items-center gap-1.5 h-[36px] lg:h-[32px] px-3 rounded-[var(--r-pill)] bg-[var(--accent-soft)] text-[var(--accent-text)] text-[12px] font-semibold active:scale-[0.95] transition-transform duration-[140ms] cursor-pointer"
-                >
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-                  <span>继续记账</span>
-                </button>
-              )}
+          {/* Primary solid CTA (single focal solid accent button per screen budget) */}
+          <div className="px-3 pb-3 pt-1">
+            {sidebarCollapsed ? (
               <button
                 type="button"
+                aria-label="记一笔"
                 onClick={() => openNewRecord()}
-                className="hidden lg:inline-flex items-center gap-1.5 h-[36px] px-[14px] rounded-[var(--r-pill)] bg-[var(--accent)] text-[var(--fg-on-accent)] text-[13.5px] font-semibold shadow-[var(--accent-shadow)] active:scale-[0.95] transition-transform duration-[140ms] cursor-pointer"
+                className="mx-auto flex h-10 w-10 items-center justify-center rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-accent-solid)] text-[var(--ui-accent-contrast)] transition-colors hover:bg-[var(--ui-accent-hover)] cursor-pointer"
               >
-                <PlusIcon size={16} strokeWidth={2.0} />
-                <span>记一笔</span>
+                <PlusIcon size={18} />
               </button>
-            </div>
-          </header>
+            ) : (
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => openNewRecord()}
+                className="!w-full"
+              >
+                <PlusIcon size={16} />
+                记一笔
+              </Button>
+            )}
+          </div>
 
-          <main className="flex-1 pt-[4px] pb-[calc(140px+var(--safe-bottom))] lg:pb-[48px]">
-            {renderPage(activeTab)}
-          </main>
-        </div>
-
-        {/* Mobile Floating FAB (<1024px, 48x48, z-index 41, §4.4) */}
-        {showMobileFab && (
-          <button
-            type="button"
-            data-testid="mobile-record-fab"
-            aria-label="记一笔"
-            title="记一笔"
-            onClick={() => openNewRecord()}
-            className="lg:hidden shell-fab"
-          >
-            <PlusIcon size={20} strokeWidth={2.3} />
-          </button>
-        )}
-
-        {/* Mobile Floating Liquid Glass Dock (<1024px, 58px, z-index 40, icon-only, §4.1) */}
-        <div className="lg:hidden shell-dock-wrap">
-          <nav aria-label="底部导航" className="shell-dock liquid-glass">
-            <span
-              aria-hidden="true"
-              className="shell-dock-indicator"
-              style={{ transform: `translateX(${activeIndex * 100}%)` }}
-            />
+          {/* Nav items */}
+          <nav className="flex flex-1 flex-col gap-1 px-2.5 py-1">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.key;
               return (
                 <button
                   key={item.key}
                   type="button"
-                  aria-label={item.label}
                   aria-current={active ? 'page' : undefined}
+                  aria-label={sidebarCollapsed ? item.label : undefined}
+                  title={sidebarCollapsed ? item.label : undefined}
                   onClick={() => setActiveTab(item.key)}
-                  className="shell-dock-item"
+                  className={`flex h-10 items-center gap-2.5 rounded-[var(--ui-radius-ctrl)] px-2.5 text-[14px] font-medium transition-colors cursor-pointer ${
+                    sidebarCollapsed ? 'justify-center px-0' : ''
+                  } ${
+                    active
+                      ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-semibold'
+                      : 'text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+                  }`}
                 >
-                  {item.renderIcon(active)}
+                  <span className="shrink-0">{item.renderIcon(18)}</span>
+                  {!sidebarCollapsed ? <span className="truncate">{item.label}</span> : null}
                 </button>
               );
             })}
           </nav>
+
+          {/* Footer: theme mode + server indicator + logout */}
+          <div className="border-t border-[var(--ui-border-subtle)] p-2.5">
+            {!sidebarCollapsed ? (
+              <div className="mb-2 flex items-center gap-1 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-1">
+                {THEME_OPTIONS.map((opt) => {
+                  const active = themeMode === opt.mode;
+                  return (
+                    <button
+                      key={opt.mode}
+                      type="button"
+                      aria-label={`主题：${opt.label}`}
+                      aria-pressed={active}
+                      onClick={() => setThemeMode(opt.mode)}
+                      className={`flex h-7 flex-1 items-center justify-center gap-1 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--ui-surface-elevated)] text-[var(--ui-text-primary)] shadow-xs'
+                          : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)]'
+                      }`}
+                    >
+                      {opt.icon}
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mb-1.5 flex justify-center">
+                <IconButton
+                  label="切换主题"
+                  size={34}
+                  onClick={() =>
+                    setThemeMode(
+                      themeMode === 'system' ? 'light' : themeMode === 'light' ? 'dark' : 'system'
+                    )
+                  }
+                >
+                  {themeMode === 'dark' ? (
+                    <MoonIcon size={16} />
+                  ) : themeMode === 'light' ? (
+                    <SunIcon size={16} />
+                  ) : (
+                    <MonitorIcon size={16} />
+                  )}
+                </IconButton>
+              </div>
+            )}
+
+            {native && serverUrl && !sidebarCollapsed ? (
+              <button
+                type="button"
+                onClick={() => navigateToSettings('connection')}
+                className="mb-1.5 flex w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2.5 py-1.5 text-[12px] text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
+              >
+                <ServerIcon size={13} className="shrink-0" />
+                <span className="truncate">{serverUrl.replace(/^https?:\/\//, '')}</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              aria-label="退出登录"
+              onClick={() => setLogoutConfirmOpen(true)}
+              className={`flex h-9 w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2.5 text-[13px] font-medium text-[var(--ui-text-secondary)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] cursor-pointer ${
+                sidebarCollapsed ? 'justify-center px-0' : ''
+              }`}
+            >
+              <LogoutIcon size={16} />
+              {!sidebarCollapsed ? <span>锁定账本</span> : null}
+            </button>
+          </div>
+        </aside>
+
+        {/* Main workspace column */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Compact/Medium Mobile Top Bar (< 840px, solid warm bar, safe-top aware) */}
+          <div
+            style={{ paddingTop: 'var(--safe-top)' }}
+            className="sticky top-0 z-[100] border-b border-[var(--ui-border-subtle)] bg-[var(--ui-surface-canvas)] min-[840px]:hidden"
+          >
+            <div className="flex h-[52px] items-center justify-between px-4">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-[6px] bg-[var(--ui-accent-solid)] text-[12px] font-bold text-[var(--ui-accent-contrast)]">
+                  L
+                </span>
+                <span className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ui-text-primary)]">
+                  {activeNavLabel}
+                </span>
+              </div>
+              {returnToRecord && activeTab === 'settings' ? (
+                <Button size="sm" variant="primary" onClick={resumeRecordFromSettings}>
+                  返回记账
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Unified Workspace Container (consistent 1040px ruler & horizontal padding across all tabs) */}
+          <main
+            className={`mx-auto w-full max-w-[1040px] flex-1 px-4 pt-5 min-[600px]:px-6 min-[840px]:px-8 min-[840px]:py-7 ${
+              showMobileFab
+                ? 'pb-[calc(var(--safe-bottom)+136px)] min-[840px]:pb-10'
+                : 'pb-[calc(var(--safe-bottom)+84px)] min-[840px]:pb-10'
+            }`}
+          >
+            {returnToRecord && activeTab === 'settings' ? (
+              <div className="mb-4 hidden items-center justify-between rounded-[var(--ui-radius-card)] border border-[var(--ui-border-default)] bg-[var(--ui-accent-soft)] px-4 py-2.5 min-[840px]:flex">
+                <span className="text-[13px] font-medium text-[var(--ui-accent-text)]">
+                  已完成配置后可返回继续填写刚才的账单草稿
+                </span>
+                <Button size="sm" variant="primary" onClick={resumeRecordFromSettings}>
+                  返回记账
+                </Button>
+              </div>
+            ) : null}
+
+            {renderPage(activeTab)}
+          </main>
         </div>
 
-        {/* Record Sheet / Modal Host */}
-        {renderRecordHost?.()}
+        {/* Mobile Floating Primary Record Button (< 840px, hidden on subscriptions/settings) */}
+        {showMobileFab ? (
+          <button
+            type="button"
+            data-testid="mobile-record-fab"
+            aria-label="记一笔"
+            onClick={() => openNewRecord()}
+            style={{
+              bottom: 'calc(var(--safe-bottom) + 74px)',
+            }}
+            className="mobile-fab fixed right-4 z-[150] flex h-12 w-12 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] text-[var(--ui-accent-contrast)] shadow-[var(--ui-shadow-float)] transition-all duration-150 hover:bg-[var(--ui-accent-hover)] active:scale-95 min-[840px]:hidden cursor-pointer"
+          >
+            <PlusIcon size={22} />
+          </button>
+        ) : null}
 
-        {/* Global Logout Confirmation */}
+        {/* Compact/Medium Bottom Navigation Bar (< 840px, solid warm bar, >= 44px touch targets) */}
+        <nav
+          aria-label="底部导航"
+          style={{ paddingBottom: 'var(--safe-bottom)' }}
+          className="fixed inset-x-0 bottom-0 z-[120] border-t border-[var(--ui-border-subtle)] bg-[var(--ui-surface-elevated)] min-[840px]:hidden"
+        >
+          <div className="grid h-[58px] grid-cols-5 items-center px-1">
+            {NAV_ITEMS.map((item) => {
+              const active = activeTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={item.label}
+                  onClick={() => setActiveTab(item.key)}
+                  className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--ui-radius-ctrl)] transition-colors cursor-pointer ${
+                    active
+                      ? 'text-[var(--ui-accent-text)] font-semibold'
+                      : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)]'
+                  }`}
+                >
+                  {item.renderIcon(20)}
+                  <span className="text-[11px] leading-none">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        {/* Record Sheet Host */}
+        {renderRecordHost ? renderRecordHost() : null}
+
+        {/* Logout Confirmation */}
         <ConfirmDialog
           open={logoutConfirmOpen}
-          title="退出登录"
-          description="退出后需要重新输入管理员密码解锁。"
-          confirmLabel="退出"
-          cancelLabel="取消"
-          tone="danger"
-          onConfirm={() => {
-            setLogoutConfirmOpen(false);
-            void logout();
-          }}
+          title="锁定账本"
+          message="退出当前会话后，下次访问需重新输入管理员密码。"
+          confirmLabel="锁定"
           onCancel={() => setLogoutConfirmOpen(false)}
+          onConfirm={async () => {
+            setLogoutConfirmOpen(false);
+            await logout();
+          }}
         />
 
-        {/* Global Toast Host */}
-        <Toast toasts={toasts} onDismiss={dismissToast} />
+        {/* Toasts */}
+        <ToastViewport toasts={toasts} onDismiss={dismissToast} />
       </div>
     </AppShellContext.Provider>
   );

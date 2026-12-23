@@ -1,1078 +1,983 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import type { FC, ReactNode } from 'react';
 import {
-  AlertIcon,
-  CheckIcon,
-  CloseIcon,
-  MoreHorizontalIcon,
-} from './Icons';
-import { useOverlayRegistration } from './OverlayStack';
-import { resolveTone } from '../lib/format.ts';
-import type { AmountTone } from '../lib/format.ts';
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import type { ButtonHTMLAttributes, FC, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Button as RadixButton } from '@radix-ui/themes';
+import { formatAmount, resolveTone } from '../lib/format';
+import type { AmountTone } from '../lib/format';
 import { lifecycle } from '../native/lifecycle';
+import { AlertIcon, CheckIcon, CloseIcon, MoreIcon } from './Icons';
+import { useOverlayRegistration } from './OverlayStack';
 
-/* ============================== Body scroll lock refcount ============================== */
-
-let scrollLockCount = 0;
-let savedBodyOverflow = '';
-let savedHtmlOverflow = '';
-
-function lockBodyScroll(): () => void {
-  if (typeof document === 'undefined') return () => {};
-  if (scrollLockCount === 0) {
-    savedBodyOverflow = document.body.style.overflow;
-    savedHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-  }
-  scrollLockCount += 1;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    scrollLockCount = Math.max(0, scrollLockCount - 1);
-    if (scrollLockCount === 0) {
-      document.body.style.overflow = savedBodyOverflow;
-      document.documentElement.style.overflow = savedHtmlOverflow;
-    }
-  };
-}
+/* ── Shared focus & scroll helpers ─────────────────────────── */
 
 function focusFirstElement(container: HTMLElement | null) {
   if (!container) return;
   const focusable = container.querySelector<HTMLElement>(
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])'
   );
-  if (focusable) {
-    focusable.focus({ preventScroll: true });
-  } else {
-    container.focus({ preventScroll: true });
-  }
+  (focusable ?? container).focus({ preventScroll: true });
 }
 
-function scrollTargetIntoSheetBody(body: HTMLElement | null, target: HTMLElement | null) {
-  if (!body || !target || !body.contains(target)) return;
-  const bodyRect = body.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
-  const pad = 12;
-  let delta = 0;
-  if (targetRect.top < bodyRect.top + pad) {
-    delta = targetRect.top - (bodyRect.top + pad);
-  } else if (targetRect.bottom > bodyRect.bottom - pad) {
-    delta = targetRect.bottom - (bodyRect.bottom - pad);
+let activeScrollLocks = 0;
+let savedHtmlOverflow = '';
+let savedBodyOverflow = '';
+
+function lockBodyScroll(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  if (activeScrollLocks === 0) {
+    savedHtmlOverflow = document.documentElement.style.overflow;
+    savedBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
   }
-  if (delta !== 0) {
-    if (typeof body.scrollBy === 'function') {
-      body.scrollBy({ top: delta, behavior: 'smooth' });
-    } else {
-      body.scrollTop += delta;
+  activeScrollLocks += 1;
+  return () => {
+    activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+    if (activeScrollLocks === 0) {
+      document.documentElement.style.overflow = savedHtmlOverflow;
+      document.body.style.overflow = savedBodyOverflow;
     }
+  };
+}
+
+function getToneColor(tone: AmountTone): string {
+  switch (tone) {
+    case 'income':
+      return 'var(--fin-income)';
+    case 'transfer':
+      return 'var(--fin-transfer)';
+    case 'repay':
+      return 'var(--fin-repay)';
+    default:
+      return 'var(--fin-expense)';
   }
 }
 
-/* ============================== GroupedCard (+ Panel alias) ============================== */
+/* ── PageHeader ────────────────────────────────────────────── */
+
+export interface PageHeaderProps {
+  title: string;
+  subtitle?: string;
+  trailing?: ReactNode;
+}
+
+export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle, trailing }) => (
+  <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div className="min-w-0">
+      <h1 className="truncate text-[22px] font-semibold leading-[1.2] tracking-[-0.02em] text-[var(--ui-text-primary)] min-[840px]:text-[26px]">
+        {title}
+      </h1>
+      {subtitle ? (
+        <p className="mt-1 text-[13px] text-[var(--ui-text-muted)]">{subtitle}</p>
+      ) : null}
+    </div>
+    {trailing ? <div className="flex shrink-0 items-center gap-2">{trailing}</div> : null}
+  </header>
+);
+
+/* ── HeroBand ──────────────────────────────────────────────── */
+
+export interface HeroMetric {
+  label: string;
+  value: ReactNode;
+  sub?: ReactNode;
+  tone?: 'default' | 'expense' | 'income' | 'muted';
+}
+
+export interface HeroBandProps {
+  eyebrow: ReactNode;
+  primary: ReactNode;
+  primaryNote?: ReactNode;
+  action?: ReactNode;
+  metrics?: HeroMetric[];
+  footer?: ReactNode;
+}
+
+export const HeroBand: FC<HeroBandProps> = ({
+  eyebrow,
+  primary,
+  primaryNote,
+  action,
+  metrics,
+  footer,
+}) => (
+  <section className="warm-card p-5 min-[840px]:p-6">
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0 flex-1">
+        <div className="text-[12px] font-medium text-[var(--ui-text-muted)]">{eyebrow}</div>
+        <div className="num mt-1.5 text-[28px] font-semibold leading-[1.15] tracking-[-0.025em] text-[var(--ui-text-primary)] min-[840px]:text-[32px]">
+          {primary}
+        </div>
+        {primaryNote ? (
+          <div className="mt-1.5 text-[13px] text-[var(--ui-text-secondary)]">{primaryNote}</div>
+        ) : null}
+      </div>
+      {action ? <div className="shrink-0">{action}</div> : null}
+    </div>
+
+    {metrics && metrics.length > 0 ? (
+      <div
+        className="mt-5 grid gap-4 border-t border-[var(--ui-border-subtle)] pt-4"
+        style={{
+          gridTemplateColumns: `repeat(${Math.min(metrics.length, 3)}, minmax(0, 1fr))`,
+        }}
+      >
+        {metrics.map((m, idx) => (
+          <div key={idx} className="min-w-0">
+            <div className="text-[12px] text-[var(--ui-text-muted)]">{m.label}</div>
+            <div
+              className="num mt-1 truncate text-[16px] font-semibold leading-snug min-[840px]:text-[18px]"
+              style={{
+                color:
+                  m.tone === 'expense'
+                    ? 'var(--fin-expense)'
+                    : m.tone === 'income'
+                      ? 'var(--fin-income)'
+                      : m.tone === 'muted'
+                        ? 'var(--ui-text-secondary)'
+                        : 'var(--ui-text-primary)',
+              }}
+            >
+              {m.value}
+            </div>
+            {m.sub ? (
+              <div className="mt-0.5 truncate text-[12px] text-[var(--ui-text-muted)]">{m.sub}</div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    ) : null}
+
+    {footer ? <div className="mt-4">{footer}</div> : null}
+  </section>
+);
+
+/* ── GroupedCard ───────────────────────────────────────────── */
 
 export interface GroupedCardProps {
-  variant?: 'plain' | 'hero' | 'grouped';
-  className?: string;
+  title?: ReactNode;
+  trailing?: ReactNode;
   children: ReactNode;
+  className?: string;
+  padded?: boolean;
+  subtle?: boolean;
 }
 
 export const GroupedCard: FC<GroupedCardProps> = ({
-  variant = 'grouped',
-  className = '',
+  title,
+  trailing,
   children,
-}) => {
-  const base =
-    variant === 'grouped'
-      ? 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[var(--r-lg)]'
-      : variant === 'hero'
-        ? 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[var(--r-lg)]'
-        : 'bg-[var(--bg-surface)] shadow-[var(--shadow-card)] rounded-[var(--r-lg)]';
-  return <div className={`${base} ${className}`}>{children}</div>;
-};
-
-export const Panel = GroupedCard;
-
-export const PAGE_WIDTH = 'mx-auto w-full px-[16px] md:max-w-[720px] lg:max-w-[1120px] lg:px-[28px]';
-
-export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
-  return (
-    <header className={`${PAGE_WIDTH} flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 pb-4`}>
-      <h1 className="m-0 text-[26px] font-bold tracking-[-0.02em] text-[var(--fg-primary)]">{title}</h1>
-      {actions}
-    </header>
-  );
-}
-
-export function HeroBand({ primary, metrics, footer }: {
-  primary: ReactNode;
-  metrics?: ReactNode;
-  footer?: ReactNode;
-}) {
-  return (
-    <section className="rounded-[var(--r-lg)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] p-4 sm:p-5 lg:p-6">
-      <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="min-w-0">{primary}</div>
-        {metrics && (
-          <dl className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,100px),1fr))] items-start gap-3 sm:gap-5">
-            {metrics}
-          </dl>
-        )}
+  className = '',
+  padded = false,
+  subtle = false,
+}) => (
+  <section
+    className={`${subtle ? 'warm-panel' : 'warm-card'} ${className}`}
+  >
+    {title || trailing ? (
+      <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--ui-border-subtle)]">
+        <div className="min-w-0 text-[13px] font-semibold text-[var(--ui-text-primary)]">{title}</div>
+        {trailing ? <div className="flex shrink-0 items-center gap-2">{trailing}</div> : null}
       </div>
-      {footer && <div className="mt-4 sm:mt-5">{footer}</div>}
-    </section>
-  );
+    ) : null}
+    <div className={padded ? 'p-4' : ''}>{children}</div>
+  </section>
+);
+
+/* ── Button (built on Radix Themes + .ui-design warm tokens) ─ */
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: 'primary' | 'accent' | 'secondary' | 'ghost' | 'danger';
+  size?: 'sm' | 'md' | 'lg';
+  loading?: boolean;
 }
 
-export function HeroMetric({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[13px] font-medium text-[var(--label-secondary)]">{label}</dt>
-      <dd className="mt-1 break-words text-[17px] font-semibold tabular-nums">{children}</dd>
-    </div>
-  );
-}
-
-type PillItem<T extends string> = { key: T; label: string; icon?: ReactNode };
-
-export function PillTabs<T extends string>({ items, value, onChange, ariaLabel }: {
-  items: readonly PillItem<T>[];
-  value: T;
-  onChange: (value: T) => void;
-  ariaLabel: string;
-}) {
-  return (
-    <div role="group" aria-label={ariaLabel} className="flex flex-wrap items-center gap-1">
-      {items.map(({ key, label, icon }) => (
-        <button
-          key={key}
-          type="button"
-          aria-pressed={key === value}
-          onClick={() => onChange(key)}
-          className={`inline-flex min-h-[44px] lg:min-h-[36px] items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold whitespace-nowrap sm:px-3.5 ${
-            key === value
-              ? 'bg-[var(--action-primary)] text-[var(--action-primary-fg)]'
-              : 'text-[var(--label-secondary)] hover:bg-[var(--bg-panel)] hover:text-[var(--label-primary)]'
-          }`}
-        >
-          {icon}{label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/* ============================== IconButton ============================== */
-
-export interface IconButtonProps {
-  label: string;
-  tone?: 'neutral' | 'danger' | 'accent';
-  size?: number;
-  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
-  disabled?: boolean;
-  pressed?: boolean;
-  className?: string;
-  ref?: React.Ref<HTMLButtonElement>;
-  children: ReactNode;
-}
-
-export const IconButton: FC<IconButtonProps> = ({
-  label,
-  tone = 'neutral',
-  size,
-  onClick,
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({
+  variant = 'secondary',
+  size = 'md',
+  loading = false,
   disabled,
-  pressed,
   className = '',
-  ref,
   children,
-}) => {
+  type = 'button',
+  ...rest
+}, ref) => {
+  const isSolidAccent = variant === 'primary' || variant === 'accent';
+  const isDanger = variant === 'danger';
+  const radixVariant = isSolidAccent
+    ? 'solid'
+    : variant === 'ghost'
+      ? 'ghost'
+      : isDanger
+        ? 'soft'
+        : 'soft';
+
+  const sizeClasses =
+    size === 'sm'
+      ? '!h-8 !px-3.5 text-[13px]'
+      : size === 'lg'
+        ? '!h-11 !px-5 text-[14px]'
+        : '!h-9 !px-4 text-[13px]';
+
+  const variantClasses = isSolidAccent
+    ? '!bg-[var(--ui-accent-solid)] !text-[var(--ui-accent-contrast)] hover:!bg-[var(--ui-accent-hover)]'
+    : isDanger
+      ? '!bg-[var(--ui-status-danger-bg)] !text-[var(--ui-status-danger-fg)] border border-[var(--ui-status-danger-border)] hover:!opacity-90'
+      : variant === 'ghost'
+        ? '!m-0 !bg-transparent !text-[var(--ui-text-secondary)] hover:!bg-[var(--ui-surface-interactive-hover)] hover:!text-[var(--ui-text-primary)]'
+        : '!bg-[var(--ui-surface-panel)] !text-[var(--ui-text-primary)] border border-[var(--ui-border-default)] hover:!bg-[var(--ui-surface-interactive-hover)]';
+
+  return (
+    <RadixButton
+      ref={ref}
+      type={type}
+      variant={radixVariant}
+      disabled={disabled || loading}
+      className={`!inline-flex !items-center !justify-center !gap-1.5 !rounded-[var(--ui-radius-ctrl)] !font-medium !whitespace-nowrap !cursor-pointer !transition-colors !shadow-none disabled:!opacity-45 disabled:!cursor-not-allowed ${sizeClasses} ${variantClasses} ${className}`}
+      {...(rest as Record<string, unknown>)}
+    >
+      {loading ? (
+        <span
+          aria-hidden="true"
+          className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+        />
+      ) : null}
+      {children}
+    </RadixButton>
+  );
+});
+Button.displayName = 'Button';
+
+/* ── IconButton (icon-first + 44px touch target + optional tooltip) ── */
+
+export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  label: string;
+  size?: number;
+  active?: boolean;
+  tone?: 'default' | 'danger' | 'accent';
+  showTooltip?: boolean;
+}
+
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(({
+  label,
+  size = 34,
+  active = false,
+  tone = 'default',
+  showTooltip = false,
+  className = '',
+  children,
+  type = 'button',
+  ...rest
+}, ref) => {
   const toneClass =
     tone === 'danger'
-      ? 'text-[var(--label-secondary)] hover:text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)]'
-      : tone === 'accent'
-        ? 'text-[var(--accent-text)] hover:bg-[var(--accent-soft)]'
-        : 'text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]';
+      ? 'text-[var(--ui-status-danger-fg)] hover:bg-[var(--ui-status-danger-bg)]'
+      : tone === 'accent' || active
+        ? 'text-[var(--ui-accent-text)] bg-[var(--ui-accent-soft)]'
+        : 'text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]';
 
   return (
     <button
       ref={ref}
-      type="button"
+      type={type}
       aria-label={label}
-      aria-pressed={pressed}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-      style={size ? { width: size, height: size } : undefined}
-      className={`${
-        size ? '' : 'min-w-[44px] min-h-[44px] lg:min-w-[32px] lg:min-h-[32px]'
-      } rounded-xl inline-flex items-center justify-center cursor-pointer transition-colors duration-150 disabled:opacity-35 disabled:cursor-not-allowed active:scale-[0.95] ${toneClass} ${className}`}
+      title={showTooltip ? label : undefined}
+      style={{ width: size, height: size }}
+      className={`touch-target inline-flex shrink-0 items-center justify-center rounded-[var(--ui-radius-ctrl)] transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${toneClass} ${className}`}
+      {...rest}
     >
       {children}
     </button>
   );
-};
+});
+IconButton.displayName = 'IconButton';
 
-/* ============================== Button ============================== */
+/* ── CapsuleTabs / SegmentedControl (.ui-design §7 sliding capsule) ── */
 
-export type ButtonVariant =
-  | 'primary'
-  | 'accent'
-  | 'secondary'
-  | 'tinted'
-  | 'ghost'
-  | 'destructive'
-  | 'subtle'
-  | 'danger';
-export type ButtonSize = 'sm' | 'md' | 'lg';
+export interface SegmentOption<T extends string> {
+  value: T;
+  label: string;
+  icon?: ReactNode;
+  disabled?: boolean;
+}
 
-export interface ButtonProps {
-  variant?: ButtonVariant;
-  size?: ButtonSize;
-  type?: 'button' | 'submit';
-  form?: string;
+export interface SegmentedControlProps<T extends string> {
+  value: T;
+  onChange: (value: T) => void;
+  options: SegmentOption<T>[];
+  ariaLabel: string;
   fullWidth?: boolean;
   disabled?: boolean;
-  loading?: boolean;
-  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
-  className?: string;
-  ref?: React.Ref<HTMLButtonElement>;
-  children: ReactNode;
-}
-
-const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary: 'bg-[var(--action-primary)] text-[var(--action-primary-fg)] hover:bg-[var(--action-primary-hover)]',
-  accent: 'bg-[var(--accent)] text-[var(--fg-on-accent)] hover:brightness-105 shadow-[var(--accent-shadow)]',
-  secondary:
-    'bg-[var(--bg-panel)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
-  subtle:
-    'bg-[var(--bg-fill)] text-[var(--label-primary)] hover:bg-[var(--bg-fill-hover)]',
-  tinted:
-    'bg-[var(--accent-soft)] text-[var(--accent-text)] hover:brightness-95',
-  ghost: 'bg-transparent text-[var(--label-secondary)] hover:text-[var(--label-primary)] hover:bg-[var(--bg-fill)]',
-  destructive: 'bg-[var(--tone-expense)] text-[var(--on-expense)] hover:brightness-105',
-  danger: 'bg-[var(--tone-expense)] text-[var(--on-expense)] hover:brightness-105',
-};
-
-const BUTTON_SIZE: Record<ButtonSize, string> = {
-  sm: 'min-h-[36px] lg:min-h-[32px] px-3 py-1.5 text-[13px] rounded-xl',
-  md: 'min-h-[44px] lg:min-h-[36px] px-4 py-2 text-[14px] rounded-xl',
-  lg: 'min-h-[48px] lg:min-h-[42px] px-5 py-2.5 text-[15px] rounded-[14px]',
-};
-
-export const Button: FC<ButtonProps> = ({
-  variant = 'primary',
-  size = 'md',
-  type = 'button',
-  form,
-  fullWidth,
-  disabled,
-  loading,
-  onClick,
-  className = '',
-  ref,
-  children,
-}) => (
-  <button
-    ref={ref}
-    type={type}
-    form={form}
-    disabled={disabled || loading}
-    aria-busy={loading || undefined}
-    onClick={onClick}
-    className={`inline-flex items-center justify-center gap-1.5 font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.95] transition-all duration-[140ms] ${fullWidth ? 'w-full min-w-0' : 'flex-shrink-0'} ${BUTTON_VARIANT[variant]} ${BUTTON_SIZE[size]} ${className}`}
-  >
-    {loading && (
-      <span
-        aria-hidden="true"
-        className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin flex-shrink-0"
-      />
-    )}
-    {children}
-  </button>
-);
-
-/* ============================== SegmentedControl ============================== */
-
-export interface SegmentedItem {
-  key: string;
-  label: ReactNode;
-  icon?: ReactNode;
-}
-
-export interface SegmentedControlProps {
-  items: SegmentedItem[];
-  value: string;
-  onChange: (key: string) => void;
-  ariaLabel?: string;
-  compact?: boolean | 'xs';
-  disabled?: boolean;
   className?: string;
 }
 
-export const SegmentedControl: FC<SegmentedControlProps> = ({
-  items,
+export function CapsuleTabs<T extends string>({
   value,
   onChange,
+  options,
   ariaLabel,
-  compact = false,
+  fullWidth = false,
   disabled = false,
   className = '',
-}) => {
-  const activeIdx = Math.max(
-    0,
-    items.findIndex((i) => i.key === value)
-  );
-  const btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+}: SegmentedControlProps<T>) {
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
 
-  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (disabled || items.length === 0) return;
-    let nextIdx = -1;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % items.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
-    else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = items.length - 1;
-    if (nextIdx >= 0) {
-      e.preventDefault();
-      onChange(items[nextIdx].key);
-      btnRefs.current[nextIdx]?.focus();
-    }
-  };
+  const measure = useCallback(() => {
+    const idx = options.findIndex((o) => o.value === value);
+    const el = idx >= 0 ? itemRefs.current[idx] : null;
+    if (!el) return;
+    setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
+  }, [options, value]);
 
-  const labelVis =
-    compact === 'xs'
-      ? 'hidden min-[400px]:inline'
-      : compact
-        ? 'hidden sm:inline'
-        : '';
+  useLayoutEffect(() => {
+    measure();
+  }, [measure]);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(rail);
+    return () => ro.disconnect();
+  }, [measure]);
 
   return (
     <div
+      ref={railRef}
       role="tablist"
       aria-label={ariaLabel}
-      aria-disabled={disabled || undefined}
-      className={`relative grid p-[3px] rounded-xl bg-[var(--bg-grouped)] select-none ${
-        disabled ? 'opacity-60' : ''
-      } ${className}`}
-      style={{ gridTemplateColumns: `repeat(${Math.max(items.length, 1)}, minmax(0, 1fr))` }}
+      className={`capsule-rail ${fullWidth ? 'flex w-full' : 'inline-flex'} ${className}`}
     >
-      {items.length > 0 && (
+      {indicator && indicator.width > 0 ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[9px] bg-[var(--bg-segment-thumb)] shadow-[var(--shadow-segment)] transition-transform duration-[190ms] ease-[var(--ease-apple)]"
+          className="capsule-indicator"
           style={{
-            width: `calc((100% - 6px) / ${items.length})`,
-            transform: `translateX(${activeIdx * 100}%)`,
+            width: `${indicator.width}px`,
+            transform: `translateX(${indicator.left}px)`,
           }}
         />
-      )}
-      {items.map((item, idx) => {
-        const selected = item.key === value;
+      ) : null}
+      {options.map((opt, idx) => {
+        const active = opt.value === value;
+        const isDisabled = disabled || opt.disabled;
         return (
           <button
-            key={item.key}
-            ref={(el) => {
-              btnRefs.current[idx] = el;
+            key={opt.value}
+            ref={(node) => {
+              itemRefs.current[idx] = node;
             }}
             type="button"
             role="tab"
-            aria-selected={selected}
-            aria-label={typeof item.label === 'string' ? item.label : undefined}
-            tabIndex={selected ? 0 : -1}
-            disabled={disabled}
+            aria-selected={active}
+            data-active={active ? 'true' : 'false'}
+            disabled={isDisabled}
             onClick={() => {
-              if (disabled) return;
-              lifecycle.impactLight();
-              onChange(item.key);
+              if (!isDisabled && opt.value !== value) {
+                void lifecycle.impactLight();
+                onChange(opt.value);
+              }
             }}
-            onKeyDown={(e) => handleKeyDown(e, idx)}
-            className={`relative z-10 inline-flex items-center justify-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-[9px] text-[13px] font-semibold transition-colors duration-150 ${
-              disabled ? 'cursor-not-allowed' : 'cursor-pointer'
-            } ${
-              selected
-                ? 'text-[var(--label-primary)]'
-                : 'text-[var(--label-secondary)] hover:text-[var(--label-primary)]'
-            }`}
+            className={`capsule-item ${fullWidth ? 'flex-1' : ''}`}
           >
-            {item.icon}
-            <span className={`truncate ${labelVis}`}>{item.label}</span>
+            {opt.icon}
+            <span>{opt.label}</span>
           </button>
         );
       })}
     </div>
   );
-};
-
-/* ============================== Badge & Chip ============================== */
-
-export type BadgeTone =
-  | 'neutral'
-  | 'brand'
-  | 'accent'
-  | 'expense'
-  | 'income'
-  | 'transfer'
-  | 'repay'
-  | 'warning';
-
-export interface BadgeProps {
-  tone?: BadgeTone;
-  className?: string;
-  children: ReactNode;
 }
 
-const BADGE_TONE: Record<BadgeTone, string> = {
-  neutral: 'bg-[var(--bg-fill)] text-[var(--label-secondary)]',
-  brand: 'bg-[var(--accent-soft)] text-[var(--accent-text)]',
-  accent: 'bg-[var(--accent-soft)] text-[var(--accent-text)]',
-  expense: 'bg-[var(--tone-expense-soft)] text-[var(--tone-expense)]',
-  income: 'bg-[var(--tone-income-soft)] text-[var(--tone-income)]',
-  transfer: 'bg-[var(--tone-transfer-soft)] text-[var(--tone-transfer)]',
-  repay: 'bg-[var(--tone-repay-soft)] text-[var(--tone-repay)]',
-  warning: 'bg-[var(--tone-warning-soft)] text-[var(--tone-warning)]',
+export const SegmentedControl = CapsuleTabs;
+
+/* ── PillTabs ──────────────────────────────────────────────── */
+
+export interface PillTabsProps<T extends string> {
+  value: T;
+  onChange: (value: T) => void;
+  options: Array<{ value: T; label: string; count?: number }>;
+  ariaLabel: string;
+  className?: string;
+}
+
+export function PillTabs<T extends string>({
+  value,
+  onChange,
+  options,
+  ariaLabel,
+  className = '',
+}: PillTabsProps<T>) {
+  return (
+    <div role="tablist" aria-label={ariaLabel} className={`flex flex-wrap items-center gap-1.5 ${className}`}>
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => {
+              if (opt.value !== value) {
+                void lifecycle.impactLight();
+                onChange(opt.value);
+              }
+            }}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-[var(--ui-radius-pill)] px-3 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              active
+                ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-semibold'
+                : 'bg-[var(--ui-surface-panel)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+            }`}
+          >
+            <span>{opt.label}</span>
+            {opt.count !== undefined ? (
+              <span className="num text-[11px] opacity-75">{opt.count}</span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ── Badge & FilterChip ────────────────────────────────────── */
+
+export interface BadgeProps {
+  children: ReactNode;
+  tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info';
+  className?: string;
+}
+
+export const Badge: FC<BadgeProps> = ({ children, tone = 'neutral', className = '' }) => {
+  const styles: Record<NonNullable<BadgeProps['tone']>, string> = {
+    neutral: 'bg-[var(--ui-surface-subtle)] text-[var(--ui-text-secondary)]',
+    accent: 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]',
+    success: 'bg-[var(--ui-status-success-bg)] text-[var(--ui-status-success-fg)]',
+    warning: 'bg-[var(--ui-status-warning-bg)] text-[var(--ui-status-warning-fg)]',
+    danger: 'bg-[var(--ui-status-danger-bg)] text-[var(--ui-status-danger-fg)]',
+    info: 'bg-[var(--ui-status-info-bg)] text-[var(--ui-status-info-fg)]',
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-[var(--ui-radius-pill)] px-2 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap ${styles[tone]} ${className}`}
+    >
+      {children}
+    </span>
+  );
 };
-
-export const Badge: FC<BadgeProps> = ({ tone = 'neutral', className = '', children }) => (
-  <span
-    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-semibold leading-4 whitespace-nowrap flex-shrink-0 ${BADGE_TONE[tone]} ${className}`}
-  >
-    {children}
-  </span>
-);
-
-export const Chip = Badge;
-
-/* ============================== FilterChip ============================== */
 
 export interface FilterChipProps {
   label: string;
-  active: boolean;
-  onClick: () => void;
+  active?: boolean;
+  onClick?: () => void;
+  onRemove?: () => void;
   className?: string;
 }
 
 export const FilterChip: FC<FilterChipProps> = ({
   label,
-  active,
+  active = false,
   onClick,
+  onRemove,
   className = '',
 }) => (
-  <button
-    type="button"
-    aria-pressed={active}
-    onClick={onClick}
-    className={`inline-flex items-center gap-1.5 min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-[10px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-      active ? label === '全部'
-        ? 'bg-[var(--action-primary)] text-[var(--action-primary-fg)]'
-        : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-        : 'bg-[var(--bg-surface)] text-[var(--label-primary)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-fill-hover)]'
+  <span
+    className={`inline-flex h-8 items-center gap-1 rounded-[var(--ui-radius-pill)] border px-3 text-[12px] font-medium whitespace-nowrap transition-colors ${
+      active
+        ? 'border-[var(--ui-accent-solid)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
+        : 'border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)]'
     } ${className}`}
   >
-    {active && label !== '全部' && <CheckIcon size={13} />}
-    {label}
-  </button>
+    {onClick ? (
+      <button type="button" onClick={onClick} className="cursor-pointer whitespace-nowrap">
+        {label}
+      </button>
+    ) : (
+      <span>{label}</span>
+    )}
+    {onRemove ? (
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`移除筛选 ${label}`}
+        className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-[var(--ui-surface-interactive-active)] cursor-pointer"
+      >
+        <CloseIcon size={11} />
+      </button>
+    ) : null}
+  </span>
 );
 
-/* ============================== AmountText (+ Amount alias) ============================== */
-
-export type AmountSize = 'hero' | 'lg' | 'md' | 'sm';
-
-const AMOUNT_SIZE: Record<AmountSize, string> = {
-  hero: 'text-[34px] sm:text-[40px] font-bold tracking-[-0.03em] leading-none',
-  lg: 'text-[20px] font-semibold tracking-[-0.02em]',
-  md: 'text-[15px] font-semibold tracking-[-0.01em]',
-  sm: 'text-[13px] font-semibold',
-};
-
-const AMOUNT_TONE: Record<AmountTone | 'neutral', string> = {
-  expense: 'text-[var(--tone-expense)]',
-  income: 'text-[var(--tone-income)]',
-  transfer: 'text-[var(--tone-transfer)]',
-  repay: 'text-[var(--tone-repay)]',
-  neutral: 'text-[var(--label-primary)]',
-};
+/* ── AmountText ────────────────────────────────────────────── */
 
 export interface AmountTextProps {
-  value: string;
-  tone?: AmountTone | 'neutral';
-  size?: AmountSize;
+  amount: number;
   type?: string | null;
+  amountCents?: number | null;
   strikethrough?: boolean;
-  masked?: boolean;
   className?: string;
 }
 
 export const AmountText: FC<AmountTextProps> = ({
-  value,
-  tone,
-  size = 'md',
+  amount,
   type,
+  amountCents,
   strikethrough = false,
-  masked = false,
   className = '',
 }) => {
-  const resolvedTone = tone ?? resolveTone(type);
+  const formatted = formatAmount(amount, type, amountCents);
+  const tone = resolveTone(type);
   return (
     <span
-      className={`tabular-nums ${AMOUNT_SIZE[size]} ${
-        strikethrough
-          ? 'line-through text-[var(--label-tertiary)]'
-          : AMOUNT_TONE[resolvedTone]
-      } ${className}`}
+      className={`num font-semibold whitespace-nowrap ${strikethrough ? 'line-through opacity-55' : ''} ${className}`}
+      style={{ color: strikethrough ? 'var(--ui-text-muted)' : getToneColor(tone) }}
     >
-      {masked ? '••••' : value}
+      {formatted.formattedText}
     </span>
   );
 };
 
-export const Amount = AmountText;
-
-/* ============================== ProgressRail (+ Rail alias) ============================== */
+/* ── ProgressRail ──────────────────────────────────────────── */
 
 export interface ProgressRailProps {
-  value: number;
-  color: string;
+  ratio: number; // 0..100
+  color?: string;
   secondaryColor?: string;
-  className?: string;
+  height?: number;
+  ariaLabel?: string;
 }
 
 export const ProgressRail: FC<ProgressRailProps> = ({
-  value,
-  color,
+  ratio,
+  color = 'var(--ui-accent-solid)',
   secondaryColor,
-  className = '',
+  height = 6,
+  ariaLabel,
 }) => {
-  const pct = Math.min(Math.max(value, 0), 100);
-  const showSecondary = Boolean(secondaryColor) && pct < 100;
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(ratio) ? ratio : 0));
   return (
     <div
-      aria-hidden="true"
-      className={`h-1.5 rounded-full bg-[var(--bg-fill)] overflow-hidden flex ${
-        pct > 0 && showSecondary ? 'gap-[2px]' : ''
-      } ${className}`}
+      role={ariaLabel ? 'progressbar' : undefined}
+      aria-label={ariaLabel}
+      aria-valuenow={ariaLabel ? Math.round(clamped) : undefined}
+      aria-valuemin={ariaLabel ? 0 : undefined}
+      aria-valuemax={ariaLabel ? 100 : undefined}
+      style={{
+        height,
+        backgroundColor: secondaryColor ?? 'var(--ui-control-track)',
+      }}
+      className="w-full overflow-hidden rounded-[var(--ui-radius-pill)]"
     >
-      {pct > 0 && (
-        <div
-          className="h-full rounded-full transition-[width] duration-300"
-          style={{ width: `${pct}%`, background: color }}
-        />
-      )}
-      {showSecondary && (
-        <div
-          className="h-full flex-1 rounded-full transition-all duration-300"
-          style={{ background: secondaryColor }}
-        />
-      )}
+      <div
+        style={{
+          width: `${clamped}%`,
+          backgroundColor: color,
+        }}
+        className="h-full rounded-[var(--ui-radius-pill)] transition-[width] duration-200 ease-out"
+      />
     </div>
   );
 };
 
-export const Rail = ProgressRail;
+/* ── Skeleton / EmptyState / ErrorState ────────────────────── */
 
-/* ============================== Skeleton & SkeletonList ============================== */
-
-export const Skeleton: FC<{ className?: string }> = ({ className = '' }) => (
-  <div
-    aria-hidden="true"
-    className={`animate-pulse bg-[var(--bg-fill)] rounded-lg ${className}`}
-  />
+export const Skeleton: FC<{ className?: string }> = ({ className = 'h-4 w-full' }) => (
+  <div aria-hidden="true" className={`warm-skeleton ${className}`} />
 );
-
-export const SkeletonList: FC<{ groups?: number }> = ({ groups = 2 }) => (
-  <div aria-hidden="true" className="flex flex-col gap-4">
-    {Array.from({ length: groups }).map((_, g) => (
-      <GroupedCard key={g} className="overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-2.5">
-          <Skeleton className="h-3.5 w-24" />
-          <Skeleton className="h-3 w-28" />
-        </div>
-        <div>
-          {Array.from({ length: 3 }).map((_, r) => (
-            <div key={r} className="flex items-center gap-3 px-4 py-3">
-              <div className="flex-1 flex flex-col gap-1.5">
-                <Skeleton className="h-3.5 w-2/5" />
-                <Skeleton className="h-3 w-3/5" />
-              </div>
-              <Skeleton className="h-4 w-20" />
-            </div>
-          ))}
-        </div>
-      </GroupedCard>
-    ))}
-  </div>
-);
-
-/* ============================== EmptyState & ErrorState ============================== */
 
 export interface EmptyStateProps {
-  icon?: ReactNode;
   title: string;
-  subtitle?: string;
-  action?: { label: string; onClick: () => void };
+  description?: string;
+  action?: ReactNode;
+  icon?: ReactNode;
 }
 
-export const EmptyState: FC<EmptyStateProps> = ({ icon, title, subtitle, action }) => (
-  <div className="flex flex-col items-center text-center gap-1.5 px-4 py-14">
-    {icon && (
-      <div className="w-12 h-12 rounded-full bg-[var(--bg-fill)] text-[var(--label-tertiary)] flex items-center justify-center mb-1.5">
+export const EmptyState: FC<EmptyStateProps> = ({ title, description, action, icon }) => (
+  <div className="warm-card flex flex-col items-center justify-center px-6 py-12 text-center">
+    {icon ? (
+      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--ui-surface-subtle)] text-[var(--ui-text-muted)]">
         {icon}
       </div>
-    )}
-    <p className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">{title}</p>
-    {subtitle && <p className="m-0 text-[13px] text-[var(--label-secondary)]">{subtitle}</p>}
-    {action && (
-      <div className="mt-3">
-        <Button variant="primary" size="md" onClick={action.onClick}>
-          {action.label}
-        </Button>
-      </div>
-    )}
+    ) : null}
+    <p className="text-[15px] font-medium text-[var(--ui-text-primary)]">{title}</p>
+    {description ? (
+      <p className="mt-1 max-w-[320px] text-[13px] text-[var(--ui-text-muted)]">{description}</p>
+    ) : null}
+    {action ? <div className="mt-4 flex flex-wrap items-center justify-center gap-2">{action}</div> : null}
   </div>
 );
 
 export interface ErrorStateProps {
-  title?: string;
   message: string;
   onRetry?: () => void;
-  retryLabel?: string;
 }
 
-export const ErrorState: FC<ErrorStateProps> = ({
-  title = '加载失败',
-  message,
-  onRetry,
-  retryLabel = '重试',
-}) => (
-  <div role="alert" className="flex flex-col items-center text-center gap-1.5 px-4 py-14">
-    <div className="w-12 h-12 rounded-full bg-[var(--tone-expense-soft)] text-[var(--tone-expense)] flex items-center justify-center mb-1.5">
-      <AlertIcon size={22} />
-    </div>
-    <p className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">{title}</p>
-    <p className="m-0 text-[13px] text-[var(--label-secondary)] max-w-xs">{message}</p>
-    {onRetry && (
-      <div className="mt-3">
-        <Button variant="tinted" size="md" onClick={onRetry}>
-          {retryLabel}
+export const ErrorState: FC<ErrorStateProps> = ({ message, onRetry }) => (
+  <div
+    role="alert"
+    className="flex flex-col items-center justify-center rounded-[var(--ui-radius-card)] border border-[var(--ui-status-danger-border)] bg-[var(--ui-status-danger-bg)] px-6 py-10 text-center"
+  >
+    <AlertIcon size={22} className="mb-2 text-[var(--ui-status-danger-fg)]" />
+    <p className="text-[14px] font-medium text-[var(--ui-status-danger-fg)]">{message}</p>
+    {onRetry ? (
+      <div className="mt-4">
+        <Button variant="secondary" size="sm" onClick={onRetry}>
+          重试
         </Button>
       </div>
-    )}
+    ) : null}
   </div>
 );
 
-/* ============================== SheetDialog ============================== */
+/* ── SheetDialog (Portal + LIFO OverlayStack + Android keyboard safe) ── */
 
 export interface SheetDialogProps {
   open: boolean;
   onClose: () => void;
-  title?: string;
-  variant?: 'dialog' | 'drawer';
-  locked?: boolean;
-  headerRight?: ReactNode;
-  footer?: ReactNode;
-  className?: string;
-  ariaLabel?: string;
+  title: string;
+  subtitle?: string;
   children: ReactNode;
+  footer?: ReactNode;
+  maxWidthClass?: string;
+  variant?: 'modal' | 'drawer';
+  busy?: boolean;
+  initialFocus?: boolean;
 }
 
 export const SheetDialog: FC<SheetDialogProps> = ({
   open,
   onClose,
   title,
-  variant = 'dialog',
-  locked = false,
-  headerRight,
-  footer,
-  className = '',
-  ariaLabel,
+  subtitle,
   children,
+  footer,
+  maxWidthClass = 'min-[840px]:max-w-[520px]',
+  variant = 'modal',
+  busy = false,
+  initialFocus = true,
 }) => {
-  const id = useId();
-  const titleId = `${id}-title`;
-  const panelRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ start: number; offset: number; pointer: number; handle: HTMLElement } | null>(null);
-  const focusTimerRef = useRef<number | null>(null);
-  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const safeClose = useCallback(() => {
+    if (!busy) onClose();
+  }, [busy, onClose]);
 
   useOverlayRegistration({
-    id: `sheet-${id}`,
+    id: `sheet-${titleId}`,
     active: open,
-    locked,
-    onDismiss: onClose,
+    locked: busy,
+    onDismiss: safeClose,
   });
-
-  const cancelFocusScroll = useCallback(() => {
-    if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
-    focusTimerRef.current = null;
-  }, []);
-
-  const resetDrag = useCallback(() => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    dragRef.current = null;
-    if (drag.handle.hasPointerCapture?.(drag.pointer)) drag.handle.releasePointerCapture(drag.pointer);
-    setDragOffsetY(0);
-  }, []);
-
-  const interrupt = useCallback(() => {
-    cancelFocusScroll();
-    resetDrag();
-  }, [cancelFocusScroll, resetDrag]);
 
   useEffect(() => {
     if (!open) return;
-    const prevActive = document.activeElement as HTMLElement | null;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const unlock = lockBodyScroll();
-    const raf = requestAnimationFrame(() => {
-      if (!document.hidden) focusFirstElement(panelRef.current);
-    });
-    const stop = lifecycle.onInteractionInterrupted(() => {
-      cancelAnimationFrame(raf);
-      interrupt();
-    });
-    const onViewportResize = () => {
-      const active = document.activeElement as HTMLElement | null;
-      if (!document.hidden && active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) {
-        scrollTargetIntoSheetBody(bodyRef.current, active);
+    const timer = initialFocus
+      ? setTimeout(() => focusFirstElement(panelRef.current), 40)
+      : null;
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      unlock();
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus({ preventScroll: true });
       }
     };
-    window.addEventListener('resize', onViewportResize);
-    window.visualViewport?.addEventListener('resize', onViewportResize);
-    return () => {
-      stop();
-      window.removeEventListener('resize', onViewportResize);
-      window.visualViewport?.removeEventListener('resize', onViewportResize);
-      cancelAnimationFrame(raf);
-      interrupt();
-      unlock();
-      if (prevActive?.isConnected && !document.hidden) prevActive.focus({ preventScroll: true });
+  }, [open, initialFocus]);
+
+  // Keep focused input inside sheet scroll container on mobile keyboard resize
+  useEffect(() => {
+    if (!open) return;
+    const container = bodyRef.current;
+    if (!container) return;
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (!target.matches('input, textarea, select')) return;
+      setTimeout(() => {
+        if (!container.contains(target)) return;
+        const cRect = container.getBoundingClientRect();
+        const tRect = target.getBoundingClientRect();
+        if (tRect.bottom > cRect.bottom - 12) {
+          container.scrollTop += tRect.bottom - cRect.bottom + 20;
+        } else if (tRect.top < cRect.top + 12) {
+          container.scrollTop -= cRect.top - tRect.top + 20;
+        }
+      }, 120);
     };
-  }, [open, interrupt]);
+    container.addEventListener('focusin', handleFocusIn);
+    return () => container.removeEventListener('focusin', handleFocusIn);
+  }, [open]);
 
   if (!open) return null;
 
-  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (locked || e.button !== 0 || dragRef.current) return;
-    dragRef.current = { start: e.clientY, offset: 0, pointer: e.pointerId, handle: e.currentTarget };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
-
-  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointer !== e.pointerId || locked) return;
-    drag.offset = Math.max(0, e.clientY - drag.start);
-    setDragOffsetY(drag.offset);
-  };
-
-  const handleDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointer !== e.pointerId) return;
-    const shouldClose = drag.offset > 72 && !locked;
-    resetDrag();
-    if (shouldClose) onClose();
-  };
-
   const isDrawer = variant === 'drawer';
 
-  return createPortal(
+  const content = (
     <div
-      style={{ top: 'var(--kb-top, 0px)', bottom: 'var(--kb-inset)' }}
-      className={`fixed inset-x-0 z-[60] flex ${
+      style={{
+        top: 'var(--kb-top, 0px)',
+        bottom: 'var(--kb-inset, 0px)',
+      }}
+      className={`fixed inset-x-0 z-[300] flex ${
         isDrawer
-          ? 'items-end lg:items-stretch lg:justify-end'
-          : 'items-end lg:items-center lg:justify-center lg:p-6'
+          ? 'items-end justify-center min-[840px]:items-stretch min-[840px]:justify-end'
+          : 'items-end justify-center min-[840px]:items-center min-[840px]:p-6'
       }`}
     >
       <div
         aria-hidden="true"
-        onClick={() => !locked && onClose()}
-        className="fixed inset-0 bg-[var(--scrim)] animate-fade-in"
+        onClick={safeClose}
+        style={{ backgroundColor: 'var(--scrim)' }}
+        className="fixed inset-0"
       />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={title ? titleId : undefined}
-        aria-label={!title ? ariaLabel : undefined}
+        aria-labelledby={titleId}
         tabIndex={-1}
-        onFocusCapture={(e) => {
-          const target = e.target as HTMLElement | null;
-          if (document.hidden || !target || !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-          cancelFocusScroll();
-          focusTimerRef.current = window.setTimeout(() => {
-            focusTimerRef.current = null;
-            if (!document.hidden && document.activeElement === target) {
-              scrollTargetIntoSheetBody(bodyRef.current, target);
-            }
-          }, 140);
-        }}
-        style={{
-          transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
-        }}
-        className={`sheet-surface relative z-[61] w-full flex flex-col bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] overflow-hidden outline-none ${
+        className={`sheet-surface relative z-10 flex w-full flex-col overflow-hidden outline-none ${
           isDrawer
-            ? 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[var(--r-sheet)] animate-slide-up lg:max-h-none lg:h-full lg:max-w-[400px] lg:rounded-none lg:rounded-l-[var(--r-sheet)] lg:animate-slide-right'
-            : 'max-h-[calc(100%-max(var(--safe-top),16px))] rounded-t-[var(--r-sheet)] animate-slide-up lg:max-h-[90dvh] lg:max-w-[480px] lg:rounded-[22px] lg:animate-scale-in'
-        } ${className}`}
+            ? 'max-h-[90%] rounded-t-[16px] min-[840px]:h-full min-[840px]:max-h-full min-[840px]:w-[400px] min-[840px]:rounded-none min-[840px]:rounded-l-[16px]'
+            : `max-h-[92%] rounded-t-[16px] min-[840px]:max-h-[86%] min-[840px]:rounded-[var(--ui-radius-card)] ${maxWidthClass}`
+        }`}
       >
-        {/* Mobile swipe grabber */}
-        <div
-          aria-hidden="true"
-          onPointerDown={handleDragStart}
-          onPointerMove={handleDragMove}
-          onPointerUp={handleDragEnd}
-          onPointerCancel={interrupt}
-          onLostPointerCapture={resetDrag}
-          className="lg:hidden flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing flex-shrink-0"
-        >
-          <span className="w-9 h-1 rounded-full bg-[var(--separator-strong)]" />
-        </div>
-
-        {(title || headerRight) && (
-          <div className="flex items-center justify-between gap-2 px-5 py-3 flex-shrink-0">
-            <h2
-              id={titleId}
-              className="m-0 text-[17px] font-semibold text-[var(--label-primary)] truncate"
-            >
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--ui-border-subtle)] px-5 py-4">
+          <div className="min-w-0">
+            <h2 id={titleId} className="truncate text-[16px] font-semibold text-[var(--ui-text-primary)]">
               {title}
             </h2>
-            <div className="flex items-center gap-1 flex-shrink-0">
-              {headerRight}
-              <IconButton
-                label="关闭"
-                disabled={locked}
-                onClick={onClose}
-                className="hover:bg-transparent"
-              >
-                <span className="w-8 h-8 rounded-full bg-[var(--bg-fill)] hover:bg-[var(--bg-fill-hover)] inline-flex items-center justify-center transition-colors">
-                  <CloseIcon size={16} />
-                </span>
-              </IconButton>
-            </div>
+            {subtitle ? (
+              <p className="mt-0.5 truncate text-[12px] text-[var(--ui-text-muted)]">{subtitle}</p>
+            ) : null}
           </div>
-        )}
+          <IconButton label="关闭" size={32} onClick={safeClose} disabled={busy}>
+            <CloseIcon size={16} />
+          </IconButton>
+        </div>
 
-        <div
-          ref={bodyRef}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
-          style={!footer ? { paddingBottom: 'var(--sheet-safe-bottom)' } : undefined}
-        >
+        <div ref={bodyRef} className="flex-1 overflow-y-auto px-5 py-4">
           {children}
         </div>
 
-        {footer && (
+        {footer ? (
           <div
-            className="px-5 py-3 bg-[var(--bg-elevated)] flex-shrink-0"
-            style={{ paddingBottom: 'calc(12px + var(--sheet-safe-bottom))' }}
+            style={{ paddingBottom: 'var(--sheet-safe-bottom, 16px)' }}
+            className="flex items-center justify-end gap-2.5 border-t border-[var(--ui-border-subtle)] bg-[var(--ui-surface-elevated)] px-5 pt-3.5"
           >
             {footer}
           </div>
+        ) : (
+          <div style={{ height: 'var(--safe-bottom, 0px)' }} />
         )}
       </div>
-    </div>,
-    document.body
+    </div>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 };
 
-/* ============================== ConfirmDialog ============================== */
+/* ── ConfirmDialog ─────────────────────────────────────────── */
 
 export interface ConfirmDialogProps {
   open: boolean;
   title: string;
+  message?: string;
   description?: string;
-  detail?: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  tone?: 'danger' | 'neutral';
+  destructive?: boolean;
+  busy?: boolean;
   loading?: boolean;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
 
 export const ConfirmDialog: FC<ConfirmDialogProps> = ({
   open,
   title,
+  message,
   description,
-  detail,
   confirmLabel = '确认',
   cancelLabel = '取消',
-  tone = 'danger',
+  destructive = false,
+  busy = false,
   loading = false,
   onConfirm,
   onCancel,
 }) => {
-  const id = useId();
-  const titleId = `${id}-title`;
-  const descId = `${id}-desc`;
-  const cancelRef = useRef<HTMLButtonElement>(null);
+  const effectiveBusy = busy || loading;
+  const bodyText = message ?? description ?? '';
+  const titleId = useId();
+  const descId = useId();
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  const safeCancel = useCallback(() => {
+    if (!effectiveBusy) onCancel();
+  }, [effectiveBusy, onCancel]);
 
   useOverlayRegistration({
-    id: `confirm-${id}`,
+    id: `confirm-${titleId}`,
     active: open,
-    locked: loading,
-    onDismiss: onCancel,
+    locked: effectiveBusy,
+    onDismiss: safeCancel,
   });
 
   useEffect(() => {
     if (!open) return;
-    const prevActive = document.activeElement as HTMLElement | null;
     const unlock = lockBodyScroll();
-    const raf = requestAnimationFrame(() => cancelRef.current?.focus());
+    const timer = setTimeout(() => cancelRef.current?.focus({ preventScroll: true }), 20);
     return () => {
-      cancelAnimationFrame(raf);
+      clearTimeout(timer);
       unlock();
-      if (prevActive && prevActive.isConnected) {
-        prevActive.focus();
-      }
     };
   }, [open]);
 
   if (!open) return null;
 
-  return createPortal(
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-5">
+  const content = (
+    <div className="fixed inset-0 z-[400] flex items-center justify-center p-4">
       <div
         aria-hidden="true"
-        onClick={() => !loading && onCancel()}
-        className="fixed inset-0 bg-[var(--scrim)] animate-fade-in"
+        onClick={safeCancel}
+        style={{ backgroundColor: 'var(--scrim)' }}
+        className="fixed inset-0"
       />
       <div
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={description || detail ? descId : undefined}
-        className="relative z-[71] w-full max-w-[340px] rounded-[22px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] p-5 animate-scale-in"
+        aria-describedby={bodyText ? descId : undefined}
+        className="sheet-surface relative z-10 w-full max-w-[380px] rounded-[var(--ui-radius-card)] p-5"
       >
-        <h3 id={titleId} className="m-0 text-[17px] font-semibold text-[var(--label-primary)]">
+        <h2 id={titleId} className="text-[16px] font-semibold text-[var(--ui-text-primary)]">
           {title}
-        </h3>
-        {(description || detail) && (
-          <div id={descId} className="mt-2 flex flex-col gap-1.5">
-            {description && (
-              <p className="m-0 text-[14px] text-[var(--label-secondary)] leading-relaxed">
-                {description}
-              </p>
-            )}
-            {detail && (
-              <p className="m-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-secondary)] text-[13px] text-[var(--label-primary)] break-all">
-                {detail}
-              </p>
-            )}
-          </div>
-        )}
+        </h2>
+        {bodyText ? (
+          <p id={descId} className="mt-2 text-[13px] leading-relaxed text-[var(--ui-text-secondary)]">
+            {bodyText}
+          </p>
+        ) : null}
         <div className="mt-5 flex items-center justify-end gap-2.5">
-          <Button
-            ref={cancelRef}
-            variant="secondary"
-            size="md"
-            disabled={loading}
-            onClick={onCancel}
-            className="flex-1"
-          >
+          <Button ref={cancelRef} variant="secondary" onClick={safeCancel} disabled={effectiveBusy}>
             {cancelLabel}
           </Button>
           <Button
-            variant={tone === 'danger' ? 'destructive' : 'primary'}
-            size="md"
-            loading={loading}
-            onClick={onConfirm}
-            className="flex-1"
+            variant={destructive ? 'danger' : 'primary'}
+            loading={effectiveBusy}
+            onClick={() => void onConfirm()}
           >
             {confirmLabel}
           </Button>
         </div>
       </div>
-    </div>,
-    document.body
+    </div>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 };
 
-/* ============================== OverflowMenu ============================== */
+/* ── OverflowMenu ──────────────────────────────────────────── */
 
-export type OverflowMenuItem =
-  | {
-      label: string;
-      onSelect: () => void;
-      disabled?: boolean;
-      tone?: 'danger';
-    }
-  | 'divider';
+export interface OverflowMenuItem {
+  label: string;
+  icon?: ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}
 
 export interface OverflowMenuProps {
-  label: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  label?: string;
   items: OverflowMenuItem[];
   size?: number;
-  className?: string;
 }
 
 export const OverflowMenu: FC<OverflowMenuProps> = ({
-  label,
-  open,
-  onOpenChange,
+  label = '更多操作',
   items,
-  size,
-  className = '',
+  size = 34,
 }) => {
-  const id = useId();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [openUpward, setOpenUpward] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
+  const menuId = useId();
+  const close = useCallback(() => setOpen(false), []);
   useOverlayRegistration({
-    id: `menu-${id}`,
+    id: `menu-${menuId}`,
     active: open,
-    locked: false,
-    onDismiss: () => {
-      onOpenChange(false);
-      triggerRef.current?.focus();
-    },
+    onDismiss: close,
   });
+
+  const openMenu = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const menuWidth = 176;
+      const estimatedHeight = items.length * 38 + 12;
+      const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const top =
+        spaceBelow < estimatedHeight && rect.top > estimatedHeight
+          ? Math.max(8, rect.top - estimatedHeight - 4)
+          : rect.bottom + 4;
+      setPos({ top, left });
+    }
+    setOpen((prev) => !prev);
+  };
 
   useEffect(() => {
     if (!open) return;
-    if (triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect();
-      const estimatedHeight = items.length * 40 + 16;
-      setOpenUpward(window.innerHeight - rect.bottom < estimatedHeight && rect.top > estimatedHeight);
-    }
-    const raf = requestAnimationFrame(() => {
-      const first = menuRef.current?.querySelector<HTMLButtonElement>(
-        'button[role="menuitem"]:not([disabled])'
-      );
-      first?.focus();
-    });
-
-    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        onOpenChange(false);
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !menuRef.current?.contains(target) &&
+        !triggerRef.current?.contains(target)
+      ) {
+        setOpen(false);
       }
     };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('touchstart', handlePointerDown);
+    const onScroll = () => setOpen(false);
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open, items.length, onOpenChange]);
+  }, [open]);
 
   const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const buttons = Array.from(
-      menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not([disabled])') ?? []
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? []
     );
     if (buttons.length === 0) return;
-    const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      buttons[(currentIdx + 1) % buttons.length].focus();
+      buttons[(current + 1) % buttons.length].focus();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      buttons[(currentIdx - 1 + buttons.length) % buttons.length].focus();
+      buttons[(current - 1 + buttons.length) % buttons.length].focus();
     } else if (e.key === 'Home') {
       e.preventDefault();
       buttons[0].focus();
@@ -1083,98 +988,97 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
   };
 
   return (
-    <div ref={containerRef} className={`relative inline-flex ${className}`}>
+    <>
       <IconButton
         ref={triggerRef}
         label={label}
         size={size}
-        pressed={open}
+        aria-haspopup="menu"
+        aria-expanded={open}
         onClick={(e) => {
           e.stopPropagation();
-          onOpenChange(!open);
+          openMenu();
         }}
       >
-        <MoreHorizontalIcon size={18} />
+        <MoreIcon size={16} />
       </IconButton>
 
-      {open && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label={label}
-          onKeyDown={handleMenuKeyDown}
-          onClick={(e) => e.stopPropagation()}
-          className={`absolute right-0 z-[50] min-w-[160px] p-1.5 rounded-2xl bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated),inset_0_1px_0_var(--surface-highlight)] animate-scale-in ${
-            openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-          }`}
-        >
-          {items.map((item, idx) =>
-            item === 'divider' ? (
-              <div key={`div-${idx}`} role="separator" className="my-1 h-px bg-[var(--separator)]" />
-            ) : (
-              <button
-                key={item.label}
-                type="button"
-                role="menuitem"
-                disabled={item.disabled}
-                onClick={() => {
-                  onOpenChange(false);
-                  item.onSelect();
-                }}
-                className={`w-full rounded-xl px-3 py-2 text-left text-[14px] font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                  item.tone === 'danger'
-                    ? 'text-[var(--tone-expense)] hover:bg-[var(--tone-expense-soft)]'
-                    : 'text-[var(--label-primary)] hover:bg-[var(--bg-fill)]'
-                }`}
-              >
-                {item.label}
-              </button>
-            )
-          )}
-        </div>
-      )}
-    </div>
+      {open && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={menuRef}
+              role="menu"
+              onKeyDown={handleMenuKeyDown}
+              style={{
+                top: pos?.top ?? 64,
+                left: pos?.left ?? 16,
+                minWidth: 172,
+              }}
+              className="warm-float fixed z-[400] rounded-[var(--ui-radius-card)] p-1.5"
+            >
+              {items.map((item, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpen(false);
+                    item.onSelect();
+                  }}
+                  className={`flex w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-left text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    item.danger
+                      ? 'text-[var(--ui-status-danger-fg)] hover:bg-[var(--ui-status-danger-bg)]'
+                      : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-surface-interactive-hover)]'
+                  }`}
+                >
+                  {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>,
+            document.body
+          )
+        : null}
+    </>
   );
 };
 
-/* ============================== PickerSheet ============================== */
+/* ── PickerSheet ───────────────────────────────────────────── */
 
-export interface PickerOption<T extends string | number = string | number> {
+export interface PickerOption<T extends string | number> {
   value: T;
   label: string;
-  subtitle?: string;
-  disabled?: boolean;
+  description?: string;
+  badge?: string;
 }
 
-export interface PickerSheetProps<T extends string | number = string | number> {
+export interface PickerSheetProps<T extends string | number> {
   open: boolean;
   onClose: () => void;
   title: string;
   options: PickerOption<T>[];
   value: T | null | undefined;
   onSelect: (value: T) => void;
-  emptyLabel?: string;
-  footer?: ReactNode;
+  emptyText?: string;
 }
 
-export function PickerSheet<T extends string | number = string | number>({
+export function PickerSheet<T extends string | number>({
   open,
   onClose,
   title,
   options,
   value,
   onSelect,
-  emptyLabel = '暂无可选项',
-  footer,
+  emptyText = '暂无可选项',
 }: PickerSheetProps<T>) {
   return (
-    <SheetDialog open={open} onClose={onClose} title={title} variant="dialog" footer={footer}>
+    <SheetDialog open={open} onClose={onClose} title={title} maxWidthClass="min-[840px]:max-w-[420px]">
       {options.length === 0 ? (
-        <div className="px-5 py-10 text-center text-[14px] text-[var(--label-secondary)]">
-          {emptyLabel}
-        </div>
+        <p className="py-8 text-center text-[13px] text-[var(--ui-text-muted)]">{emptyText}</p>
       ) : (
-        <div role="listbox" aria-label={title} className="space-y-1">
+        <div role="listbox" aria-label={title} className="flex flex-col gap-1">
           {options.map((opt) => {
             const selected = opt.value === value;
             return (
@@ -1183,36 +1087,29 @@ export function PickerSheet<T extends string | number = string | number>({
                 type="button"
                 role="option"
                 aria-selected={selected}
-                disabled={opt.disabled}
                 onClick={() => {
+                  void lifecycle.impactLight();
                   onSelect(opt.value);
                   onClose();
                 }}
-                className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                  selected ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--bg-fill)]'
+                className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[var(--ui-radius-ctrl)] px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                  selected
+                    ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
+                    : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-surface-interactive-hover)]'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <div
-                    className={`text-[15px] truncate ${
-                      selected
-                        ? 'font-semibold text-[var(--accent-text)]'
-                        : 'font-medium text-[var(--label-primary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </div>
-                  {opt.subtitle && (
-                    <div className="text-[12.5px] text-[var(--label-secondary)] truncate mt-0.5">
-                      {opt.subtitle}
+                <div className="min-w-0">
+                  <div className="truncate text-[14px] font-medium">{opt.label}</div>
+                  {opt.description ? (
+                    <div className="mt-0.5 truncate text-[12px] text-[var(--ui-text-muted)]">
+                      {opt.description}
                     </div>
-                  )}
+                  ) : null}
                 </div>
-                {selected && (
-                  <span className="text-[var(--accent-text)] flex-shrink-0">
-                    <CheckIcon size={18} />
-                  </span>
-                )}
+                <div className="flex shrink-0 items-center gap-2">
+                  {opt.badge ? <Badge>{opt.badge}</Badge> : null}
+                  {selected ? <CheckIcon size={16} /> : null}
+                </div>
               </button>
             );
           })}

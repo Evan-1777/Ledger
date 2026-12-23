@@ -69,10 +69,18 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/transactions", s.requireAuth(s.handleListTransactions))
 	s.mux.HandleFunc("GET /api/transactions/window", s.requireAuth(s.handleListTransactionWindow))
 	s.mux.HandleFunc("POST /api/transactions", s.requireAuth(s.handleCreateTransaction))
+	s.mux.HandleFunc("POST /api/transactions/batch-delete", s.requireAuth(s.handleBatchDeleteTransactions))
+	s.mux.HandleFunc("POST /api/transactions/batch-update", s.requireAuth(s.handleBatchUpdateTransactions))
 	s.mux.HandleFunc("PUT /api/transactions/{id}", s.requireAuth(s.handleUpdateTransaction))
 	s.mux.HandleFunc("DELETE /api/transactions/{id}", s.requireAuth(s.handleDeleteTransaction))
 	s.mux.HandleFunc("POST /api/transactions/{id}/refund", s.requireAuth(s.handleRefundTransaction))
 	s.mux.HandleFunc("DELETE /api/transactions/{id}/refund", s.requireAuth(s.handleCancelRefundTransaction))
+
+	// Transaction templates routes
+	s.mux.HandleFunc("GET /api/templates", s.requireAuth(s.handleListTemplates))
+	s.mux.HandleFunc("POST /api/templates", s.requireAuth(s.handleCreateTemplate))
+	s.mux.HandleFunc("PUT /api/templates/{id}", s.requireAuth(s.handleUpdateTemplate))
+	s.mux.HandleFunc("DELETE /api/templates/{id}", s.requireAuth(s.handleDeleteTemplate))
 
 	// Subscription routes
 	s.mux.HandleFunc("GET /api/subscription-groups", s.requireAuth(s.handleListSubscriptionGroups))
@@ -84,6 +92,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/subscriptions", s.requireAuth(s.handleCreateSubscription))
 	s.mux.HandleFunc("PUT /api/subscriptions/{id}", s.requireAuth(s.handleUpdateSubscription))
 	s.mux.HandleFunc("PUT /api/subscriptions/reorder", s.requireAuth(s.handleReorderSubscriptions))
+	s.mux.HandleFunc("POST /api/subscriptions/{id}/record", s.requireAuth(s.handleRecordSubscription))
 	s.mux.HandleFunc("DELETE /api/subscriptions/{id}", s.requireAuth(s.handleDeleteSubscription))
 
 	// Exchange rate routes
@@ -94,6 +103,16 @@ func (s *Server) routes() {
 	// Stats routes
 	s.mux.HandleFunc("GET /api/stats/summary", s.requireAuth(s.handleStatsSummary))
 	s.mux.HandleFunc("GET /api/stats/range", s.requireAuth(s.handleStatsRange))
+
+	// Budget routes
+	s.mux.HandleFunc("GET /api/budgets", s.requireAuth(s.handleListBudgets))
+	s.mux.HandleFunc("PUT /api/budgets", s.requireAuth(s.handleUpsertBudget))
+	s.mux.HandleFunc("DELETE /api/budgets/{id}", s.requireAuth(s.handleDeleteBudget))
+
+	// Export & backup routes
+	s.mux.HandleFunc("GET /api/export/transactions.csv", s.requireAuth(s.handleExportTransactionsCSV))
+	s.mux.HandleFunc("GET /api/export/backup.json", s.requireAuth(s.handleExportBackupJSON))
+	s.mux.HandleFunc("GET /api/export/backup.db", s.requireAuth(s.handleExportBackupDB))
 
 	// Static & SPA fallback
 	if s.staticFS != nil {

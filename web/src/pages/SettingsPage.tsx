@@ -1,142 +1,190 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FC, FormEvent } from 'react';
-import { ApiError, api } from '../lib/api';
-import type { Category, PaymentMethod, Tag } from '../lib/api';
-import { toLocalInputValue } from '../lib/format';
+import type { FC } from 'react';
+import { api } from '../lib/api';
+import type { Category, PaymentMethod, Tag, TransactionTemplate } from '../lib/api';
 import { isNativePlatform } from '../native/platform';
 import { validateServerUrlPolicy } from '../native/serverUrl';
-import { useLedger } from '../state/LedgerContext';
-import { usePreferences } from '../state/PreferencesContext';
-import type { ThemeMode } from '../state/PreferencesContext';
-import { useSession } from '../state/SessionContext';
 import { useAppShell } from '../components/AppShell';
+import type { SettingsSection } from '../components/AppShell';
 import {
-  Badge,
-  Button,
-  ConfirmDialog,
-  ErrorState,
-  PageHeader,
-  PAGE_WIDTH,
-  PillTabs,
-  GroupedCard,
-  IconButton,
-  OverflowMenu,
-  SegmentedControl,
-  SheetDialog,
-  SkeletonList,
-} from '../components/primitives';
-import {
-  CheckIcon,
+  BookmarkIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
-  CloseIcon,
+  ChevronUpIcon,
+  DownloadIcon,
   EditIcon,
-  LogOutIcon,
-  MoonIcon,
+  LockIcon,
+  LogoutIcon,
   MonitorIcon,
+  MoonIcon,
   PlusIcon,
   RefreshIcon,
   ServerIcon,
   SunIcon,
+  TagIcon,
   TrashIcon,
 } from '../components/Icons';
+import {
+  Badge,
+  Button,
+  CapsuleTabs,
+  ConfirmDialog,
+  ErrorState,
+  GroupedCard,
+  OverflowMenu,
+  PageHeader,
+  SheetDialog,
+  Skeleton,
+} from '../components/primitives';
+import { useLedger } from '../state/LedgerContext';
+import { usePreferences } from '../state/PreferencesContext';
+import type { ThemeMode } from '../state/PreferencesContext';
+import { useSession } from '../state/SessionContext';
+import { parsePositiveAmount } from './recordRules';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.0.0';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0';
 
-type TopSection = 'categories' | 'channels';
-
-type PendingDelete =
-  | { kind: 'category'; item: Category }
-  | { kind: 'tag'; item: Tag }
-  | { kind: 'channel'; item: PaymentMethod }
-  | null;
-
-type ChannelDialogState =
-  | { mode: 'create'; defaultType: 'asset' | 'liability' }
-  | { mode: 'edit'; channel: PaymentMethod }
-  | null;
-
-function formatDeleteConflict(err: unknown, fallback: string): string {
-  if (err instanceof ApiError && err.status === 409) {
-    return err.message || '该项目已被已有账单引用，无法删除';
-  }
-  return err instanceof Error ? err.message : fallback;
+function useIsExpandedViewport(): boolean {
+  const [expanded, setExpanded] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 840 : true
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setExpanded(window.innerWidth >= 840);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return expanded;
 }
 
 export const SettingsPage: FC = () => {
-  const ledger = useLedger();
-  const shell = useAppShell();
-  const prefs = usePreferences();
-  const session = useSession();
-
   const {
     categories,
     paymentMethods,
     configLoading,
     configLoaded,
     configError,
+    exchangeRate,
+    exchangeRateSaving,
+    updateExchangeRate,
+    syncExchangeRate,
+    templates,
     refreshConfig,
     onConfigMutated,
+    onTemplatesMutated,
     showToast,
-  } = ledger;
+  } = useLedger();
+  const { settingsSection } = useAppShell();
+  const { themeMode, setThemeMode } = usePreferences();
+  const { serverUrl, isInsecureLocalHttp, updateServer, logout } = useSession();
 
-  const isNative = isNativePlatform();
-  const [desktop, setDesktop] = useState(() => window.matchMedia?.('(min-width: 1024px)').matches ?? false);
+  const native = isNativePlatform();
+  const isExpanded = useIsExpandedViewport();
 
+  const [section, setSection] = useState<SettingsSection>(settingsSection);
   useEffect(() => {
-    const query = window.matchMedia?.('(min-width: 1024px)');
-    if (!query) return;
-    const update = () => setDesktop(query.matches);
-    query.addEventListener?.('change', update);
-    return () => query.removeEventListener?.('change', update);
-  }, []);
+    setSection(settingsSection);
+  }, [settingsSection]);
 
-  const [section, setSection] = useState<TopSection>(
-    shell.settingsSection === 'channels' ? 'channels' : 'categories'
-  );
-  const [catType, setCatType] = useState<'expense' | 'income'>('expense');
+  // Category state
+  const [catFilter, setCatFilter] = useState<'expense' | 'income'>('expense');
+  const [activeCategoryId, setActiveCategoryId] = useState<number | null>(null);
   const [newCatName, setNewCatName] = useState('');
-  const [addingCat, setAddingCat] = useState(false);
-  const addingCatRef = useRef(false);
+  const [creatingCat, setCreatingCat] = useState(false);
+  const [renamingCatId, setRenamingCatId] = useState<number | null>(null);
+  const [renameCatValue, setRenameCatValue] = useState('');
 
-  const [editingCatId, setEditingCatId] = useState<number | null>(null);
-  const [editingCatName, setEditingCatName] = useState('');
-  const [savingCatRename, setSavingCatRename] = useState(false);
+  // Tag state
+  const [newTagName, setNewTagName] = useState('');
+  const tagSubmitLockRef = useRef(false);
+  const [renamingTagId, setRenamingTagId] = useState<number | null>(null);
+  const [renameTagValue, setRenameTagValue] = useState('');
 
-  const [reordering, setReordering] = useState(false);
-  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  // Channel dialog state
+  const [channelDialogOpen, setChannelDialogOpen] = useState(false);
+  const [editingChannel, setEditingChannel] = useState<PaymentMethod | null>(null);
+  const [channelType, setChannelType] = useState<'asset' | 'liability'>('asset');
+  const [channelName, setChannelName] = useState('');
+  const [channelInitial, setChannelInitial] = useState('0');
+  const [channelLimit, setChannelLimit] = useState('0');
+  const [channelError, setChannelError] = useState('');
+  const [channelBusy, setChannelBusy] = useState(false);
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
-  const [channelDialog, setChannelDialog] = useState<ChannelDialogState>(null);
-  const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  // Template dialog state
+  const [tplDialogOpen, setTplDialogOpen] = useState(false);
+  const [editingTpl, setEditingTpl] = useState<TransactionTemplate | null>(null);
+  const [tplName, setTplName] = useState('');
+  const [tplType, setTplType] = useState<'expense' | 'income'>('expense');
+  const [tplAmount, setTplAmount] = useState('');
+  const [tplCatId, setTplCatId] = useState('');
+  const [tplTagId, setTplTagId] = useState('');
+  const [tplPmId, setTplPmId] = useState('');
+  const [tplDesc, setTplDesc] = useState('');
+  const [tplBusy, setTplBusy] = useState(false);
 
-  // Sync top section when navigated from RecordSheet / AssetsPage
+  // Exchange rate input
+  const [rateInput, setRateInput] = useState(exchangeRate.usd_cny.toFixed(4));
   useEffect(() => {
-    if (shell.settingsSection === 'channels') {
-      setSection('channels');
-    } else if (shell.settingsSection === 'categories') {
-      setSection('categories');
+    setRateInput(exchangeRate.usd_cny.toFixed(4));
+  }, [exchangeRate.usd_cny]);
+
+  // Native server update
+  const [serverInput, setServerInput] = useState(serverUrl ?? '');
+  useEffect(() => {
+    setServerInput(serverUrl ?? '');
+  }, [serverUrl]);
+  const [serverBusy, setServerBusy] = useState(false);
+  const [exportingKind, setExportingKind] = useState<'csv' | 'json' | 'db' | null>(null);
+
+  const handleExport = async (kind: 'csv' | 'json' | 'db') => {
+    setExportingKind(kind);
+    try {
+      const filename = await api.downloadExport(kind);
+      showToast('success', `已导出 ${filename}`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '导出失败');
+    } finally {
+      setExportingKind(null);
     }
-  }, [shell.settingsSection]);
+  };
+
+  // Shared delete confirmation
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'category' | 'tag' | 'channel' | 'template';
+    id: number;
+    name: string;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
 
   const userCategories = useMemo(
     () =>
       categories
-        .filter((c) => c.type === catType)
+        .filter((c) => c.type === catFilter)
         .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id),
-    [categories, catType]
+    [categories, catFilter]
   );
 
   const systemCategories = useMemo(
-    () =>
-      categories
-        .filter((c) => c.type === 'system')
-        .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id),
+    () => categories.filter((c) => c.type === 'system'),
     [categories]
   );
 
-  const selectedCategory = userCategories.find((c) => c.id === selectedCategoryId) ?? null;
+  const activeCategory = useMemo(
+    () => categories.find((c) => c.id === activeCategoryId) ?? null,
+    [categories, activeCategoryId]
+  );
+
+  // Desktop master-detail auto-selection so the right tag pane is populated immediately
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 840) return;
+    if (section !== 'categories') return;
+    if (userCategories.length === 0) return;
+    const stillVisible = userCategories.some((c) => c.id === activeCategoryId);
+    if (!stillVisible) {
+      setActiveCategoryId(userCategories[0].id);
+    }
+  }, [section, userCategories, activeCategoryId]);
 
   const assetChannels = useMemo(
     () =>
@@ -154,1142 +202,1127 @@ export const SettingsPage: FC = () => {
     [paymentMethods]
   );
 
-  const handleAddCategory = async (e: FormEvent) => {
-    e.preventDefault();
-    if (addingCatRef.current) return;
+  // Category actions
+  const handleAddCategory = async () => {
     const trimmed = newCatName.trim();
     if (!trimmed) return;
-    if (userCategories.some((c) => c.name === trimmed)) {
-      showToast('error', `已存在同名${catType === 'income' ? '收入' : '支出'}分类`);
-      return;
-    }
-
-    addingCatRef.current = true;
-    setAddingCat(true);
+    setCreatingCat(true);
     try {
-      const nextOrder =
-        userCategories.reduce((max, c) => Math.max(max, c.sort_order), 0) + 1;
-      await api.createCategory(trimmed, nextOrder, catType);
+      const created = await api.createCategory(trimmed, userCategories.length + 1, catFilter);
       setNewCatName('');
-      showToast('success', '分类已添加');
+      setActiveCategoryId(created.id);
+      showToast('success', `已添加分类「${trimmed}」`);
       await onConfigMutated();
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '添加分类失败');
     } finally {
-      addingCatRef.current = false;
-      setAddingCat(false);
+      setCreatingCat(false);
     }
   };
 
-  const handleToggleExcludeFromStats = async (cat: Category) => {
-    if (cat.type === 'system') return;
-    const nextVal = !cat.exclude_from_stats;
+  const handleRenameCategory = async (cat: Category) => {
+    const trimmed = renameCatValue.trim();
+    if (!trimmed || trimmed === cat.name) {
+      setRenamingCatId(null);
+      return;
+    }
     try {
-      await api.updateCategory(cat.id, cat.name, cat.sort_order, cat.type, nextVal);
-      showToast('success', nextVal ? '已设为不计入统计' : '已恢复计入统计');
-      await onConfigMutated();
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '更新分类失败');
-    }
-  };
-
-  const startRenameCategory = (cat: Category) => {
-    setEditingCatId(cat.id);
-    setEditingCatName(cat.name);
-  };
-
-  const commitRenameCategory = async (cat: Category) => {
-    if (savingCatRename || cat.type === 'system') return;
-    const trimmed = editingCatName.trim();
-    if (!trimmed) {
-      showToast('error', '分类名称不能为空');
-      return;
-    }
-    if (trimmed === cat.name) {
-      setEditingCatId(null);
-      return;
-    }
-    if (userCategories.some((c) => c.id !== cat.id && c.name === trimmed)) {
-      showToast('error', '同类型下已存在重名分类');
-      return;
-    }
-    setSavingCatRename(true);
-    try {
-      await api.updateCategory(
-        cat.id,
-        trimmed,
-        cat.sort_order,
-        cat.type,
-        cat.exclude_from_stats
-      );
-      setEditingCatId(null);
+      await api.updateCategory(cat.id, trimmed, cat.sort_order, cat.type === 'income' ? 'income' : 'expense', cat.exclude_from_stats);
+      setRenamingCatId(null);
       showToast('success', '分类已重命名');
       await onConfigMutated();
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '重命名失败');
-    } finally {
-      setSavingCatRename(false);
     }
   };
 
-  const handleMoveCategory = async (cat: Category, direction: -1 | 1) => {
-    if (reordering || cat.type === 'system') return;
-    const idx = userCategories.findIndex((c) => c.id === cat.id);
-    const swapIdx = idx + direction;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= userCategories.length) return;
-    const target = userCategories[swapIdx];
-    if (target.type === 'system') return;
-
-    const orderA = cat.sort_order;
-    const orderB = target.sort_order === orderA ? orderA + direction : target.sort_order;
-
-    setReordering(true);
+  const handleToggleExclude = async (cat: Category) => {
     try {
-      await api.updateCategory(cat.id, cat.name, orderB, cat.type, cat.exclude_from_stats);
+      await api.updateCategory(
+        cat.id,
+        cat.name,
+        cat.sort_order,
+        cat.type === 'income' ? 'income' : 'expense',
+        !cat.exclude_from_stats
+      );
+      showToast('success', !cat.exclude_from_stats ? '已设为不计入统计' : '已恢复计入统计');
+      await onConfigMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '更新口径失败');
+    }
+  };
+
+  const handleReorderCategory = async (cat: Category, dir: -1 | 1) => {
+    const idx = userCategories.findIndex((c) => c.id === cat.id);
+    const targetIdx = idx + dir;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= userCategories.length) return;
+    const neighbor = userCategories[targetIdx];
+    const orderA = neighbor.sort_order === cat.sort_order ? targetIdx + 1 : neighbor.sort_order;
+    const orderB = neighbor.sort_order === cat.sort_order ? idx + 1 : cat.sort_order;
+    const cType = cat.type === 'income' ? 'income' : 'expense';
+    const nType = neighbor.type === 'income' ? 'income' : 'expense';
+    try {
+      await api.updateCategory(cat.id, cat.name, orderA, cType, cat.exclude_from_stats);
       try {
-        await api.updateCategory(
-          target.id,
-          target.name,
-          orderA,
-          target.type,
-          target.exclude_from_stats
-        );
+        await api.updateCategory(neighbor.id, neighbor.name, orderB, nType, neighbor.exclude_from_stats);
       } catch (err) {
-        await api
-          .updateCategory(cat.id, cat.name, orderA, cat.type, cat.exclude_from_stats)
-          .catch(() => {});
+        await api.updateCategory(cat.id, cat.name, cat.sort_order, cType, cat.exclude_from_stats);
         throw err;
       }
       await onConfigMutated();
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '调整排序失败');
-    } finally {
-      setReordering(false);
+      showToast('error', err instanceof Error ? err.message : '调整顺序失败');
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!pendingDelete) return;
-    setDeleting(true);
-    try {
-      if (pendingDelete.kind === 'category') {
-        await api.deleteCategory(pendingDelete.item.id);
-        if (selectedCategoryId === pendingDelete.item.id) setSelectedCategoryId(null);
-        showToast('success', '分类已删除');
-      } else if (pendingDelete.kind === 'tag') {
-        await api.deleteTag(pendingDelete.item.id);
-        showToast('success', '标签已删除');
-      } else {
-        await api.deletePaymentMethod(pendingDelete.item.id);
-        showToast('success', '渠道已删除');
-      }
-      setPendingDelete(null);
-      await onConfigMutated();
-    } catch (err) {
-      setPendingDelete(null);
-      showToast('error', formatDeleteConflict(err, '删除失败'));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const isInitialLoading = configLoading && !configLoaded && categories.length === 0;
-  const isInitialError = Boolean(configError) && !configLoaded && categories.length === 0;
-
-  const tagInspectorProps = {
-    onRequestDeleteTag: (tag: Tag) => setPendingDelete({ kind: 'tag', item: tag }),
-    onMutated: onConfigMutated,
-    showToast,
-  };
-  return (
-    <>
-      <PageHeader title="设置" actions={
-        <SegmentedControl
-          items={[{ key: 'categories', label: '分类与标签' }, { key: 'channels', label: '渠道与账户' }]}
-          value={section}
-          onChange={(k) => setSection(k as TopSection)}
-          ariaLabel="设置分区"
-        />
-      } />
-      <div className={`${PAGE_WIDTH} space-y-5`}>
-
-      {isInitialLoading ? (
-        <SkeletonList groups={2} />
-      ) : isInitialError ? (
-        <ErrorState
-          title="配置加载失败"
-          message={configError!}
-          onRetry={() => void refreshConfig()}
-        />
-      ) : section === 'categories' ? (
-        <div className="space-y-4">
-          {/* Expense / Income sub-switch + inline add */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <PillTabs items={[{ key: 'expense', label: '支出分类' }, { key: 'income', label: '收入分类' }]} value={catType} ariaLabel="分类类型" onChange={(type) => {
-              if (type === catType) return;
-              setCatType(type);
-              setSelectedCategoryId(null);
-              setEditingCatId(null);
-            }} />
-
-            <form
-              onSubmit={(e) => void handleAddCategory(e)}
-              className="flex items-center gap-2 flex-1 sm:max-w-[320px]"
-            >
-              <input
-                type="text"
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
-                placeholder={`新增${catType === 'income' ? '收入' : '支出'}分类`}
-                aria-label="新增分类名称"
-                className="flex-1 min-w-0 h-[44px] px-4 rounded-[var(--r-pill)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] text-[14px] text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] outline-none focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-              />
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                loading={addingCat}
-                disabled={!newCatName.trim()}
-              >
-                <PlusIcon size={15} />
-                <span>添加</span>
-              </Button>
-            </form>
-          </div>
-
-          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="min-w-0 space-y-4">
-          <GroupedCard>
-            {userCategories.length === 0 ? (
-              <div className="px-4 py-8 text-center text-[13.5px] text-[var(--label-secondary)]">
-                暂无{catType === 'income' ? '收入' : '支出'}分类
-              </div>
-            ) : (
-              userCategories.map((cat, idx) => {
-                const isEditing = editingCatId === cat.id;
-                return (
-                  <div
-                    key={cat.id}
-                    onClick={() => {
-                      if (!isEditing) setSelectedCategoryId(cat.id);
-                    }}
-                    className={`relative flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-panel)] after:pointer-events-none after:absolute after:bottom-0 after:left-4 after:right-16 after:h-px after:bg-[var(--separator)] last:after:hidden ${selectedCategoryId === cat.id ? 'bg-[var(--bg-panel)]' : ''}`}
-                  >
-                    {isEditing ? (
-                      <div
-                        className="flex items-center gap-2 flex-1 min-w-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="text"
-                          value={editingCatName}
-                          autoFocus
-                          aria-label="重命名分类"
-                          onChange={(e) => setEditingCatName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void commitRenameCategory(cat);
-                            } else if (e.key === 'Escape') {
-                              e.stopPropagation();
-                              setEditingCatId(null);
-                            }
-                          }}
-                          className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg-grouped)] border border-[var(--accent)] text-[14.5px] text-[var(--label-primary)] outline-none focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-                        />
-                        <IconButton
-                          label="保存重命名"
-                          disabled={savingCatRename}
-                          onClick={() => void commitRenameCategory(cat)}
-                        >
-                          <CheckIcon size={16} />
-                        </IconButton>
-                        <IconButton label="取消重命名" onClick={() => setEditingCatId(null)}>
-                          <CloseIcon size={16} />
-                        </IconButton>
-                      </div>
-                    ) : (
-                      <>
-                        <button type="button" aria-pressed={selectedCategoryId === cat.id} onClick={() => setSelectedCategoryId(cat.id)} className="min-w-0 flex-1 text-left">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
-                              {cat.name}
-                            </span>
-                            {cat.exclude_from_stats && (
-                              <Badge tone="neutral">不计入统计</Badge>
-                            )}
-                          </div>
-                           {cat.tags.length > 0 && (
-                             <div className="mt-1 flex flex-wrap gap-1">
-                               {cat.tags.slice(0, 4).map((tag) => <span key={tag.id} className="max-w-full truncate rounded-full bg-[var(--bg-fill)] px-2 py-0.5 text-[11.5px] text-[var(--label-secondary)]">{tag.name}</span>)}
-                               {cat.tags.length > 4 && <span className="px-1 text-[12px] text-[var(--label-secondary)]">+{cat.tags.length - 4}</span>}
-                             </div>
-                           )}
-                        </button>
-
-                        <div
-                          className="flex items-center gap-1 flex-shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <OverflowMenu
-                            label={`分类操作：${cat.name}`}
-                            open={openMenuKey === `cat-${cat.id}`}
-                            onOpenChange={(next) =>
-                              setOpenMenuKey(next ? `cat-${cat.id}` : null)
-                            }
-                            items={[
-                              {
-                                label: cat.exclude_from_stats ? '计入统计' : '不计入统计',
-                                onSelect: () => void handleToggleExcludeFromStats(cat),
-                              },
-                              {
-                                label: '重命名',
-                                onSelect: () => startRenameCategory(cat),
-                              },
-                              {
-                                label: '上移',
-                                disabled: reordering || idx <= 0,
-                                onSelect: () => void handleMoveCategory(cat, -1),
-                              },
-                              {
-                                label: '下移',
-                                disabled: reordering || idx >= userCategories.length - 1,
-                                onSelect: () => void handleMoveCategory(cat, 1),
-                              },
-                              'divider',
-                              {
-                                label: '删除',
-                                tone: 'danger',
-                                onSelect: () => setPendingDelete({ kind: 'category', item: cat }),
-                              },
-                            ]}
-                          />
-                          <ChevronRightIcon
-                            size={16}
-                            className="text-[var(--label-tertiary)] pointer-events-none"
-                          />
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </GroupedCard>
-
-          {/* Read-only system categories */}
-          {systemCategories.length > 0 && (
-            <section aria-label="系统内置分类" className="space-y-1.5">
-              <h3 className="m-0 px-1.5 text-[13px] font-semibold text-[var(--label-secondary)]">
-                系统内置分类
-              </h3>
-              <GroupedCard className="space-y-1">
-                {systemCategories.map((cat) => (
-                  <div
-                    key={cat.id}
-                    className="flex items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <span className="text-[14.5px] font-medium text-[var(--label-primary)]">
-                      {cat.name}
-                    </span>
-                    <Badge tone="neutral">系统内置</Badge>
-                  </div>
-                ))}
-              </GroupedCard>
-            </section>
-          )}
-          </div>
-          {desktop && (
-            <section aria-label="细分标签" className="min-w-0 rounded-[var(--r-lg)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] p-5">
-              <h2 className="break-words text-[16px] font-semibold">{selectedCategory ? `${selectedCategory.name} · 细分标签` : '细分标签'}</h2>
-              {selectedCategory && <TagInspectorContent key={selectedCategory.id} category={selectedCategory} {...tagInspectorProps} />}
-            </section>
-          )}
-          </div>
-        </div>
-      ) : (
-        /* Channels & Accounts section: 2 columns desktop / stacked mobile */
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-          <ChannelPanel
-            title="资产渠道"
-            items={assetChannels}
-            openMenuKey={openMenuKey}
-            onOpenMenuChange={setOpenMenuKey}
-            onAdd={() => setChannelDialog({ mode: 'create', defaultType: 'asset' })}
-            onEdit={(ch) => setChannelDialog({ mode: 'edit', channel: ch })}
-            onDelete={(ch) => setPendingDelete({ kind: 'channel', item: ch })}
-          />
-          <ChannelPanel
-            title="负债渠道"
-            items={liabilityChannels}
-            openMenuKey={openMenuKey}
-            onOpenMenuChange={setOpenMenuKey}
-            onAdd={() => setChannelDialog({ mode: 'create', defaultType: 'liability' })}
-            onEdit={(ch) => setChannelDialog({ mode: 'edit', channel: ch })}
-            onDelete={(ch) => setPendingDelete({ kind: 'channel', item: ch })}
-          />
-        </div>
-      )}
-
-      <ExchangeRateCard />
-
-      {/* Native-only server connection card (strictly hidden on Web) */}
-      {isNative && (
-        <NativeConnectionCard
-          serverUrl={session.serverUrl}
-          isInsecureLocalHttp={session.isInsecureLocalHttp}
-          onUpdateServer={async (rawUrl) => {
-            await session.updateServer(rawUrl);
-            showToast('info', '服务器地址已更新，请重新解锁');
-          }}
-        />
-      )}
-
-      {/* Appearance & Account block */}
-      <GroupedCard className="lg:hidden">
-        <div className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <span className="text-[14.5px] font-medium text-[var(--label-primary)]">外观主题</span>
-          <SegmentedControl
-            items={[
-              { key: 'system', label: '跟随系统', icon: <MonitorIcon size={14} /> },
-              { key: 'light', label: '浅色', icon: <SunIcon size={14} /> },
-              { key: 'dark', label: '深色', icon: <MoonIcon size={14} /> },
-            ]}
-            value={prefs.themeMode}
-            onChange={(k) => prefs.setThemeMode(k as ThemeMode)}
-            ariaLabel="外观主题"
-            className="w-full sm:w-auto [&_svg]:hidden min-[360px]:[&_svg]:block"
-          />
-        </div>
-
-        <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-          <span className="text-[14.5px] font-medium text-[var(--label-primary)]">会话管理</span>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setLogoutConfirmOpen(true)}
-          >
-            <LogOutIcon size={15} />
-            <span>退出登录</span>
-          </Button>
-        </div>
-      </GroupedCard>
-
-      </div>
-      {!desktop && section === 'categories' && selectedCategory && (
-        <TagDrawer category={selectedCategory} onClose={() => setSelectedCategoryId(null)} {...tagInspectorProps} />
-      )}
-
-      {/* Channel Create / Edit Dialog */}
-      {channelDialog && (
-        <ChannelDialog
-          state={channelDialog}
-          nextSortOrder={
-            paymentMethods.reduce((max, p) => Math.max(max, p.sort_order), 0) + 1
-          }
-          onClose={() => setChannelDialog(null)}
-          onSaved={async () => {
-            setChannelDialog(null);
-            await onConfigMutated();
-          }}
-          showToast={showToast}
-        />
-      )}
-
-      {/* Entity Delete Confirmation */}
-      <ConfirmDialog
-        open={Boolean(pendingDelete)}
-        title={
-          pendingDelete?.kind === 'category'
-            ? '删除分类'
-            : pendingDelete?.kind === 'tag'
-              ? '删除标签'
-              : '删除渠道'
-        }
-        description="删除后不可恢复。"
-        detail={pendingDelete?.item.name}
-        confirmLabel="删除"
-        cancelLabel="取消"
-        tone="danger"
-        loading={deleting}
-        onConfirm={() => void handleConfirmDelete()}
-        onCancel={() => setPendingDelete(null)}
-      />
-
-      {/* Logout Confirmation */}
-      <ConfirmDialog
-        open={logoutConfirmOpen}
-        title="退出登录"
-        description="退出后需要重新输入密码解锁账本。"
-        confirmLabel="退出登录"
-        cancelLabel="取消"
-        tone="danger"
-        onConfirm={() => {
-          setLogoutConfirmOpen(false);
-          void session.logout();
-        }}
-        onCancel={() => setLogoutConfirmOpen(false)}
-      />
-    </>
-  );
-};
-
-interface ChannelPanelProps {
-  title: string;
-  items: PaymentMethod[];
-  openMenuKey: string | null;
-  onOpenMenuChange: (key: string | null) => void;
-  onAdd: () => void;
-  onEdit: (ch: PaymentMethod) => void;
-  onDelete: (ch: PaymentMethod) => void;
-}
-
-const ChannelPanel: FC<ChannelPanelProps> = ({
-  title,
-  items,
-  openMenuKey,
-  onOpenMenuChange,
-  onAdd,
-  onEdit,
-  onDelete,
-}) => (
-  <GroupedCard>
-    <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--separator)] rounded-t-2xl">
-      <div className="flex items-baseline gap-2">
-        <h2 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">{title}</h2>
-        <span className="text-[12px] text-[var(--label-tertiary)]">{items.length} 个</span>
-      </div>
-      <Button variant="tinted" size="sm" onClick={onAdd}>
-        <PlusIcon size={14} />
-        <span>新增</span>
-      </Button>
-    </div>
-
-    {items.length === 0 ? (
-      <div className="px-4 py-8 text-center text-[13.5px] text-[var(--label-secondary)]">
-        暂无{title}
-      </div>
-    ) : (
-      <div className="space-y-1">
-        {items.map((ch) => (
-          <div key={ch.id} className="relative flex items-center justify-between gap-3 px-4 py-3 after:pointer-events-none after:absolute after:bottom-0 after:left-4 after:right-4 after:h-px after:bg-[var(--separator)] last:after:hidden">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
-                {ch.name}
-              </span>
-              <Badge tone={ch.type === 'liability' ? 'expense' : 'income'}>
-                {ch.type === 'liability' ? '负债' : '资产'}
-              </Badge>
-            </div>
-            <OverflowMenu
-              label={`渠道操作：${ch.name}`}
-              open={openMenuKey === `ch-${ch.id}`}
-              onOpenChange={(next) => onOpenMenuChange(next ? `ch-${ch.id}` : null)}
-              items={[
-                { label: '编辑', onSelect: () => onEdit(ch) },
-                'divider',
-                { label: '删除', tone: 'danger', onSelect: () => onDelete(ch) },
-              ]}
-            />
-          </div>
-        ))}
-      </div>
-    )}
-  </GroupedCard>
-);
-
-interface TagInspectorProps {
-  category: Category;
-  onRequestDeleteTag: (tag: Tag) => void;
-  onMutated: () => Promise<void>;
-  showToast: (type: 'success' | 'error' | 'info', msg: string) => void;
-}
-
-function TagDrawer({ onClose, ...props }: TagInspectorProps & { onClose: () => void }) {
-  return (
-    <SheetDialog open onClose={onClose} variant="drawer" title={`${props.category.name} · 细分标签`}>
-      <TagInspectorContent key={props.category.id} {...props} />
-    </SheetDialog>
-  );
-}
-
-const TagInspectorContent: FC<TagInspectorProps> = ({
-  category,
-  onRequestDeleteTag,
-  onMutated,
-  showToast,
-}) => {
-  const [newTagName, setNewTagName] = useState('');
-  const [addingTag, setAddingTag] = useState(false);
-  const addingTagRef = useRef(false);
-
-  const [editingTagId, setEditingTagId] = useState<number | null>(null);
-  const [editingTagName, setEditingTagName] = useState('');
-  const [savingTag, setSavingTag] = useState(false);
-
-  const handleAddTag = async (e: FormEvent) => {
-    e.preventDefault();
-    if (addingTagRef.current) return;
+  // Tag actions
+  const handleAddTag = async () => {
+    if (!activeCategory || tagSubmitLockRef.current) return;
     const trimmed = newTagName.trim();
     if (!trimmed) return;
-    if (category.tags.some((t) => t.name === trimmed)) {
-      showToast('error', '该分类下已存在同名标签');
-      return;
-    }
-
-    addingTagRef.current = true;
-    setAddingTag(true);
+    tagSubmitLockRef.current = true;
     try {
-      const nextOrder =
-        category.tags.reduce((max, t) => Math.max(max, t.sort_order), 0) + 1;
-      await api.createTag(category.id, trimmed, nextOrder);
+      await api.createTag(activeCategory.id, trimmed, activeCategory.tags.length + 1);
       setNewTagName('');
-      showToast('success', '标签已添加');
-      await onMutated();
+      showToast('success', `已添加标签「${trimmed}」`);
+      await onConfigMutated();
     } catch (err) {
-      // Preserve draft text on failure
       showToast('error', err instanceof Error ? err.message : '添加标签失败');
     } finally {
-      addingTagRef.current = false;
-      setAddingTag(false);
+      tagSubmitLockRef.current = false;
     }
   };
 
-  const commitRenameTag = async (tag: Tag) => {
-    if (savingTag) return;
-    const trimmed = editingTagName.trim();
-    if (!trimmed) {
-      showToast('error', '标签名称不能为空');
+  const handleRenameTag = async (tag: Tag) => {
+    const trimmed = renameTagValue.trim();
+    if (!trimmed || trimmed === tag.name) {
+      setRenamingTagId(null);
       return;
     }
-    if (trimmed === tag.name) {
-      setEditingTagId(null);
-      return;
-    }
-    if (category.tags.some((t) => t.id !== tag.id && t.name === trimmed)) {
-      showToast('error', '该分类下已存在重名标签');
-      return;
-    }
-
-    setSavingTag(true);
     try {
       await api.updateTag(tag.id, trimmed, tag.sort_order);
-      setEditingTagId(null);
+      setRenamingTagId(null);
       showToast('success', '标签已重命名');
-      await onMutated();
+      await onConfigMutated();
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '重命名失败');
-    } finally {
-      setSavingTag(false);
+      showToast('error', err instanceof Error ? err.message : '重命名标签失败');
     }
   };
 
-  return (
-    <div className="space-y-4 pt-4">
-          {/* Top add-tag form: input intentionally stays enabled while submitting to avoid dropping focus */}
-          <form onSubmit={(e) => void handleAddTag(e)} className="flex items-center gap-2">
-            <input
-              type="text"
-              value={newTagName}
-              onChange={(e) => setNewTagName(e.target.value)}
-              placeholder="新增细分标签"
-              aria-label="新增细分标签"
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[14.5px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-            />
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              loading={addingTag}
-              disabled={!newTagName.trim()}
-            >
-              添加
-            </Button>
-          </form>
+  // Channel actions
+  const openChannelDialog = (type: 'asset' | 'liability', ch?: PaymentMethod) => {
+    setEditingChannel(ch ?? null);
+    setChannelType(ch?.type ?? type);
+    setChannelName(ch?.name ?? '');
+    setChannelInitial(ch ? ch.initial_balance.toFixed(2) : '0');
+    setChannelLimit(ch ? ch.credit_limit.toFixed(2) : '0');
+    setChannelError('');
+    setChannelDialogOpen(true);
+  };
 
-          {category.tags.length === 0 ? (
-            <div className="py-10 text-center text-[13.5px] text-[var(--label-secondary)]">
-              暂无细分标签
-            </div>
-          ) : (
-            <div className="space-y-1 rounded-[16px] bg-[var(--bg-panel)] px-2">
-              {category.tags.map((tag) => {
-                const isEditing = editingTagId === tag.id;
-                return (
-                  <div
-                    key={tag.id}
-                    className="flex items-center justify-between gap-2 px-4 py-2.5 min-h-[48px]"
-                  >
-                    {isEditing ? (
-                      <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                        <input
-                          type="text"
-                          value={editingTagName}
-                          autoFocus
-                          aria-label="编辑标签名称"
-                          onChange={(e) => setEditingTagName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void commitRenameTag(tag);
-                            } else if (e.key === 'Escape') {
-                              e.stopPropagation();
-                              setEditingTagId(null);
-                            }
-                          }}
-                          className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg-grouped)] border border-[var(--accent)] text-[14px] text-[var(--label-primary)] outline-none focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-                        />
-                        <IconButton
-                          label="保存标签名称"
-                          disabled={savingTag}
-                          onClick={() => void commitRenameTag(tag)}
-                        >
-                          <CheckIcon size={16} />
-                        </IconButton>
-                        <IconButton label="取消编辑标签" onClick={() => setEditingTagId(null)}>
-                          <CloseIcon size={16} />
-                        </IconButton>
-                      </div>
-                    ) : (
-                      <>
-                        <span className="text-[14.5px] font-medium text-[var(--label-primary)] truncate">
-                          {tag.name}
-                        </span>
-                        <div className="flex items-center gap-0.5 flex-shrink-0">
-                          <IconButton
-                            label={`重命名标签：${tag.name}`}
-                            onClick={() => {
-                              setEditingTagId(tag.id);
-                              setEditingTagName(tag.name);
-                            }}
-                          >
-                            <EditIcon size={15} />
-                          </IconButton>
-                          <IconButton
-                            label={`删除标签：${tag.name}`}
-                            tone="danger"
-                            onClick={() => onRequestDeleteTag(tag)}
-                          >
-                            <TrashIcon size={15} />
-                          </IconButton>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-    </div>
-  );
-};
-
-interface ChannelDialogProps {
-  state: NonNullable<ChannelDialogState>;
-  nextSortOrder: number;
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-  showToast: (type: 'success' | 'error' | 'info', msg: string) => void;
-}
-
-const ChannelDialog: FC<ChannelDialogProps> = ({
-  state,
-  nextSortOrder,
-  onClose,
-  onSaved,
-  showToast,
-}) => {
-  const isEdit = state.mode === 'edit';
-  const [name, setName] = useState(isEdit ? state.channel.name : '');
-  const [type, setType] = useState<'asset' | 'liability'>(
-    isEdit ? state.channel.type : state.defaultType
-  );
-  const [initialBalanceStr, setInitialBalanceStr] = useState(
-    isEdit ? String(state.channel.initial_balance) : '0'
-  );
-  const [creditLimitStr, setCreditLimitStr] = useState(
-    isEdit ? String(state.channel.credit_limit) : '0'
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    const trimmed = name.trim();
+  const handleSaveChannel = async () => {
+    const trimmed = channelName.trim();
     if (!trimmed) {
-      setError('请输入渠道名称');
+      setChannelError('请输入渠道名称');
+      return;
+    }
+    const initVal = Number(channelInitial || '0');
+    const limitVal = Number(channelLimit || '0');
+    if (!Number.isFinite(initVal) || initVal < 0) {
+      setChannelError('初始金额不能为负数');
+      return;
+    }
+    if (channelType === 'liability' && (!Number.isFinite(limitVal) || limitVal < 0)) {
+      setChannelError('信用额度不能为负数');
       return;
     }
 
-    const parsedBalance = initialBalanceStr.trim() ? Number(initialBalanceStr.trim()) : 0;
-    if (!Number.isFinite(parsedBalance) || parsedBalance < 0) {
-      setError(type === 'liability' ? '初始欠款需为非负数字' : '初始余额需为非负数字');
-      return;
-    }
-
-    const parsedLimit =
-      type === 'liability'
-        ? creditLimitStr.trim()
-          ? Number(creditLimitStr.trim())
-          : 0
-        : 0;
-    if (!Number.isFinite(parsedLimit) || parsedLimit < 0) {
-      setError('授信额度需为非负数字');
-      return;
-    }
-
-    setSubmitting(true);
-    setError(null);
+    setChannelBusy(true);
     try {
-      if (isEdit) {
+      if (editingChannel) {
         await api.updatePaymentMethod(
-          state.channel.id,
+          editingChannel.id,
           trimmed,
-          state.channel.sort_order,
-          type,
-          Math.round(parsedBalance * 100) / 100,
-          Math.round(parsedLimit * 100) / 100
+          editingChannel.sort_order,
+          channelType,
+          initVal,
+          channelType === 'liability' ? limitVal : 0
         );
         showToast('success', '渠道已更新');
       } else {
         await api.createPaymentMethod(
           trimmed,
-          nextSortOrder,
-          type,
-          Math.round(parsedBalance * 100) / 100,
-          Math.round(parsedLimit * 100) / 100
+          paymentMethods.length + 1,
+          channelType,
+          initVal,
+          channelType === 'liability' ? limitVal : 0
         );
-        showToast('success', '渠道已添加');
+        showToast('success', '已添加渠道');
       }
-      await onSaved();
+      setChannelDialogOpen(false);
+      await onConfigMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败');
+      setChannelError(err instanceof Error ? err.message : '保存渠道失败');
     } finally {
-      setSubmitting(false);
+      setChannelBusy(false);
     }
   };
 
-  return (
-    <SheetDialog
-      open
-      onClose={onClose}
-      title={isEdit ? '编辑渠道' : '新增渠道'}
-      locked={submitting}
-      footer={
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            variant="secondary"
-            size="lg"
-            disabled={submitting}
-            onClick={onClose}
-            className="min-w-[100px]"
-          >
-            取消
-          </Button>
-          <Button
-            type="submit"
-            form="channel-form"
-            variant="primary"
-            size="lg"
-            loading={submitting}
-            className="flex-1 min-w-0"
-          >
-            保存
-          </Button>
-        </div>
+  // Template actions
+  const openTemplateDialog = (tpl?: TransactionTemplate) => {
+    setEditingTpl(tpl ?? null);
+    const tType = tpl?.type === 'income' ? 'income' : 'expense';
+    setTplType(tType);
+    setTplName(tpl?.name ?? '');
+    setTplAmount(tpl && tpl.amount > 0 ? tpl.amount.toFixed(2) : '');
+    setTplDesc(tpl?.description ?? '');
+    setTplCatId(tpl?.category_id ? String(tpl.category_id) : '');
+    setTplTagId(tpl?.tag_id ? String(tpl.tag_id) : '');
+    setTplPmId(tpl?.payment_method_id ? String(tpl.payment_method_id) : '');
+    setTplDialogOpen(true);
+  };
+
+  const handleSaveTemplate = async () => {
+    const trimmed = tplName.trim();
+    if (!trimmed) {
+      showToast('error', '请输入模板名称');
+      return;
+    }
+    setTplBusy(true);
+    try {
+      const payload = {
+        name: trimmed,
+        type: tplType,
+        amount: parsePositiveAmount(tplAmount) ?? 0,
+        description: tplDesc.trim() || trimmed,
+        category_id: tplCatId ? Number(tplCatId) : null,
+        tag_id: tplTagId ? Number(tplTagId) : null,
+        payment_method_id: tplPmId ? Number(tplPmId) : null,
+        sort_order: editingTpl?.sort_order ?? templates.length + 1,
+      };
+      if (editingTpl) {
+        await api.updateTemplate(editingTpl.id, payload);
+        showToast('success', '模板已更新');
+      } else {
+        await api.createTemplate(payload);
+        showToast('success', '已创建模板');
       }
-    >
+      setTplDialogOpen(false);
+      await onTemplatesMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '保存模板失败');
+    } finally {
+      setTplBusy(false);
+    }
+  };
+
+  // Shared delete handler
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      if (pendingDelete.kind === 'category') {
+        await api.deleteCategory(pendingDelete.id);
+        if (activeCategoryId === pendingDelete.id) setActiveCategoryId(null);
+        await onConfigMutated();
+      } else if (pendingDelete.kind === 'tag') {
+        await api.deleteTag(pendingDelete.id);
+        await onConfigMutated();
+      } else if (pendingDelete.kind === 'channel') {
+        await api.deletePaymentMethod(pendingDelete.id);
+        await onConfigMutated();
+      } else if (pendingDelete.kind === 'template') {
+        await api.deleteTemplate(pendingDelete.id);
+        await onTemplatesMutated();
+      }
+      showToast('success', `已删除「${pendingDelete.name}」`);
+      setPendingDelete(null);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '删除失败');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const renderTagManagerBody = (cat: Category) => (
+    <div className="flex flex-col gap-3">
       <form
-        id="channel-form"
-        onSubmit={(e) => void handleSubmit(e)}
-        className="px-5 py-4 space-y-4"
-        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleAddTag();
+        }}
+        className="flex items-center gap-2"
       >
-        <div className="space-y-1.5">
-          <label
-            htmlFor="channel-name-input"
-            className="block text-[13px] font-medium text-[var(--label-secondary)]"
-          >
-            渠道名称
-          </label>
-          <input
-            id="channel-name-input"
-            type="text"
-            value={name}
-            disabled={submitting}
-            placeholder="例如 招行储蓄卡、招商信用卡"
-            onChange={(e) => {
-              setName(e.target.value);
-              setError(null);
-            }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[15px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="text-[13px] font-medium text-[var(--label-secondary)]">账户类型</div>
-          <SegmentedControl
-            items={[
-              { key: 'asset', label: '资产账户' },
-              { key: 'liability', label: '负债账户' },
-            ]}
-            value={type}
-            onChange={(k) => setType(k as 'asset' | 'liability')}
-            disabled={submitting}
-            className="w-full"
-            ariaLabel="账户类型"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label
-            htmlFor="channel-balance-input"
-            className="block text-[13px] font-medium text-[var(--label-secondary)]"
-          >
-            {type === 'liability' ? '初始欠款 (¥)' : '初始余额 (¥)'}
-          </label>
-          <input
-            id="channel-balance-input"
-            type="text"
-            inputMode="decimal"
-            value={initialBalanceStr}
-            disabled={submitting}
-            onChange={(e) => {
-              setInitialBalanceStr(e.target.value);
-              setError(null);
-            }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-          />
-        </div>
-
-        {type === 'liability' && (
-          <div className="space-y-1.5">
-            <label
-              htmlFor="channel-limit-input"
-              className="block text-[13px] font-medium text-[var(--label-secondary)]"
-            >
-              授信额度 (¥)
-            </label>
-            <input
-              id="channel-limit-input"
-              type="text"
-              inputMode="decimal"
-              value={creditLimitStr}
-              disabled={submitting}
-              onChange={(e) => {
-                setCreditLimitStr(e.target.value);
-                setError(null);
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[15px] text-[var(--label-primary)] tabular-nums outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-            />
-          </div>
-        )}
-
-        {error && (
-          <p
-            role="alert"
-            className="m-0 rounded-xl px-3.5 py-2.5 bg-[var(--tone-expense-soft)] text-[13px] font-medium text-[var(--tone-expense)]"
-          >
-            {error}
-          </p>
-        )}
+        <input
+          type="text"
+          placeholder={`为「${cat.name}」新增标签`}
+          value={newTagName}
+          onChange={(e) => setNewTagName(e.target.value)}
+          className="warm-input flex-1"
+        />
+        <Button type="submit" variant="primary" size="sm" disabled={!newTagName.trim()}>
+          添加
+        </Button>
       </form>
-    </SheetDialog>
-  );
-};
 
-const ExchangeRateCard: FC = () => {
-  const { exchangeRate, exchangeRateSaving, updateExchangeRate, syncExchangeRate, showToast } = useLedger();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [action, setAction] = useState<'save' | 'sync' | null>(null);
-  const input = draft ?? exchangeRate.usd_cny.toFixed(4);
-
-  useEffect(() => {
-    setDraft(null);
-    setError(null);
-  }, [exchangeRate.usd_cny, exchangeRate.updated_at, exchangeRate.source]);
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (exchangeRateSaving) return;
-    const value = Number(input.trim());
-    if (!/^\d+(?:\.\d*)?$/.test(input.trim()) || !Number.isFinite(value) || value < 1 || value > 100) {
-      setError('请输入 1.0000 至 100.0000 之间的汇率');
-      return;
-    }
-    setError(null);
-    setAction('save');
-    const ok = await updateExchangeRate(value);
-    setDraft(null);
-    setAction(null);
-    if (ok) showToast('success', '汇率已保存');
-  };
-
-  const sync = async () => {
-    if (exchangeRateSaving) return;
-    setAction('sync');
-    const ok = await syncExchangeRate();
-    if (ok) {
-      setDraft(null);
-      setError(null);
-      showToast('success', '汇率已同步');
-    }
-    setAction(null);
-  };
-
-  return (
-    <section aria-labelledby="exchange-rate-title">
-      <GroupedCard className="space-y-3 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <div className="min-w-0">
-            <h2 id="exchange-rate-title" className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">汇率设置</h2>
-            <p className="m-0 mt-0.5 text-[12px] text-[var(--label-secondary)]">USD → CNY</p>
-          </div>
-          <Button size="sm" variant="tinted" className="min-h-11 lg:min-h-8" disabled={exchangeRateSaving} loading={action === 'sync'} onClick={() => void sync()}>
-            <RefreshIcon size={15} />
-            同步最新汇率
-          </Button>
-        </div>
-        <form className="space-y-1.5" onSubmit={(event) => void save(event)} noValidate>
-          <div className="flex items-center gap-2 sm:max-w-xs">
-            <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl bg-[var(--bg-grouped)] px-3 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
-              <label htmlFor="exchange-rate-input" className="shrink-0 text-[13px] font-medium text-[var(--label-secondary)]">1 USD = ¥</label>
-              <input
-                id="exchange-rate-input"
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                value={input}
-                disabled={exchangeRateSaving}
-                aria-invalid={Boolean(error)}
-                aria-describedby={error ? 'exchange-rate-error' : undefined}
-                className="h-full w-full min-w-0 bg-transparent text-[16px] tabular-nums text-[var(--label-primary)] outline-none lg:text-[15px]"
-                onChange={(event) => { setDraft(event.target.value); setError(null); }}
-              />
-            </div>
-            <Button variant="secondary" type="submit" size="sm" className="min-h-11" disabled={exchangeRateSaving} loading={action === 'save'}>保存</Button>
-          </div>
-          {error && <p id="exchange-rate-error" role="alert" className="m-0 text-[12px] text-[var(--tone-expense)]">{error}</p>}
-        </form>
-        <p className="m-0 text-[12px] tabular-nums text-[var(--label-secondary)]">
-          {exchangeRate.updated_at
-            ? <>最近更新 <time dateTime={exchangeRate.updated_at}>{toLocalInputValue(exchangeRate.updated_at).replace('T', ' ')}</time></>
-            : '当前使用默认参考汇率'}
+      {cat.tags.length === 0 ? (
+        <p className="py-6 text-center text-[13px] text-[var(--ui-text-muted)]">
+          暂无细分标签，请至少添加 1 个以便记账
         </p>
-      </GroupedCard>
-    </section>
+      ) : (
+        <ul className="divide-y divide-[var(--ui-border-subtle)] rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-subtle)]">
+          {cat.tags.map((tag) => (
+            <li key={tag.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
+              {renamingTagId === tag.id ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleRenameTag(tag);
+                  }}
+                  className="flex flex-1 items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={renameTagValue}
+                    onChange={(e) => setRenameTagValue(e.target.value)}
+                    autoFocus
+                    className="warm-input flex-1"
+                  />
+                  <Button type="submit" size="sm" variant="primary">
+                    保存
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRenamingTagId(null)}>
+                    取消
+                  </Button>
+                </form>
+              ) : (
+                <>
+                  <span className="truncate text-[14px] text-[var(--ui-text-primary)]">
+                    {tag.name}
+                  </span>
+                  <OverflowMenu
+                    label={`标签操作：${tag.name}`}
+                    size={30}
+                    items={[
+                      {
+                        label: '重命名',
+                        icon: <EditIcon size={14} />,
+                        onSelect: () => {
+                          setRenamingTagId(tag.id);
+                          setRenameTagValue(tag.name);
+                        },
+                      },
+                      {
+                        label: '删除',
+                        icon: <TrashIcon size={14} />,
+                        danger: true,
+                        onSelect: () =>
+                          setPendingDelete({ kind: 'tag', id: tag.id, name: tag.name }),
+                      },
+                    ]}
+                  />
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
-};
 
-interface NativeConnectionCardProps {
-  serverUrl: string | null;
-  isInsecureLocalHttp: boolean;
-  onUpdateServer: (rawUrl: string) => Promise<void>;
-}
+  const sectionOptions: Array<{ value: SettingsSection; label: string }> = [
+    { value: 'categories', label: '分类与标签' },
+    { value: 'channels', label: '资产与负债' },
+    { value: 'templates', label: '常用模板' },
+    { value: 'connection', label: '汇率与偏好' },
+  ];
 
-const NativeConnectionCard: FC<NativeConnectionCardProps> = ({
-  serverUrl,
-  isInsecureLocalHttp,
-  onUpdateServer,
-}) => {
-  const [editing, setEditing] = useState(false);
-  const [urlInput, setUrlInput] = useState(serverUrl ?? '');
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  const handleSave = async (e: FormEvent) => {
-    e.preventDefault();
-    if (saving) return;
-    try {
-      validateServerUrlPolicy(urlInput);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '服务器地址无效');
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      await onUpdateServer(urlInput);
-      setEditing(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '更新服务器失败');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const tplCategories = useMemo(
+    () => categories.filter((c) => c.type === tplType && c.tags.length > 0),
+    [categories, tplType]
+  );
 
   return (
-    <GroupedCard className="p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ServerIcon size={17} className="text-[var(--accent-text)]" />
-          <h3 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">
-            连接与服务器
-          </h3>
-        </div>
-        <Badge tone={isInsecureLocalHttp ? 'warning' : 'income'}>
-          {isInsecureLocalHttp ? '局域网明文连接' : 'HTTPS 安全连接'}
-        </Badge>
+    <div className="flex flex-col gap-5">
+      <PageHeader title="设置" />
+
+      <div className="overflow-x-auto pb-1">
+        <CapsuleTabs
+          value={section}
+          onChange={setSection}
+          options={sectionOptions}
+          ariaLabel="设置分区"
+        />
       </div>
 
-      {!editing ? (
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[13.5px] font-medium text-[var(--label-primary)] truncate">
-              {serverUrl || '未配置服务器'}
-            </div>
-            <div className="text-[12px] text-[var(--label-tertiary)] mt-0.5">
-              版本 {APP_VERSION}
-            </div>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setUrlInput(serverUrl ?? '');
-              setError(null);
-              setEditing(true);
-            }}
-          >
-            切换服务器
-          </Button>
+      {configError && !configLoaded ? (
+        <ErrorState message={configError} onRetry={() => void refreshConfig()} />
+      ) : !configLoaded && configLoading ? (
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
         </div>
-      ) : (
-        <form onSubmit={(e) => void handleSave(e)} className="space-y-2.5" noValidate>
-          <input
-            type="url"
-            value={urlInput}
-            onChange={(e) => {
-              setUrlInput(e.target.value);
-              setError(null);
-            }}
-            placeholder="https://ledger.example.com"
-            aria-label="服务器地址"
-            className="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-grouped)] text-[14px] text-[var(--label-primary)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] transition-shadow"
-          />
-          {error && (
-            <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">
-              {error}
-            </p>
-          )}
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setEditing(false)}
+      ) : section === 'categories' ? (
+        <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CapsuleTabs
+                value={catFilter}
+                onChange={(v) => {
+                  setCatFilter(v);
+                  setActiveCategoryId(null);
+                }}
+                ariaLabel="分类类型"
+                options={[
+                  { value: 'expense', label: '支出分类' },
+                  { value: 'income', label: '收入分类' },
+                ]}
+              />
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAddCategory();
+              }}
+              className="flex items-center gap-2"
             >
+              <input
+                type="text"
+                placeholder={`新增${catFilter === 'expense' ? '支出' : '收入'}分类`}
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                className="warm-input flex-1"
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={creatingCat}
+                disabled={!newCatName.trim()}
+              >
+                <PlusIcon size={14} />
+                添加
+              </Button>
+            </form>
+
+            <GroupedCard>
+              <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                {userCategories.map((cat, idx) => {
+                  const selected = activeCategoryId === cat.id;
+                  return (
+                    <li
+                      key={cat.id}
+                      className={`flex items-center justify-between gap-2 px-4 py-3 transition-colors ${
+                        selected
+                          ? 'bg-[var(--ui-accent-soft)]/70'
+                          : 'hover:bg-[var(--ui-surface-interactive-hover)]/45'
+                      }`}
+                    >
+                      {renamingCatId === cat.id ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleRenameCategory(cat);
+                          }}
+                          className="flex flex-1 items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={renameCatValue}
+                            onChange={(e) => setRenameCatValue(e.target.value)}
+                            autoFocus
+                            className="warm-input flex-1"
+                          />
+                          <Button type="submit" size="sm" variant="primary">
+                            保存
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setRenamingCatId(null)}>
+                            取消
+                          </Button>
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setActiveCategoryId(cat.id)}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                                  {cat.name}
+                                </span>
+                                {cat.exclude_from_stats ? (
+                                  <Badge tone="neutral">不计统计</Badge>
+                                ) : null}
+                              </div>
+                              <div className="mt-0.5 text-[12px] text-[var(--ui-text-muted)]">
+                                {cat.tags.length} 个标签
+                              </div>
+                            </div>
+                            <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                          </button>
+
+                          <OverflowMenu
+                            label={`分类操作：${cat.name}`}
+                            size={32}
+                            items={[
+                              {
+                                label: '管理标签',
+                                icon: <TagIcon size={14} />,
+                                onSelect: () => setActiveCategoryId(cat.id),
+                              },
+                              {
+                                label: '重命名',
+                                icon: <EditIcon size={14} />,
+                                onSelect: () => {
+                                  setRenamingCatId(cat.id);
+                                  setRenameCatValue(cat.name);
+                                },
+                              },
+                              {
+                                label: cat.exclude_from_stats ? '恢复计入统计' : '设为不计入统计',
+                                onSelect: () => void handleToggleExclude(cat),
+                              },
+                              {
+                                label: '上移',
+                                icon: <ChevronUpIcon size={14} />,
+                                disabled: idx === 0,
+                                onSelect: () => void handleReorderCategory(cat, -1),
+                              },
+                              {
+                                label: '下移',
+                                icon: <ChevronDownIcon size={14} />,
+                                disabled: idx === userCategories.length - 1,
+                                onSelect: () => void handleReorderCategory(cat, 1),
+                              },
+                              {
+                                label: '删除',
+                                icon: <TrashIcon size={14} />,
+                                danger: true,
+                                onSelect: () =>
+                                  setPendingDelete({ kind: 'category', id: cat.id, name: cat.name }),
+                              },
+                            ]}
+                          />
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </GroupedCard>
+
+            {systemCategories.length > 0 ? (
+              <GroupedCard
+                title={
+                  <span className="inline-flex items-center gap-1.5 text-[var(--ui-text-muted)]">
+                    <LockIcon size={13} />
+                    系统内置分类（只读）
+                  </span>
+                }
+                subtle
+              >
+                <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                  {systemCategories.map((cat) => (
+                    <li key={cat.id} className="flex items-center justify-between px-4 py-2.5 text-[13px]">
+                      <span className="text-[var(--ui-text-secondary)]">{cat.name}</span>
+                      <span className="text-[12px] text-[var(--ui-text-muted)]">
+                        {cat.tags.map((t) => t.name).join(' · ')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </GroupedCard>
+            ) : null}
+          </div>
+
+          {/* Desktop Inline Tag Panel (mutually exclusive with mobile Portal Sheet) */}
+          {isExpanded ? (
+            <GroupedCard
+              title={activeCategory ? `${activeCategory.name} · 细分标签` : '细分标签'}
+              padded
+            >
+              {activeCategory ? (
+                renderTagManagerBody(activeCategory)
+              ) : (
+                <p className="py-10 text-center text-[13px] text-[var(--ui-text-muted)]">
+                  选择左侧分类以管理其细分标签
+                </p>
+              )}
+            </GroupedCard>
+          ) : null}
+        </div>
+      ) : section === 'channels' ? (
+        <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
+          <GroupedCard
+            title="资产渠道"
+            trailing={
+              <Button variant="secondary" size="sm" onClick={() => openChannelDialog('asset')}>
+                <PlusIcon size={14} />
+                添加资产
+              </Button>
+            }
+          >
+            {assetChannels.length === 0 ? (
+              <p className="px-4 py-8 text-center text-[13px] text-[var(--ui-text-muted)]">
+                暂无资产渠道
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                {assetChannels.map((ch) => (
+                  <li key={ch.id} className="flex items-center justify-between gap-2 px-4 py-3">
+                    <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                      {ch.name}
+                    </span>
+                    <OverflowMenu
+                      label={`渠道操作：${ch.name}`}
+                      size={32}
+                      items={[
+                        {
+                          label: '编辑',
+                          icon: <EditIcon size={14} />,
+                          onSelect: () => openChannelDialog('asset', ch),
+                        },
+                        {
+                          label: '删除',
+                          icon: <TrashIcon size={14} />,
+                          danger: true,
+                          onSelect: () =>
+                            setPendingDelete({ kind: 'channel', id: ch.id, name: ch.name }),
+                        },
+                      ]}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </GroupedCard>
+
+          <GroupedCard
+            title="负债渠道"
+            trailing={
+              <Button variant="secondary" size="sm" onClick={() => openChannelDialog('liability')}>
+                <PlusIcon size={14} />
+                添加负债
+              </Button>
+            }
+          >
+            {liabilityChannels.length === 0 ? (
+              <p className="px-4 py-8 text-center text-[13px] text-[var(--ui-text-muted)]">
+                暂无负债渠道
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                {liabilityChannels.map((ch) => (
+                  <li key={ch.id} className="flex items-center justify-between gap-2 px-4 py-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                        {ch.name}
+                      </div>
+                      {ch.credit_limit > 0 ? (
+                        <div className="num text-[12px] text-[var(--ui-text-muted)]">
+                          授信额度 ¥{ch.credit_limit.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                        </div>
+                      ) : null}
+                    </div>
+                    <OverflowMenu
+                      label={`渠道操作：${ch.name}`}
+                      size={32}
+                      items={[
+                        {
+                          label: '编辑',
+                          icon: <EditIcon size={14} />,
+                          onSelect: () => openChannelDialog('liability', ch),
+                        },
+                        {
+                          label: '删除',
+                          icon: <TrashIcon size={14} />,
+                          danger: true,
+                          onSelect: () =>
+                            setPendingDelete({ kind: 'channel', id: ch.id, name: ch.name }),
+                        },
+                      ]}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </GroupedCard>
+        </div>
+      ) : section === 'templates' ? (
+        <GroupedCard
+          title="常用记账模板"
+          trailing={
+            <Button variant="primary" size="sm" onClick={() => openTemplateDialog()}>
+              <PlusIcon size={14} />
+              新建模板
+            </Button>
+          }
+        >
+          {templates.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+              <BookmarkIcon size={22} className="text-[var(--ui-text-muted)]" />
+              <p className="text-[14px] font-medium text-[var(--ui-text-primary)]">暂无常用模板</p>
+              <Button variant="secondary" size="sm" onClick={() => openTemplateDialog()}>
+                创建第一个模板
+              </Button>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--ui-border-subtle)]">
+              {templates.map((tpl) => (
+                <li key={tpl.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                        {tpl.name}
+                      </span>
+                      <Badge tone={tpl.type === 'income' ? 'success' : 'neutral'}>
+                        {tpl.type === 'income'
+                          ? '收入'
+                          : tpl.type === 'transfer'
+                            ? '转账'
+                            : tpl.type === 'repayment'
+                              ? '还款'
+                              : '支出'}
+                      </Badge>
+                    </div>
+                    <div className="mt-0.5 truncate text-[12px] text-[var(--ui-text-muted)]">
+                      {[tpl.category_name, tpl.tag_name, tpl.payment_method_name]
+                        .filter(Boolean)
+                        .join(' · ') || '未绑定分类/渠道'}
+                    </div>
+                  </div>
+                  <span className="num shrink-0 text-[14px] font-semibold text-[var(--ui-text-primary)]">
+                    {tpl.amount > 0 ? `¥${tpl.amount.toFixed(2)}` : '不限额'}
+                  </span>
+                  <OverflowMenu
+                    label={`模板操作：${tpl.name}`}
+                    size={32}
+                    items={[
+                      {
+                        label: '编辑',
+                        icon: <EditIcon size={14} />,
+                        onSelect: () => openTemplateDialog(tpl),
+                      },
+                      {
+                        label: '删除',
+                        icon: <TrashIcon size={14} />,
+                        danger: true,
+                        onSelect: () =>
+                          setPendingDelete({ kind: 'template', id: tpl.id, name: tpl.name }),
+                      },
+                    ]}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </GroupedCard>
+      ) : (
+        <div className="flex max-w-[600px] flex-col gap-5">
+          {/* Shared USD/CNY Exchange Rate */}
+          <GroupedCard title="共享美元汇率（USD / CNY）" padded>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label="美元兑人民币汇率"
+                  value={rateInput}
+                  onChange={(e) => {
+                    if (/^\d*\.?\d{0,4}$/.test(e.target.value)) setRateInput(e.target.value);
+                  }}
+                  className="warm-input num w-36"
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={exchangeRateSaving}
+                  onClick={() => {
+                    const n = Number(rateInput);
+                    if (!Number.isFinite(n) || n < 1 || n > 100) {
+                      showToast('error', '汇率需在 1 至 100 之间');
+                      return;
+                    }
+                    void updateExchangeRate(n);
+                  }}
+                >
+                  保存汇率
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={exchangeRateSaving}
+                  onClick={() => void syncExchangeRate()}
+                >
+                  <RefreshIcon size={14} />
+                  同步最新汇率
+                </Button>
+              </div>
+              <p className="text-[12px] text-[var(--ui-text-muted)]">
+                来源：{exchangeRate.source === 'sync' ? '在线同步' : exchangeRate.source === 'manual' ? '手动设置' : '默认值'}
+                {exchangeRate.updated_at ? ` · 更新于 ${new Date(exchangeRate.updated_at).toLocaleString('zh-CN')}` : ''}
+              </p>
+            </div>
+          </GroupedCard>
+
+          {/* Data Export & Backup */}
+          <GroupedCard title="数据导出与备份" padded>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={exportingKind === 'csv'}
+                disabled={exportingKind !== null && exportingKind !== 'csv'}
+                onClick={() => void handleExport('csv')}
+              >
+                <DownloadIcon size={14} />
+                导出 CSV 账单
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={exportingKind === 'json'}
+                disabled={exportingKind !== null && exportingKind !== 'json'}
+                onClick={() => void handleExport('json')}
+              >
+                <DownloadIcon size={14} />
+                导出 JSON 快照
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={exportingKind === 'db'}
+                disabled={exportingKind !== null && exportingKind !== 'db'}
+                onClick={() => void handleExport('db')}
+              >
+                <DownloadIcon size={14} />
+                下载 SQLite 数据库
+              </Button>
+            </div>
+          </GroupedCard>
+
+          {/* Appearance & Session */}
+          <GroupedCard title="外观与会话" padded>
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-[14px] text-[var(--ui-text-primary)]">主题外观</span>
+                <CapsuleTabs<ThemeMode>
+                  value={themeMode}
+                  onChange={setThemeMode}
+                  ariaLabel="主题模式"
+                  options={[
+                    { value: 'system', label: '系统', icon: <MonitorIcon size={14} /> },
+                    { value: 'light', label: '浅色', icon: <SunIcon size={14} /> },
+                    { value: 'dark', label: '深色', icon: <MoonIcon size={14} /> },
+                  ]}
+                />
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--ui-border-subtle)] pt-3.5">
+                <span className="text-[13px] text-[var(--ui-text-muted)]">版本 v{APP_VERSION}</span>
+                <Button variant="secondary" size="sm" onClick={() => setLogoutOpen(true)}>
+                  <LogoutIcon size={14} />
+                  锁定账本
+                </Button>
+              </div>
+            </div>
+          </GroupedCard>
+
+          {/* Native Server Config Card */}
+          {native ? (
+            <GroupedCard
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <ServerIcon size={15} />
+                  连接与服务器
+                </span>
+              }
+              padded
+            >
+              <div className="flex flex-col gap-3">
+                <input
+                  type="url"
+                  value={serverInput}
+                  onChange={(e) => setServerInput(e.target.value)}
+                  placeholder="https://ledger.example.com"
+                  className="warm-input"
+                />
+                {isInsecureLocalHttp ? (
+                  <p className="text-[12px] text-[var(--ui-status-warning-fg)]">局域网明文连接</p>
+                ) : null}
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={serverBusy}
+                    onClick={async () => {
+                      setServerBusy(true);
+                      try {
+                        validateServerUrlPolicy(serverInput);
+                        await updateServer(serverInput);
+                      } catch (err) {
+                        showToast('error', err instanceof Error ? err.message : '服务器地址无效');
+                      } finally {
+                        setServerBusy(false);
+                      }
+                    }}
+                  >
+                    切换服务器
+                  </Button>
+                </div>
+              </div>
+            </GroupedCard>
+          ) : null}
+        </div>
+      )}
+
+      {/* Mobile Tag Drawer (mutually exclusive with desktop inline panel) */}
+      {!isExpanded ? (
+        <SheetDialog
+          open={Boolean(activeCategory)}
+          onClose={() => setActiveCategoryId(null)}
+          title={activeCategory ? `${activeCategory.name} · 细分标签` : '细分标签'}
+        >
+          {activeCategory ? renderTagManagerBody(activeCategory) : null}
+        </SheetDialog>
+      ) : null}
+
+      {/* Channel Create / Edit Dialog */}
+      <SheetDialog
+        open={channelDialogOpen}
+        onClose={() => setChannelDialogOpen(false)}
+        title={
+          editingChannel
+            ? '编辑渠道'
+            : channelType === 'liability'
+              ? '添加负债渠道'
+              : '添加资产渠道'
+        }
+        maxWidthClass="min-[840px]:max-w-[420px]"
+        busy={channelBusy}
+        footer={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setChannelDialogOpen(false)} disabled={channelBusy}>
               取消
             </Button>
-            <Button type="submit" variant="primary" size="sm" loading={saving}>
-              保存并重连
+            <Button variant="primary" loading={channelBusy} onClick={() => void handleSaveChannel()}>
+              保存
             </Button>
           </div>
-        </form>
-      )}
-    </GroupedCard>
+        }
+      >
+        <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="ch-name" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+              渠道名称
+            </label>
+            <input
+              id="ch-name"
+              type="text"
+              placeholder={channelType === 'liability' ? '如：招商信用卡' : '如：微信支付'}
+              value={channelName}
+              onChange={(e) => {
+                setChannelName(e.target.value);
+                setChannelError('');
+              }}
+              className="warm-input"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="ch-init" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+              {channelType === 'liability' ? '初始欠款（元）' : '初始余额（元）'}
+            </label>
+            <input
+              id="ch-init"
+              type="text"
+              inputMode="decimal"
+              value={channelInitial}
+              onChange={(e) => {
+                if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setChannelInitial(e.target.value);
+              }}
+              className="warm-input num"
+            />
+          </div>
+
+          {channelType === 'liability' ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="ch-limit" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                信用额度（元）
+              </label>
+              <input
+                id="ch-limit"
+                type="text"
+                inputMode="decimal"
+                value={channelLimit}
+                onChange={(e) => {
+                  if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setChannelLimit(e.target.value);
+                }}
+                className="warm-input num"
+              />
+            </div>
+          ) : null}
+
+          {channelError ? (
+            <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{channelError}</p>
+          ) : null}
+        </div>
+      </SheetDialog>
+
+      {/* Template Create / Edit Dialog */}
+      <SheetDialog
+        open={tplDialogOpen}
+        onClose={() => setTplDialogOpen(false)}
+        title={editingTpl ? '编辑模板' : '新建常用模板'}
+        maxWidthClass="min-[840px]:max-w-[440px]"
+        busy={tplBusy}
+        footer={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setTplDialogOpen(false)} disabled={tplBusy}>
+              取消
+            </Button>
+            <Button variant="primary" loading={tplBusy} onClick={() => void handleSaveTemplate()}>
+              保存模板
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-3.5">
+          <CapsuleTabs
+            value={tplType}
+            onChange={(v) => {
+              setTplType(v);
+              setTplCatId('');
+              setTplTagId('');
+            }}
+            ariaLabel="模板类型"
+            fullWidth
+            options={[
+              { value: 'expense', label: '支出' },
+              { value: 'income', label: '收入' },
+            ]}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="tpl-name" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                模板名称
+              </label>
+              <input
+                id="tpl-name"
+                type="text"
+                placeholder="如：工作日午餐"
+                value={tplName}
+                onChange={(e) => setTplName(e.target.value)}
+                className="warm-input"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="tpl-amount" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                预设金额（可选）
+              </label>
+              <input
+                id="tpl-amount"
+                type="text"
+                inputMode="decimal"
+                placeholder="留空则记账时填写"
+                value={tplAmount}
+                onChange={(e) => {
+                  if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setTplAmount(e.target.value);
+                }}
+                className="warm-input num"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <select
+              aria-label="模板分类"
+              value={tplCatId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setTplCatId(id);
+                const cat = tplCategories.find((c) => String(c.id) === id);
+                setTplTagId(cat?.tags[0] ? String(cat.tags[0].id) : '');
+              }}
+              className="warm-input"
+            >
+              <option value="">分类（可选）</option>
+              {tplCategories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="模板标签"
+              disabled={!tplCatId}
+              value={tplTagId}
+              onChange={(e) => setTplTagId(e.target.value)}
+              className="warm-input"
+            >
+              <option value="">细分标签</option>
+              {(tplCategories.find((c) => String(c.id) === tplCatId)?.tags ?? []).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <select
+            aria-label="模板渠道"
+            value={tplPmId}
+            onChange={(e) => setTplPmId(e.target.value)}
+            className="warm-input"
+          >
+            <option value="">支付渠道（可选）</option>
+            {paymentMethods.map((pm) => (
+              <option key={pm.id} value={pm.id}>
+                {pm.name}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            aria-label="默认备注"
+            placeholder="默认备注（可选）"
+            value={tplDesc}
+            onChange={(e) => setTplDesc(e.target.value)}
+            className="warm-input"
+          />
+        </div>
+      </SheetDialog>
+
+      {/* Delete Confirm */}
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="确认删除"
+        message={pendingDelete ? `确定删除「${pendingDelete.name}」？该操作不可撤销。` : ''}
+        confirmLabel="删除"
+        destructive
+        busy={deleting}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={handleConfirmDelete}
+      />
+
+      {/* Logout Confirm */}
+      <ConfirmDialog
+        open={logoutOpen}
+        title="锁定账本"
+        message="退出当前会话后，下次访问需重新输入管理员密码。"
+        confirmLabel="锁定"
+        onCancel={() => setLogoutOpen(false)}
+        onConfirm={async () => {
+          setLogoutOpen(false);
+          await logout();
+        }}
+      />
+    </div>
   );
 };

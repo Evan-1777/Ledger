@@ -1,312 +1,299 @@
 import { useMemo, useState } from 'react';
 import type { FC } from 'react';
 import { formatMoney, formatPercent } from '../lib/format';
-import { deriveAssets } from './assetsUtils';
-import { useLedger } from '../state/LedgerContext';
-import { usePreferences } from '../state/PreferencesContext';
 import { useAppShell } from '../components/AppShell';
+import { donutColor } from '../lib/palette';
+import { BankIcon, CreditCardIcon, EyeIcon, EyeOffIcon, WarningIcon } from '../components/Icons';
 import {
   Badge,
+  Button,
   EmptyState,
   ErrorState,
   GroupedCard,
   HeroBand,
-  HeroMetric,
-  PageHeader,
-  PAGE_WIDTH,
   IconButton,
+  PageHeader,
   ProgressRail,
   Skeleton,
 } from '../components/primitives';
-import { chartColor } from '../components/Charts';
-import { EyeIcon, EyeOffIcon, SettingsIcon, WalletIcon } from '../components/Icons';
+import { useLedger } from '../state/LedgerContext';
+import { usePreferences } from '../state/PreferencesContext';
+import { deriveAssets } from './assetsUtils';
 
 const MASK = '••••';
 
 export const AssetsPage: FC = () => {
-  const ledger = useLedger();
+  const { statsSummary, statsLoading, statsLoaded, statsError, refreshStatsSummary } = useLedger();
   const { assetsHidden, toggleAssetsHidden } = usePreferences();
-  const shell = useAppShell();
-  const { statsSummary, statsLoading, statsLoaded, statsError, refreshStatsSummary } = ledger;
-
-  const [activeAssetId, setActiveAssetId] = useState<number | null>(null);
+  const { navigateToSettings } = useAppShell();
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   const derived = useMemo(
-    () => (statsSummary?.asset_summary ? deriveAssets(statsSummary.asset_summary) : null),
+    () => (statsSummary ? deriveAssets(statsSummary.asset_summary) : null),
     [statsSummary]
   );
 
-  const positiveAssets = useMemo(
-    () => (derived ? derived.assets.filter((a) => a.remaining_balance > 0) : []),
-    [derived]
-  );
-
-  const displayMoney = (val: number, opts?: { sign?: 'auto' | 'none' }) =>
-    assetsHidden ? MASK : formatMoney(val, opts);
-
-  const manageChannels = () => shell.navigateToSettings('channels');
-  const header = <PageHeader title="资产" actions={
-    <div className="flex items-center gap-2">
-      <IconButton label={assetsHidden ? '显示金额' : '隐藏金额'} pressed={assetsHidden} onClick={toggleAssetsHidden} className="!rounded-full !bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
-        {assetsHidden ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
-      </IconButton>
-      <IconButton label="管理账户" onClick={manageChannels} className="!rounded-full !bg-[var(--bg-surface)] shadow-[var(--shadow-card)]"><SettingsIcon size={18} /></IconButton>
-    </div>
-  } />;
-
-  if (statsLoading && !statsLoaded && !statsSummary) {
-    return (
-      <>{header}<div className={`${PAGE_WIDTH} space-y-4`}>
-        <GroupedCard className="p-5 space-y-3">
-          <Skeleton className="h-3.5 w-20" />
-          <Skeleton className="h-10 w-44" />
-          <Skeleton className="h-2.5 w-full rounded-full" />
-        </GroupedCard>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <GroupedCard className="p-4 space-y-3">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-12 w-full" />
-          </GroupedCard>
-          <GroupedCard className="p-4 space-y-3">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-12 w-full" />
-          </GroupedCard>
-        </div>
-      </div></>
-    );
-  }
-
-  if (statsError && !derived) {
-    return (
-      <>{header}<div className={PAGE_WIDTH}><ErrorState
-        title="资产概览加载失败"
-        message={statsError}
-        onRetry={() => void refreshStatsSummary()}
-      /></div></>
-    );
-  }
-
-  if (!derived || (derived.assets.length === 0 && derived.liabilities.length === 0)) {
-    return (
-      <>{header}<div className={PAGE_WIDTH}><EmptyState
-        icon={<WalletIcon size={24} />}
-        title="暂无资产或负债账户"
-        action={{ label: '前往渠道管理', onClick: manageChannels }}
-      /></div></>
-    );
-  }
-
-  const positiveColorMap = new Map<number, string>();
-  positiveAssets.forEach((ch, idx) => {
-    positiveColorMap.set(ch.id, chartColor(idx, 'income'));
-  });
+  const renderMoney = (value: number, opts?: { sign?: 'auto' | 'none'; withCurrency?: boolean }) =>
+    assetsHidden ? MASK : formatMoney(value, { sign: opts?.sign ?? 'none', withCurrency: opts?.withCurrency ?? false });
 
   return (
-    <>
-      {header}
-      <div className={`${PAGE_WIDTH} space-y-5`}>
-      <HeroBand
-        primary={<>
-          <div className="text-[13px] font-medium text-[var(--label-secondary)]">净资产</div>
-          <div className={`mt-1 break-words text-[36px] font-bold leading-tight tracking-tight tabular-nums sm:text-[40px] ${!assetsHidden && derived.netAssets < 0 ? 'text-[var(--tone-expense)]' : ''}`}>
-            {displayMoney(derived.netAssets, { sign: derived.netAssets < 0 ? 'auto' : 'none' })}
-          </div>
-        </>}
-        metrics={<>
-          <HeroMetric label="资产总计"><span className="text-[var(--tone-income)]">{displayMoney(derived.totalAssets, { sign: 'none' })}</span></HeroMetric>
-          <HeroMetric label="负债总计"><span className="text-[var(--tone-expense)]">{displayMoney(derived.totalLiabilities, { sign: 'none' })}</span></HeroMetric>
-          <HeroMetric label="资产负债率">{assetsHidden ? MASK : derived.debtRatio === null ? '—' : formatPercent(derived.debtRatio)}</HeroMetric>
-        </>}
-        footer={positiveAssets.length > 0 && (
-          <div
-            aria-label="正余额资产分布"
-            className="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-fill)]"
-          >
-            {positiveAssets.map((ch) => {
-              const dimmed = activeAssetId !== null && activeAssetId !== ch.id;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  aria-label={`${ch.name} 占比 ${formatPercent(ch.share)}`}
-                  onMouseEnter={() => setActiveAssetId(ch.id)}
-                  onMouseLeave={() => setActiveAssetId(null)}
-                  onClick={() => setActiveAssetId((prev) => (prev === ch.id ? null : ch.id))}
-                  style={{
-                    width: `${ch.share}%`,
-                    backgroundColor: positiveColorMap.get(ch.id),
-                    opacity: dimmed ? 0.3 : 1,
-                  }}
-                  className="h-full rounded-full focus-visible:-outline-offset-2 transition-opacity duration-200 cursor-pointer border-0 p-0"
-                />
-              );
-            })}
-          </div>
-        )}
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        title="资产概览"
+        trailing={
+          <Button variant="secondary" size="sm" onClick={() => navigateToSettings('channels')}>
+            管理渠道
+          </Button>
+        }
       />
 
-      {/* Dual-column panels: Asset channels + Liability channels */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        {/* Asset Channels */}
-        <GroupedCard className="overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3">
-            <div className="flex items-baseline gap-2">
-              <h2 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">
-                资产渠道
-              </h2>
-              <span className="text-[12px] text-[var(--label-tertiary)]">
-                {derived.assets.length} 个
-              </span>
-            </div>
+      {statsError && !statsLoaded ? (
+        <ErrorState message={statsError} onRetry={() => void refreshStatsSummary()} />
+      ) : !statsLoaded && statsLoading ? (
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-44 w-full rounded-[var(--ui-radius-card)]" />
+          <div className="grid grid-cols-1 gap-4 min-[840px]:grid-cols-2">
+            <Skeleton className="h-56 w-full rounded-[var(--ui-radius-card)]" />
+            <Skeleton className="h-56 w-full rounded-[var(--ui-radius-card)]" />
           </div>
-
-          {derived.assets.length === 0 ? (
-            <div className="px-4 py-8 text-center text-[13.5px] text-[var(--label-secondary)]">
-              暂无资产渠道
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {derived.assets.map((ch) => {
-                const isPositive = ch.remaining_balance > 0;
-                const isNegative = ch.remaining_balance < 0;
-                const isHighlighted = isPositive && activeAssetId === ch.id;
-                const isDimmed = activeAssetId !== null && !isHighlighted;
-                const dotColor = positiveColorMap.get(ch.id) ?? 'var(--label-tertiary)';
-
-                return (
+        </div>
+      ) : derived ? (
+        <>
+          <HeroBand
+            eyebrow="净资产"
+            primary={
+              <span>
+                {!assetsHidden ? (
+                  <span className="mr-0.5 text-[22px] font-medium text-[var(--ui-text-muted)]">¥</span>
+                ) : null}
+                {renderMoney(derived.netAssets, { sign: 'auto', withCurrency: false })}
+              </span>
+            }
+            action={
+              <IconButton
+                label={assetsHidden ? '显示金额' : '隐藏金额'}
+                showTooltip
+                onClick={toggleAssetsHidden}
+              >
+                {assetsHidden ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
+              </IconButton>
+            }
+            metrics={[
+              {
+                label: '资产总计',
+                value: assetsHidden ? MASK : `¥${renderMoney(derived.totalAssets)}`,
+                tone: 'income',
+              },
+              {
+                label: '负债总计',
+                value: assetsHidden ? MASK : `¥${renderMoney(derived.totalLiabilities)}`,
+                tone: derived.totalLiabilities > 0 ? 'expense' : 'default',
+              },
+              {
+                label: '资产负债率',
+                value:
+                  assetsHidden
+                    ? MASK
+                    : derived.debtRatio === null
+                      ? '—'
+                      : formatPercent(derived.debtRatio),
+                tone: 'muted',
+              },
+            ]}
+            footer={
+              derived.assets.some((a) => a.share > 0) ? (
+                <div className="flex flex-col gap-1.5">
                   <div
-                    key={ch.id}
-                    onMouseEnter={() => {
-                      if (isPositive) setActiveAssetId(ch.id);
-                    }}
-                    onMouseLeave={() => {
-                      if (isPositive) setActiveAssetId(null);
-                    }}
-                    onClick={() => {
-                      if (!isPositive) return;
-                      setActiveAssetId((prev) => (prev === ch.id ? null : ch.id));
-                    }}
-                    className={`relative flex items-center justify-between gap-3 px-4 py-3.5 transition-all after:pointer-events-none after:absolute after:bottom-0 after:left-4 after:right-4 after:h-px after:bg-[var(--separator)] last:after:hidden ${
-                      isPositive ? 'cursor-pointer hover:bg-[var(--bg-fill)]' : ''
-                    } ${isHighlighted ? 'bg-[var(--accent-soft)]' : ''} ${
-                      isDimmed ? 'opacity-55' : ''
-                    }`}
+                    aria-label="正余额资产分布"
+                    className="flex h-2 w-full overflow-hidden rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)]"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: dotColor }}
-                        className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
-                            {ch.name}
-                          </span>
-                          {isNegative && <Badge tone="expense">透支</Badge>}
-                        </div>
-                        <div className="text-[12px] text-[var(--label-tertiary)] tabular-nums">
-                          {isPositive ? `占比 ${formatPercent(ch.share)}` : isNegative ? null : '—'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div
-                      className={`text-[15px] font-semibold tabular-nums flex-shrink-0 ${
-                        !assetsHidden && isNegative
-                          ? 'text-[var(--tone-expense)]'
-                          : 'text-[var(--label-primary)]'
-                      }`}
-                    >
-                      {displayMoney(ch.remaining_balance, {
-                        sign: ch.remaining_balance < 0 ? 'auto' : 'none',
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </GroupedCard>
-
-        {/* Liability Channels */}
-        <GroupedCard className="overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3">
-            <div className="flex items-baseline gap-2">
-              <h2 className="m-0 text-[15px] font-semibold text-[var(--label-primary)]">
-                负债与信用
-              </h2>
-              <span className="text-[12px] text-[var(--label-tertiary)]">
-                {derived.liabilities.length} 个
-              </span>
-            </div>
-          </div>
-
-          {derived.liabilities.length === 0 ? (
-            <div className="px-4 py-8 text-center text-[13.5px] text-[var(--label-secondary)]">
-              暂无负债渠道
-            </div>
-          ) : (
-            <div className="space-y-2 px-3 pb-3">
-              {derived.liabilities.map((ch) => {
-                const hasLimit = ch.credit_limit > 0;
-                const usageRate = hasLimit ? Math.max(0, ch.usage_rate) : 0;
-                const highUsage = hasLimit && usageRate >= 80;
-                // Cap available credit at credit_limit when overpaid (current_debt < 0)
-                const availableCredit = hasLimit
-                  ? Math.min(ch.credit_limit, Math.max(0, ch.credit_limit - ch.current_debt))
-                  : 0;
-
-                return (
-                  <div key={ch.id} className="rounded-[16px] bg-[var(--bg-panel)] px-4 py-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[15px] font-medium text-[var(--label-primary)] truncate">
-                          {ch.name}
-                        </span>
-                        {highUsage && <Badge tone="expense">高使用率</Badge>}
-                      </div>
-                      <div className="text-right flex-shrink-0 tabular-nums">
-                        <div className="text-[15px] font-semibold text-[var(--tone-expense)]">
-                          {displayMoney(ch.current_debt, {
-                            sign: ch.current_debt < 0 ? 'auto' : 'none',
-                          })}
-                        </div>
-                        <div className="text-[11px] text-[var(--label-tertiary)]">当前欠款</div>
-                      </div>
-                    </div>
-
-                    {hasLimit && (
-                      <>
-                        <ProgressRail
-                          value={usageRate}
-                          color={highUsage ? 'var(--tone-expense)' : 'var(--accent)'}
+                    {derived.assets.map((ch, idx) =>
+                      ch.share > 0 ? (
+                        <div
+                          key={ch.id}
+                          style={{
+                            width: `${ch.share}%`,
+                            backgroundColor: donutColor(idx),
+                            opacity: activeIndex !== null && activeIndex !== idx ? 0.3 : 1,
+                          }}
+                          className="h-full transition-opacity duration-150"
                         />
-                        <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--label-secondary)] tabular-nums">
-                          <span>
-                            可用 {displayMoney(availableCredit, { sign: 'none' })} / 额度{' '}
-                            {displayMoney(ch.credit_limit, { sign: 'none' })}
-                          </span>
-                          <span
-                            className={
-                              highUsage ? 'font-semibold text-[var(--tone-expense)]' : ''
-                            }
-                          >
-                            已用 {formatPercent(usageRate)}
-                          </span>
-                        </div>
-                      </>
+                      ) : null
                     )}
                   </div>
-                );
-              })}
+                </div>
+              ) : null
+            }
+          />
+
+          {derived.assets.length === 0 && derived.liabilities.length === 0 ? (
+            <EmptyState
+              icon={<BankIcon size={22} />}
+              title="暂无资产或负债渠道"
+              action={
+                <Button variant="primary" onClick={() => navigateToSettings('channels')}>
+                  添加渠道
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
+              {/* Asset Channels */}
+              <GroupedCard
+                title={
+                  <span className="inline-flex items-center gap-2">
+                    <BankIcon size={15} className="text-[var(--ui-text-muted)]" />
+                    资产渠道
+                  </span>
+                }
+                trailing={
+                  <span className="num text-[13px] font-semibold text-[var(--ui-text-secondary)]">
+                    {assetsHidden ? MASK : `¥${renderMoney(derived.totalAssets)}`}
+                  </span>
+                }
+              >
+                {derived.assets.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-[13px] text-[var(--ui-text-muted)]">
+                    暂无资产渠道
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                    {derived.assets.map((ch, idx) => {
+                      const canHighlight = ch.share > 0;
+                      const isOverdrawn = ch.remaining_balance < 0;
+                      return (
+                        <li
+                          key={ch.id}
+                          onMouseEnter={() => canHighlight && setActiveIndex(idx)}
+                          onMouseLeave={() => setActiveIndex(null)}
+                          className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--ui-surface-interactive-hover)]/45"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              aria-hidden="true"
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{
+                                backgroundColor: canHighlight
+                                  ? donutColor(idx)
+                                  : 'var(--ui-border-strong)',
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                                {ch.name}
+                              </div>
+                              {canHighlight ? (
+                                <div className="num text-[12px] text-[var(--ui-text-muted)]">
+                                  占比 {formatPercent(ch.share)}
+                                </div>
+                              ) : isOverdrawn ? (
+                                <div className="text-[12px] text-[var(--ui-status-danger-fg)]">
+                                  已透支
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                          <span
+                            className="num shrink-0 text-[15px] font-semibold"
+                            style={{
+                              color: isOverdrawn
+                                ? 'var(--ui-status-danger-fg)'
+                                : 'var(--ui-text-primary)',
+                            }}
+                          >
+                            {assetsHidden
+                              ? MASK
+                              : `${isOverdrawn ? '−' : ''}${renderMoney(ch.remaining_balance)}`}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </GroupedCard>
+
+              {/* Liability Channels */}
+              <GroupedCard
+                title={
+                  <span className="inline-flex items-center gap-2">
+                    <CreditCardIcon size={15} className="text-[var(--ui-text-muted)]" />
+                    负债渠道
+                  </span>
+                }
+                trailing={
+                  <span className="num text-[13px] font-semibold text-[var(--ui-text-secondary)]">
+                    {assetsHidden ? MASK : `¥${renderMoney(derived.totalLiabilities)}`}
+                  </span>
+                }
+              >
+                {derived.liabilities.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-[13px] text-[var(--ui-text-muted)]">
+                    暂无负债渠道
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                    {derived.liabilities.map((ch) => {
+                      const highUsage = ch.credit_limit > 0 && ch.usage_rate >= 80;
+                      return (
+                        <li key={ch.id} className="flex flex-col gap-2 px-4 py-3.5">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                                {ch.name}
+                              </span>
+                              {highUsage ? (
+                                <Badge tone="danger">
+                                  <WarningIcon size={11} />
+                                  高使用率
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <span
+                              className="num shrink-0 text-[15px] font-semibold"
+                              style={{
+                                color:
+                                  ch.current_debt > 0
+                                    ? 'var(--fin-expense)'
+                                    : 'var(--ui-text-primary)',
+                              }}
+                            >
+                              {assetsHidden ? MASK : renderMoney(ch.current_debt)}
+                            </span>
+                          </div>
+
+                          {ch.credit_limit > 0 ? (
+                            <div className="flex flex-col gap-1.5">
+                              <ProgressRail
+                                ratio={ch.usage_rate}
+                                color={
+                                  highUsage
+                                    ? 'var(--ui-status-danger-fg)'
+                                    : 'var(--ui-accent-solid)'
+                                }
+                                height={5}
+                                ariaLabel={`${ch.name} 信用额度使用率`}
+                              />
+                              <div className="num flex items-center justify-between text-[12px] text-[var(--ui-text-muted)]">
+                                <span>
+                                  可用 {assetsHidden ? MASK : `¥${renderMoney(ch.remaining_credit)}`}
+                                </span>
+                                <span>
+                                  额度 {assetsHidden ? MASK : `¥${renderMoney(ch.credit_limit)}`} ·{' '}
+                                  {formatPercent(ch.usage_rate)}
+                                </span>
+                              </div>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </GroupedCard>
             </div>
           )}
-        </GroupedCard>
-      </div>
-      </div>
-    </>
+        </>
+      ) : null}
+    </div>
   );
 };

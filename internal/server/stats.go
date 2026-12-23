@@ -224,41 +224,21 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 7. Monthly trends (past 6 months)
-	monthlyTrends := make([]MonthlyTrend, 0, 6)
-	for i := 5; i >= 0; i-- {
-		mStart := monthStart.AddDate(0, -i, 0)
-		mEnd := mStart.AddDate(0, 1, 0).Add(-time.Nanosecond)
-		mStartUTC := mStart.UTC().Format(time.RFC3339)
-		mEndUTC := mEnd.UTC().Format(time.RFC3339)
-
-		trendExpense, err := s.sumByType(r.Context(), "expense", mStartUTC, mEndUTC, statsFilter{})
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to query trend expense: "+err.Error())
-			return
-		}
-
-		trendIncome, err := s.sumByType(r.Context(), "income", mStartUTC, mEndUTC, statsFilter{})
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to query trend income: "+err.Error())
-			return
-		}
-
-		monthlyTrends = append(monthlyTrends, MonthlyTrend{
-			Month:   mStart.Format("2006-01"),
-			Expense: trendExpense,
-			Income:  trendIncome,
-		})
+	// 7. Monthly trends (past 6 months in a single SQL scan)
+	monthlyTrends, err := s.monthlyTrends6(r.Context(), monthStart, statsFilter{})
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to query monthly trends: "+err.Error())
+		return
 	}
 
-	// 8. Asset and Liability Portfolio Summary
+	// 8. Asset and Liability Portfolio Summary (net effective amounts after partial/full refunds)
 	portfolioRows, err := s.db.QueryContext(r.Context(), `
 		SELECT pm.id, pm.name, pm.type, pm.initial_balance_cents, pm.credit_limit_cents,
-		       COALESCE(SUM(t.amount_cents), 0) AS tx_sum,
+		       COALESCE(SUM(`+effectiveAmountSQL+`), 0) AS tx_sum,
 		       COALESCE((SELECT SUM(amount_cents) FROM transactions WHERE source_payment_method_id = pm.id AND type = 'repayment'), 0) AS source_repayment_sum,
 		       COALESCE((SELECT SUM(amount_cents + fee_cents) FROM transactions WHERE source_payment_method_id = pm.id AND type = 'transfer'), 0) AS source_transfer_sum
 		FROM payment_methods pm
-		LEFT JOIN transactions t ON t.payment_method_id = pm.id AND t.refunded_at IS NULL
+		LEFT JOIN transactions t ON t.payment_method_id = pm.id
 		GROUP BY pm.id, pm.name, pm.type, pm.initial_balance_cents, pm.credit_limit_cents
 		ORDER BY pm.sort_order ASC, pm.id ASC
 	`)
@@ -491,27 +471,10 @@ func (s *Server) handleStatsRange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	monthStart := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.Local)
-	monthlyTrends := make([]MonthlyTrend, 0, 6)
-	for i := 5; i >= 0; i-- {
-		mStart := monthStart.AddDate(0, -i, 0)
-		mEnd := mStart.AddDate(0, 1, 0).Add(-time.Nanosecond)
-		mStartUTC := mStart.UTC().Format(time.RFC3339)
-		mEndUTC := mEnd.UTC().Format(time.RFC3339)
-		trendExpense, err := s.sumByType(r.Context(), "expense", mStartUTC, mEndUTC, filter)
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to query range trend expense: "+err.Error())
-			return
-		}
-		trendIncome, err := s.sumByType(r.Context(), "income", mStartUTC, mEndUTC, filter)
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to query range trend income: "+err.Error())
-			return
-		}
-		monthlyTrends = append(monthlyTrends, MonthlyTrend{
-			Month:   mStart.Format("2006-01"),
-			Expense: trendExpense,
-			Income:  trendIncome,
-		})
+	monthlyTrends, err := s.monthlyTrends6(r.Context(), monthStart, filter)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to query range monthly trends: "+err.Error())
+		return
 	}
 
 	writeJSON(w, http.StatusOK, RangeStatsResponse{
@@ -565,15 +528,75 @@ func shiftMonthClamped(date time.Time, months int) time.Time {
 	return time.Date(first.Year(), first.Month(), day, 0, 0, 0, 0, date.Location())
 }
 
+// effectiveAmountSQL computes the signed net amount in cents after partial or full refunds.
+const effectiveAmountSQL = `CASE
+	WHEN t.type = 'expense' THEN t.amount_cents + MIN(t.refund_amount_cents, ABS(t.amount_cents))
+	WHEN t.type = 'income' THEN t.amount_cents - MIN(t.refund_amount_cents, ABS(t.amount_cents))
+	ELSE t.amount_cents
+END`
+
+func (s *Server) monthlyTrends6(ctx context.Context, endMonthStart time.Time, filter statsFilter) ([]MonthlyTrend, error) {
+	months := make([]time.Time, 6)
+	starts := make([]string, 6)
+	ends := make([]string, 6)
+	for i := 0; i < 6; i++ {
+		mStart := endMonthStart.AddDate(0, -(5 - i), 0)
+		mEnd := mStart.AddDate(0, 1, 0).Add(-time.Nanosecond)
+		months[i] = mStart
+		starts[i] = mStart.UTC().Format(time.RFC3339)
+		ends[i] = mEnd.UTC().Format(time.RFC3339)
+	}
+
+	filterSQL, filterArgs := filter.clause()
+	var exprs strings.Builder
+	args := make([]any, 0, 26+len(filterArgs))
+	for i := 0; i < 6; i++ {
+		if i > 0 {
+			exprs.WriteString(", ")
+		}
+		exprs.WriteString(`COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at <= ? THEN ` + effectiveAmountSQL + ` ELSE 0 END), 0)`)
+		args = append(args, starts[i], ends[i])
+		exprs.WriteString(`, COALESCE(SUM(CASE WHEN t.type = 'income' AND t.transacted_at >= ? AND t.transacted_at <= ? THEN ` + effectiveAmountSQL + ` ELSE 0 END), 0)`)
+		args = append(args, starts[i], ends[i])
+	}
+	args = append(args, starts[0], ends[5])
+	args = append(args, filterArgs...)
+
+	var vals [12]int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT `+exprs.String()+`
+		FROM transactions t
+		JOIN categories c ON c.id = t.category_id
+		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type IN ('expense', 'income') AND c.exclude_from_stats = 0`+filterSQL,
+		args...,
+	).Scan(
+		&vals[0], &vals[1], &vals[2], &vals[3], &vals[4], &vals[5],
+		&vals[6], &vals[7], &vals[8], &vals[9], &vals[10], &vals[11],
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]MonthlyTrend, 6)
+	for i := 0; i < 6; i++ {
+		out[i] = MonthlyTrend{
+			Month:   months[i].Format("2006-01"),
+			Expense: math.Abs(float64(vals[i*2])) / 100.0,
+			Income:  math.Abs(float64(vals[i*2+1])) / 100.0,
+		}
+	}
+	return out, nil
+}
+
 func (s *Server) sumByType(ctx context.Context, txType, startUTC, endUTC string, filter statsFilter) (float64, error) {
 	var cents int64
 	filterSQL, filterArgs := filter.clause()
 	args := append([]any{startUTC, endUTC, txType}, filterArgs...)
 	err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(t.amount_cents), 0)
+		SELECT COALESCE(SUM(`+effectiveAmountSQL+`), 0)
 		FROM transactions t
 		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0 AND t.refunded_at IS NULL`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
 	`, args...).Scan(&cents)
 	if err != nil {
 		return 0, err
@@ -589,7 +612,7 @@ func (s *Server) countByType(ctx context.Context, txType, startUTC, endUTC strin
 		SELECT COUNT(*)
 		FROM transactions t
 		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0 AND t.refunded_at IS NULL`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0 AND t.refund_amount_cents < ABS(t.amount_cents)`+filterSQL+`
 	`, args...).Scan(&count)
 	if err != nil {
 		return 0, err
@@ -604,12 +627,13 @@ func (s *Server) categoryDistribution(ctx context.Context, txType, startUTC, end
 
 	args := append([]any{startUTC, endUTC, txType}, filterArgs...)
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT c.id, c.name, COALESCE(SUM(t.amount_cents), 0)
+		SELECT c.id, c.name, COALESCE(SUM(`+effectiveAmountSQL+`), 0) AS net_cents
 		FROM categories c
 		JOIN transactions t ON t.category_id = c.id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0 AND t.refunded_at IS NULL`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
 		GROUP BY c.id, c.name
-		ORDER BY ABS(SUM(t.amount_cents)) DESC
+		HAVING ABS(net_cents) > 0
+		ORDER BY ABS(net_cents) DESC
 	`, args...)
 	if err != nil {
 		return nil, err
@@ -643,13 +667,14 @@ func (s *Server) categoryDistribution(ctx context.Context, txType, startUTC, end
 
 	tagArgs := append([]any{startUTC, endUTC, txType}, filterArgs...)
 	tagRows, err := s.db.QueryContext(ctx, `
-		SELECT t.category_id, tg.id, tg.name, COALESCE(SUM(t.amount_cents), 0)
+		SELECT t.category_id, tg.id, tg.name, COALESCE(SUM(`+effectiveAmountSQL+`), 0) AS net_cents
 		FROM tags tg
 		JOIN transactions t ON t.tag_id = tg.id
 		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0 AND t.refunded_at IS NULL`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
 		GROUP BY t.category_id, tg.id, tg.name
-		ORDER BY ABS(SUM(t.amount_cents)) DESC
+		HAVING ABS(net_cents) > 0
+		ORDER BY ABS(net_cents) DESC
 	`, tagArgs...)
 	if err != nil {
 		return nil, err
@@ -687,13 +712,14 @@ func (s *Server) paymentDistribution(ctx context.Context, txType, startUTC, endU
 	args := append([]any{startUTC, endUTC, txType}, filterArgs...)
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT pm.id, pm.name, COALESCE(SUM(t.amount_cents), 0)
+		SELECT pm.id, pm.name, COALESCE(SUM(`+effectiveAmountSQL+`), 0) AS net_cents
 		FROM payment_methods pm
 		JOIN transactions t ON t.payment_method_id = pm.id
 		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0 AND t.refunded_at IS NULL`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
 		GROUP BY pm.id, pm.name
-		ORDER BY ABS(SUM(t.amount_cents)) DESC
+		HAVING ABS(net_cents) > 0
+		ORDER BY ABS(net_cents) DESC
 	`, args...)
 	if err != nil {
 		return nil, err

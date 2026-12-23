@@ -214,3 +214,45 @@ describe('subscriptionsUtils - buildSubscriptionSections', () => {
     assert.strictEqual(sections[0].monthlyCents, 0);
   });
 });
+
+describe('multi-cycle subscriptions', () => {
+  test('normalizes weekly, quarterly, and yearly subscriptions into monthly equivalent cents', () => {
+    const now = new Date(2026, 5, 10, 9, 0, 0); // 2026-06-10 (Wednesday)
+    const subs = [
+      {
+        id: 1,
+        group_id: null,
+        name: '年付云盘',
+        amount_cents: 12000,
+        amount: 120,
+        billing_day: 15,
+        billing_cycle: 'yearly' as const,
+        billing_month: 6,
+        status: 'active' as const,
+        currency: 'CNY' as const,
+        sort_order: 1,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 2,
+        group_id: null,
+        name: '季付会员',
+        amount_cents: 9000,
+        amount: 90,
+        billing_day: 20,
+        billing_cycle: 'quarterly' as const,
+        billing_month: 1,
+        status: 'active' as const,
+        currency: 'CNY' as const,
+        sort_order: 2,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const summary = summarizeSubscriptions(subs, now, 7.25);
+    // 12000/12 = 1000, 9000/3 = 3000 -> total 4000 cents/month
+    assert.strictEqual(summary.monthlyCents, 4000);
+    // June 15 is 5 days from June 10 -> in 7-day upcoming window
+    assert.strictEqual(summary.upcomingCount, 1);
+    assert.strictEqual(summary.upcomingCents, 12000);
+  });
+});

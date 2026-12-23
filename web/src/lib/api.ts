@@ -5,7 +5,7 @@ import {
   setHttpAuthToken,
   setHttpServerUrl,
 } from '../native/http';
-import { tokenStorage } from '../native/storage';
+import { serverUrlStorage, tokenStorage } from '../native/storage';
 
 export { ApiError, onUnauthorized, setHttpAuthToken, setHttpServerUrl };
 
@@ -56,6 +56,42 @@ export interface Transaction {
   transacted_at: string;
   created_at: string;
   refunded_at?: string | null;
+  refund_amount_cents?: number;
+  refund_amount?: number;
+}
+
+export interface TransactionTemplate {
+  id: number;
+  name: string;
+  type: 'expense' | 'income' | 'repayment' | 'transfer';
+  amount_cents: number;
+  amount: number;
+  fee_cents?: number;
+  fee?: number;
+  description: string;
+  payment_method_id?: number | null;
+  payment_method_name?: string;
+  source_payment_method_id?: number | null;
+  source_payment_method_name?: string;
+  category_id?: number | null;
+  category_name?: string;
+  tag_id?: number | null;
+  tag_name?: string;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface TransactionTemplateInput {
+  name: string;
+  type: 'expense' | 'income' | 'repayment' | 'transfer';
+  amount: number;
+  fee?: number;
+  description?: string;
+  payment_method_id?: number | null;
+  source_payment_method_id?: number | null;
+  category_id?: number | null;
+  tag_id?: number | null;
+  sort_order?: number;
 }
 
 export interface TransactionWindowResponse {
@@ -132,6 +168,7 @@ export interface SubscriptionGroup {
 }
 
 export type SubscriptionCurrency = 'CNY' | 'USD';
+export type BillingCycle = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 
 export interface ExchangeRate {
   usd_cny: number;
@@ -146,9 +183,15 @@ export interface Subscription {
   amount_cents: number;
   amount: number;
   billing_day: number;
+  billing_cycle?: BillingCycle;
+  billing_month?: number | null;
   status: 'active' | 'paused';
   currency: SubscriptionCurrency;
   sort_order: number;
+  category_id?: number | null;
+  tag_id?: number | null;
+  payment_method_id?: number | null;
+  last_recorded_at?: string | null;
   created_at: string;
 }
 
@@ -157,8 +200,13 @@ export interface SubscriptionInput {
   group_id: number | null;
   amount: number;
   billing_day: number;
+  billing_cycle?: BillingCycle;
+  billing_month?: number | null;
   status: 'active' | 'paused';
   currency?: SubscriptionCurrency;
+  category_id?: number | null;
+  tag_id?: number | null;
+  payment_method_id?: number | null;
 }
 
 export interface AssetSummary {
@@ -209,7 +257,20 @@ export interface StatsQuery {
   tagId?: number;
 }
 
-/** Legacy compatibility bridge for Phase 1–2 transition; SessionContext supersedes this in Phase 2 */
+export interface BudgetProgress {
+  id: number;
+  category_id: number | null;
+  category_name: string;
+  amount_cents: number;
+  amount: number;
+  spent_cents: number;
+  spent: number;
+  remaining_cents: number;
+  remaining: number;
+  usage_rate: number;
+  status: 'normal' | 'warning' | 'exceeded';
+}
+
 type AuthCallback = (authenticated: boolean) => void;
 let legacyAuthUnsub: (() => void) | null = null;
 
@@ -236,7 +297,6 @@ export const api = {
     });
   },
 
-  /** Strict auth check: resolves true on 200; rethrows ApiError (401 vs network) without swallowing */
   async checkAuth(): Promise<boolean> {
     await httpRequest<{ status: string }>('/api/auth/check', {
       method: 'GET',
@@ -361,7 +421,9 @@ export const api = {
 
   // Transactions
   getTransactionsWindow(params?: { days?: number }): Promise<TransactionWindowResponse> {
-    return httpRequest<TransactionWindowResponse>('/api/transactions/window', { query: { days: params?.days } });
+    return httpRequest<TransactionWindowResponse>('/api/transactions/window', {
+      query: { days: params?.days },
+    });
   },
 
   getTransactions(
@@ -429,14 +491,59 @@ export const api = {
     });
   },
 
-  refundTransaction(id: number): Promise<Transaction> {
+  batchDeleteTransactions(ids: number[]): Promise<{ deleted: number }> {
+    return httpRequest<{ deleted: number }>('/api/transactions/batch-delete', {
+      method: 'POST',
+      body: { ids },
+    });
+  },
+
+  batchUpdateTransactions(payload: {
+    ids: number[];
+    category_id?: number;
+    tag_id?: number;
+    payment_method_id?: number;
+  }): Promise<{ updated: number }> {
+    return httpRequest<{ updated: number }>('/api/transactions/batch-update', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  refundTransaction(id: number, amount?: number): Promise<Transaction> {
     return httpRequest<Transaction>(`/api/transactions/${id}/refund`, {
       method: 'POST',
+      body: amount !== undefined ? { amount } : undefined,
     });
   },
 
   cancelRefundTransaction(id: number): Promise<Transaction> {
     return httpRequest<Transaction>(`/api/transactions/${id}/refund`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Templates
+  getTemplates(): Promise<TransactionTemplate[]> {
+    return httpRequest<TransactionTemplate[]>('/api/templates');
+  },
+
+  createTemplate(data: TransactionTemplateInput): Promise<TransactionTemplate> {
+    return httpRequest<TransactionTemplate>('/api/templates', {
+      method: 'POST',
+      body: data,
+    });
+  },
+
+  updateTemplate(id: number, data: TransactionTemplateInput): Promise<TransactionTemplate> {
+    return httpRequest<TransactionTemplate>(`/api/templates/${id}`, {
+      method: 'PUT',
+      body: data,
+    });
+  },
+
+  deleteTemplate(id: number): Promise<{ success: boolean }> {
+    return httpRequest<{ success: boolean }>(`/api/templates/${id}`, {
       method: 'DELETE',
     });
   },
@@ -487,8 +594,28 @@ export const api = {
 
   reorderSubscriptions(groupId: number | null, orderedIds: number[]): Promise<{ success: boolean }> {
     return httpRequest('/api/subscriptions/reorder', {
-      method: 'PUT', body: { group_id: groupId, ordered_ids: orderedIds },
+      method: 'PUT',
+      body: { group_id: groupId, ordered_ids: orderedIds },
     });
+  },
+
+  recordSubscription(
+    id: number,
+    payload?: {
+      category_id?: number;
+      tag_id?: number;
+      payment_method_id?: number;
+      description?: string;
+      transacted_at?: string;
+    }
+  ): Promise<{ transaction: Transaction; subscription: Subscription }> {
+    return httpRequest<{ transaction: Transaction; subscription: Subscription }>(
+      `/api/subscriptions/${id}/record`,
+      {
+        method: 'POST',
+        body: payload ?? {},
+      }
+    );
   },
 
   getExchangeRate(): Promise<ExchangeRate> {
@@ -523,5 +650,58 @@ export const api = {
         tag_id: query?.tagId,
       },
     });
+  },
+
+  // Budgets
+  getBudgets(): Promise<BudgetProgress[]> {
+    return httpRequest<BudgetProgress[]>('/api/budgets');
+  },
+
+  upsertBudget(payload: { category_id?: number | null; amount: number }): Promise<BudgetProgress[]> {
+    return httpRequest<BudgetProgress[]>('/api/budgets', {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+
+  deleteBudget(id: number): Promise<{ success: boolean }> {
+    return httpRequest<{ success: boolean }>(`/api/budgets/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async downloadExport(kind: 'csv' | 'json' | 'db'): Promise<string> {
+    const pathMap = {
+      csv: { path: '/api/export/transactions.csv', ext: 'csv', prefix: 'ledger-transactions' },
+      json: { path: '/api/export/backup.json', ext: 'json', prefix: 'ledger-backup' },
+      db: { path: '/api/export/backup.db', ext: 'db', prefix: 'ledger-backup' },
+    } as const;
+    const cfg = pathMap[kind];
+    const token = await tokenStorage.getToken();
+    const base = (await serverUrlStorage.getServerUrl())?.replace(/\/+$/, '') ?? '';
+    const res = await fetch(`${base}${cfg.path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!res.ok) {
+      throw new ApiError({
+        status: res.status,
+        message: res.status === 401 ? '会话已失效，请重新登录' : '导出失败，请稍后重试',
+      });
+    }
+    const blob = await res.blob();
+    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const filename = `${cfg.prefix}-${dateTag}.${cfg.ext}`;
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return filename;
   },
 };

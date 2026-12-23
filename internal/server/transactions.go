@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Transaction struct {
@@ -32,6 +33,8 @@ type Transaction struct {
 	TransactedAt            string  `json:"transacted_at"`
 	CreatedAt               string  `json:"created_at"`
 	RefundedAt              *string `json:"refunded_at,omitempty"`
+	RefundAmountCents       int64   `json:"refund_amount_cents"`
+	RefundAmount            float64 `json:"refund_amount"`
 }
 
 type TransactionRequest struct {
@@ -108,9 +111,14 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if keyword := strings.TrimSpace(r.URL.Query().Get("q")); keyword != "" {
-		pattern := "%" + escapeLike(keyword) + "%"
-		conditions = append(conditions, `(t.description LIKE ? ESCAPE '\' OR c.name LIKE ? ESCAPE '\' OR tg.name LIKE ? ESCAPE '\' OR pm.name LIKE ? ESCAPE '\' OR spm.name LIKE ? ESCAPE '\')`)
-		args = append(args, pattern, pattern, pattern, pattern, pattern)
+		if utf8.RuneCountInString(keyword) >= 3 {
+			conditions = append(conditions, `t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)`)
+			args = append(args, buildFTS5TrigramQuery(keyword))
+		} else {
+			pattern := "%" + escapeLike(keyword) + "%"
+			conditions = append(conditions, `(t.description LIKE ? ESCAPE '\' OR c.name LIKE ? ESCAPE '\' OR tg.name LIKE ? ESCAPE '\' OR pm.name LIKE ? ESCAPE '\' OR spm.name LIKE ? ESCAPE '\')`)
+			args = append(args, pattern, pattern, pattern, pattern, pattern)
+		}
 	}
 
 	where := ""
@@ -140,7 +148,7 @@ func (s *Server) queryTransactions(ctx context.Context, suffix string, args ...a
 		       t.source_payment_method_id, COALESCE(spm.name, ''),
 		       t.category_id, COALESCE(c.name, ''),
 		       t.tag_id, COALESCE(tg.name, ''),
-		       t.transacted_at, t.created_at, t.refunded_at
+		       t.transacted_at, t.created_at, t.refunded_at, t.refund_amount_cents
 		FROM transactions t
 		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
 		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
@@ -164,7 +172,7 @@ func (s *Server) queryTransactions(ctx context.Context, suffix string, args ...a
 			&srcPMID, &srcPMName,
 			&item.CategoryID, &item.CategoryName,
 			&item.TagID, &item.TagName,
-			&item.TransactedAt, &item.CreatedAt, &refundedAt,
+			&item.TransactedAt, &item.CreatedAt, &refundedAt, &item.RefundAmountCents,
 		)
 		if err != nil {
 			return nil, err
@@ -182,6 +190,7 @@ func (s *Server) queryTransactions(ctx context.Context, suffix string, args ...a
 		}
 		item.Amount = float64(item.AmountCents) / 100.0
 		item.Fee = float64(item.FeeCents) / 100.0
+		item.RefundAmount = float64(item.RefundAmountCents) / 100.0
 		list = append(list, item)
 	}
 	return list, rows.Err()
@@ -314,12 +323,24 @@ func (s *Server) handleUpdateTransaction(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	absAmt := amountCents
+	if absAmt < 0 {
+		absAmt = -absAmt
+	}
+
 	res, err := s.db.ExecContext(
 		r.Context(),
 		`UPDATE transactions
-		 SET amount_cents = ?, fee_cents = ?, description = ?, payment_method_id = ?, source_payment_method_id = ?, category_id = ?, tag_id = ?, transacted_at = ?, type = ?
+		 SET amount_cents = ?, fee_cents = ?, description = ?, payment_method_id = ?, source_payment_method_id = ?, category_id = ?, tag_id = ?, transacted_at = ?, type = ?,
+		     refund_amount_cents = CASE
+		       WHEN ? NOT IN ('expense', 'income') THEN 0
+		       WHEN refund_amount_cents > ? THEN ?
+		       ELSE refund_amount_cents
+		     END,
+		     refunded_at = CASE WHEN ? NOT IN ('expense', 'income') THEN NULL ELSE refunded_at END
 		 WHERE id = ?`,
-		amountCents, feeCents, req.Description, req.PaymentMethodID, req.SourcePaymentMethodID, req.CategoryID, req.TagID, transactedAt, txType, id,
+		amountCents, feeCents, req.Description, req.PaymentMethodID, req.SourcePaymentMethodID, req.CategoryID, req.TagID, transactedAt, txType,
+		txType, absAmt, absAmt, txType, id,
 	)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to update transaction: "+err.Error())
@@ -363,6 +384,194 @@ func (s *Server) handleDeleteTransaction(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
+func (s *Server) handleBatchDeleteTransactions(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.IDs) == 0 || len(req.IDs) > 500 {
+		writeJSONError(w, http.StatusBadRequest, "ids must contain between 1 and 500 positive integers")
+		return
+	}
+	unique := make([]int64, 0, len(req.IDs))
+	seen := make(map[int64]bool, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "ids must contain positive integers")
+			return
+		}
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer tx.Rollback()
+
+	var deleted int64
+	for _, id := range unique {
+		res, err := tx.ExecContext(ctx, "DELETE FROM transactions WHERE id = ?", id)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted += n
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": deleted})
+}
+
+func (s *Server) handleBatchUpdateTransactions(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs             []int64 `json:"ids"`
+		CategoryID      *int64  `json:"category_id"`
+		TagID           *int64  `json:"tag_id"`
+		PaymentMethodID *int64  `json:"payment_method_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.IDs) == 0 || len(req.IDs) > 500 {
+		writeJSONError(w, http.StatusBadRequest, "ids must contain between 1 and 500 positive integers")
+		return
+	}
+	if req.CategoryID == nil && req.TagID == nil && req.PaymentMethodID == nil {
+		writeJSONError(w, http.StatusBadRequest, "at least one field to update is required")
+		return
+	}
+	if (req.CategoryID != nil) != (req.TagID != nil) {
+		writeJSONError(w, http.StatusBadRequest, "category_id and tag_id must be provided together")
+		return
+	}
+
+	ctx := r.Context()
+	var catType string
+	if req.CategoryID != nil {
+		if *req.CategoryID <= 0 || *req.TagID <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "category_id and tag_id must be positive integers")
+			return
+		}
+		if err := s.db.QueryRowContext(ctx, "SELECT type FROM categories WHERE id = ?", *req.CategoryID).Scan(&catType); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeJSONError(w, http.StatusBadRequest, "category does not exist")
+				return
+			}
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if catType == "system" {
+			writeJSONError(w, http.StatusBadRequest, "cannot batch assign system category")
+			return
+		}
+		var tagOK int
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM tags WHERE id = ? AND category_id = ?", *req.TagID, *req.CategoryID).Scan(&tagOK); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if tagOK == 0 {
+			writeJSONError(w, http.StatusBadRequest, "tag does not belong to specified category")
+			return
+		}
+	}
+
+	var pmType string
+	if req.PaymentMethodID != nil {
+		if *req.PaymentMethodID <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "payment_method_id must be a positive integer")
+			return
+		}
+		if err := s.db.QueryRowContext(ctx, "SELECT type FROM payment_methods WHERE id = ?", *req.PaymentMethodID).Scan(&pmType); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeJSONError(w, http.StatusBadRequest, "payment method does not exist")
+				return
+			}
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	unique := make([]int64, 0, len(req.IDs))
+	seen := make(map[int64]bool, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "ids must contain positive integers")
+			return
+		}
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer tx.Rollback()
+
+	var updated int64
+	for _, id := range unique {
+		var txType string
+		var srcPMID sql.NullInt64
+		err := tx.QueryRowContext(ctx, "SELECT type, source_payment_method_id FROM transactions WHERE id = ?", id).Scan(&txType, &srcPMID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if req.CategoryID != nil {
+			if txType != catType {
+				writeJSONError(w, http.StatusBadRequest, "selected transactions contain type incompatible with target category")
+				return
+			}
+		}
+		if req.PaymentMethodID != nil {
+			if txType == "transfer" && (pmType != "asset" || (srcPMID.Valid && srcPMID.Int64 == *req.PaymentMethodID)) {
+				writeJSONError(w, http.StatusBadRequest, "invalid target payment method for transfer transaction")
+				return
+			}
+			if txType == "repayment" && pmType != "liability" {
+				writeJSONError(w, http.StatusBadRequest, "repayment target must be a liability channel")
+				return
+			}
+		}
+
+		sets := make([]string, 0, 3)
+		args := make([]any, 0, 4)
+		if req.CategoryID != nil {
+			sets = append(sets, "category_id = ?", "tag_id = ?")
+			args = append(args, *req.CategoryID, *req.TagID)
+		}
+		if req.PaymentMethodID != nil {
+			sets = append(sets, "payment_method_id = ?")
+			args = append(args, *req.PaymentMethodID)
+		}
+		args = append(args, id)
+		if _, err := tx.ExecContext(ctx, "UPDATE transactions SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		updated++
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"updated": updated})
+}
+
 func (s *Server) handleRefundTransaction(w http.ResponseWriter, r *http.Request) {
 	s.setTransactionRefund(w, r, true)
 }
@@ -371,7 +580,7 @@ func (s *Server) handleCancelRefundTransaction(w http.ResponseWriter, r *http.Re
 	s.setTransactionRefund(w, r, false)
 }
 
-// setTransactionRefund 执行退款 / 撤销退款；两者仅 UPDATE 语句不同，共用守卫与响应。
+// setTransactionRefund 执行全额/部分退款或撤销退款；两者共用守卫与响应。
 func (s *Server) setTransactionRefund(w http.ResponseWriter, r *http.Request, refunded bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -394,10 +603,43 @@ func (s *Server) setTransactionRefund(w http.ResponseWriter, r *http.Request, re
 	}
 
 	if refunded {
-		// COALESCE 保证幂等：重复退款不刷新首次退款时间
-		_, err = s.db.ExecContext(r.Context(), "UPDATE transactions SET refunded_at = COALESCE(refunded_at, ?) WHERE id = ?", time.Now().UTC().Format(time.RFC3339), id)
+		absAmountCents := existing.AmountCents
+		if absAmountCents < 0 {
+			absAmountCents = -absAmountCents
+		}
+		refundCents := absAmountCents
+
+		// Optional partial refund payload: { "amount": 12.50 }; empty body defaults to full refund
+		if r.Body != nil && r.ContentLength != 0 {
+			var body struct {
+				Amount *float64 `json:"amount"`
+			}
+			dec := json.NewDecoder(r.Body)
+			if err := dec.Decode(&body); err != nil && !errors.Is(err, sql.ErrNoRows) && err.Error() != "EOF" {
+				writeJSONError(w, http.StatusBadRequest, "invalid refund request body")
+				return
+			}
+			if body.Amount != nil {
+				if *body.Amount <= 0 {
+					writeJSONError(w, http.StatusBadRequest, "refund amount must be greater than 0")
+					return
+				}
+				refundCents = int64(math.Round(*body.Amount * 100))
+				if refundCents <= 0 || refundCents > absAmountCents {
+					writeJSONError(w, http.StatusBadRequest, "refund amount cannot exceed transaction amount")
+					return
+				}
+			}
+		}
+
+		// COALESCE 保证幂等：重复全额退款不刷新首次退款时间
+		_, err = s.db.ExecContext(
+			r.Context(),
+			"UPDATE transactions SET refunded_at = COALESCE(refunded_at, ?), refund_amount_cents = ? WHERE id = ?",
+			time.Now().UTC().Format(time.RFC3339), refundCents, id,
+		)
 	} else {
-		_, err = s.db.ExecContext(r.Context(), "UPDATE transactions SET refunded_at = NULL WHERE id = ?", id)
+		_, err = s.db.ExecContext(r.Context(), "UPDATE transactions SET refunded_at = NULL, refund_amount_cents = 0 WHERE id = ?", id)
 	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to update refund state: "+err.Error())
@@ -576,6 +818,10 @@ func (s *Server) validateTransactionInput(r *http.Request, req *TransactionReque
 }
 
 func (s *Server) getTransactionByID(r *http.Request, id int64) (*Transaction, error) {
+	return s.getTransactionByIDCtx(r.Context(), id)
+}
+
+func (s *Server) getTransactionByIDCtx(ctx context.Context, id int64) (*Transaction, error) {
 	var item Transaction
 	query := `
 		SELECT t.id, t.type, t.amount_cents, t.fee_cents, t.description,
@@ -583,7 +829,7 @@ func (s *Server) getTransactionByID(r *http.Request, id int64) (*Transaction, er
 		       t.source_payment_method_id, COALESCE(spm.name, ''),
 		       t.category_id, COALESCE(c.name, ''),
 		       t.tag_id, COALESCE(tg.name, ''),
-		       t.transacted_at, t.created_at, t.refunded_at
+		       t.transacted_at, t.created_at, t.refunded_at, t.refund_amount_cents
 		FROM transactions t
 		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
 		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
@@ -594,13 +840,13 @@ func (s *Server) getTransactionByID(r *http.Request, id int64) (*Transaction, er
 	var srcPMID sql.NullInt64
 	var srcPMName sql.NullString
 	var refundedAt sql.NullString
-	err := s.db.QueryRowContext(r.Context(), query, id).Scan(
+	err := s.db.QueryRowContext(ctx, query, id).Scan(
 		&item.ID, &item.Type, &item.AmountCents, &item.FeeCents, &item.Description,
 		&item.PaymentMethodID, &item.PaymentMethodName,
 		&srcPMID, &srcPMName,
 		&item.CategoryID, &item.CategoryName,
 		&item.TagID, &item.TagName,
-		&item.TransactedAt, &item.CreatedAt, &refundedAt,
+		&item.TransactedAt, &item.CreatedAt, &refundedAt, &item.RefundAmountCents,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -621,6 +867,7 @@ func (s *Server) getTransactionByID(r *http.Request, id int64) (*Transaction, er
 	}
 	item.Amount = float64(item.AmountCents) / 100.0
 	item.Fee = float64(item.FeeCents) / 100.0
+	item.RefundAmount = float64(item.RefundAmountCents) / 100.0
 	return &item, nil
 }
 

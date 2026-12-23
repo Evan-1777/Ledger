@@ -9,25 +9,28 @@ import {
 } from 'react';
 import type { FC, ReactNode } from 'react';
 import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import {
   ApiError,
   api,
+  type Category,
+  type ExchangeRate,
+  type PaymentMethod,
+  type RangeStats,
+  type StatsQuery,
+  type StatsSummary,
+  type Subscription,
+  type SubscriptionGroup,
+  type Transaction,
+  type TransactionQuery,
+  type TransactionTemplate,
+  type TransactionWindowResponse,
 } from '../lib/api';
-import type {
-  Category,
-  ExchangeRate,
-  PaymentMethod,
-  RangeStats,
-  StatsQuery,
-  StatsSummary,
-  Subscription,
-  SubscriptionGroup,
-  Transaction,
-  TransactionQuery,
-  TransactionWindowResponse,
-} from '../lib/api';
-import { CACHE_KEYS, writeSnapshot } from '../lib/cache';
-import type { ConfigSnapshot } from '../lib/cache';
-import { lifecycle } from '../native/lifecycle';
+import { CACHE_KEYS, writeSnapshot, type ConfigSnapshot } from '../lib/cache';
 import { isUnfilteredQuery } from '../pages/streamUtils';
 import { resolveStatsRange } from '../pages/statsUtils';
 import type { ToastMessage } from '../components/Toast';
@@ -79,6 +82,13 @@ export interface LedgerContextValue {
   subscriptionsReordering: boolean;
   reorderSubscriptions: (groupId: number | null, ids: number[]) => Promise<void>;
 
+  // Templates
+  templates: TransactionTemplate[];
+  templatesLoading: boolean;
+  templatesLoaded: boolean;
+  refreshTemplates: () => Promise<void>;
+  onTemplatesMutated: () => Promise<void>;
+
   // Toasts
   toasts: ToastMessage[];
   showToast: (type: ToastMessage['type'], message: string) => void;
@@ -99,7 +109,18 @@ export interface LedgerContextValue {
 
 const DEFAULT_WINDOW_DAYS = 30;
 const DEFAULT_EXCHANGE_RATE: ExchangeRate = { usd_cny: 7.25, updated_at: null, source: 'default' };
-type WindowMeta = Omit<TransactionWindowResponse, 'items'>;
+
+export function createLedgerQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        staleTime: 15_000,
+        refetchOnWindowFocus: false,
+      },
+    },
+  });
+}
 
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
@@ -107,145 +128,101 @@ function pruneTransactionQuery(
   query: TransactionQuery,
   categories: Category[],
   paymentMethods: PaymentMethod[]
-): { next: TransactionQuery; changed: boolean } {
+): TransactionQuery {
   let changed = false;
   const next: TransactionQuery = { ...query };
 
-  if (next.categoryId !== undefined) {
+  if (next.categoryId) {
     const cat = categories.find((c) => c.id === next.categoryId);
     if (!cat) {
       delete next.categoryId;
-      if (next.tagId !== undefined) delete next.tagId;
+      delete next.tagId;
       changed = true;
-    } else if (next.tagId !== undefined && !cat.tags.some((t) => t.id === next.tagId)) {
+    } else if (next.tagId && !cat.tags.some((t) => t.id === next.tagId)) {
       delete next.tagId;
       changed = true;
     }
-  } else if (next.tagId !== undefined) {
+  } else if (next.tagId) {
     delete next.tagId;
     changed = true;
   }
 
-  if (
-    next.paymentMethodId !== undefined &&
-    !paymentMethods.some((pm) => pm.id === next.paymentMethodId)
-  ) {
+  if (next.paymentMethodId && !paymentMethods.some((p) => p.id === next.paymentMethodId)) {
     delete next.paymentMethodId;
     changed = true;
   }
 
-  return { next, changed };
+  return changed ? next : query;
 }
 
-function pruneStatsQuery(
-  query: StatsQuery,
-  categories: Category[]
-): { next: StatsQuery; changed: boolean } {
+function pruneStatsQuery(query: StatsQuery, categories: Category[]): StatsQuery {
   let changed = false;
   const next: StatsQuery = { ...query };
 
-  if (next.categoryId !== undefined) {
+  if (next.categoryId) {
     const cat = categories.find((c) => c.id === next.categoryId);
     if (!cat) {
       delete next.categoryId;
-      if (next.tagId !== undefined) delete next.tagId;
+      delete next.tagId;
       changed = true;
-    } else if (next.tagId !== undefined && !cat.tags.some((t) => t.id === next.tagId)) {
+    } else if (next.tagId && !cat.tags.some((t) => t.id === next.tagId)) {
       delete next.tagId;
       changed = true;
     }
-  } else if (next.tagId !== undefined) {
+  } else if (next.tagId) {
     delete next.tagId;
     changed = true;
   }
 
-  return { next, changed };
+  return changed ? next : query;
 }
 
-function defaultStatsQuery(): StatsQuery {
-  const range = resolveStatsRange('month');
-  return { start: range.start, end: range.end };
+function defaultMonthStatsQuery(): StatsQuery {
+  const { start, end } = resolveStatsRange('month');
+  return { start, end };
 }
 
-export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
-  const { phase, serverKey, initialSnapshots, expire } = useSession();
+function sameTxQuery(a: TransactionQuery, b: TransactionQuery): boolean {
+  return (
+    (a.type ?? 'all') === (b.type ?? 'all') &&
+    a.categoryId === b.categoryId &&
+    a.tagId === b.tagId &&
+    a.paymentMethodId === b.paymentMethodId &&
+    (a.q ?? '').trim() === (b.q ?? '').trim()
+  );
+}
 
-  // Synchronous cold-start hydration on first render (zero skeleton flash when snapshots exist)
-  const [categories, setCategories] = useState<Category[]>(
-    () => initialSnapshots?.config?.categories ?? []
+function sameStatsQuery(a: StatsQuery, b: StatsQuery): boolean {
+  return (
+    a.start === b.start &&
+    a.end === b.end &&
+    a.categoryId === b.categoryId &&
+    a.tagId === b.tagId
   );
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>(
-    () => initialSnapshots?.config?.paymentMethods ?? []
-  );
-  const [configLoaded, setConfigLoaded] = useState<boolean>(() => Boolean(initialSnapshots?.config));
-  const [configLoading, setConfigLoading] = useState(false);
-  const [configError, setConfigError] = useState<string | null>(null);
-  const [exchangeRate, setExchangeRate] = useState(() => initialSnapshots?.config?.exchangeRate ?? DEFAULT_EXCHANGE_RATE);
-  const [exchangeRateSaving, setExchangeRateSaving] = useState(false);
-  const exchangeRateRef = useRef(exchangeRate);
-  const configSnapshotRef = useRef<ConfigSnapshot | null>(initialSnapshots?.config ?? null);
-  const exchangeGenRef = useRef(0);
-  const exchangeLockRef = useRef(false);
+}
 
-  const [transactions, setTransactions] = useState<Transaction[]>(
-    () => initialSnapshots?.transactions ?? []
-  );
-  const [transactionQuery, setTransactionQueryState] = useState<TransactionQuery>({});
-  const [transactionsLoaded, setTransactionsLoaded] = useState<boolean>(() =>
-    Boolean(initialSnapshots?.transactions)
-  );
-  const [transactionsLoading, setTransactionsLoading] = useState(false);
-  const [transactionsError, setTransactionsError] = useState<string | null>(null);
-  const [txWindow, setTxWindow] = useState<WindowMeta | null>(null);
-  const txWindowRef = useRef<WindowMeta | null>(null);
+function errorText(err: unknown, fallback: string): string {
+  if (err instanceof ApiError && err.isUnauthorized) return '';
+  return err instanceof Error ? err.message : fallback;
+}
+
+const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
+  const { phase, serverKey, initialSnapshots } = useSession();
+  const queryClient = useQueryClient();
+  const isAuth = phase === 'authenticated';
+
+  const [transactionQuery, setTxQueryState] = useState<TransactionQuery>({ type: 'all' });
+  const [windowDays, setWindowDays] = useState<number>(DEFAULT_WINDOW_DAYS);
   const [transactionsExpanding, setTransactionsExpanding] = useState(false);
-  const txBusyRef = useRef(false);
-
-  const [statsSummary, setStatsSummary] = useState<StatsSummary | null>(
-    () => initialSnapshots?.stats ?? null
-  );
-  const [statsLoaded, setStatsLoaded] = useState<boolean>(() => Boolean(initialSnapshots?.stats));
-  const [statsLoading, setStatsLoading] = useState(false);
-  const [statsError, setStatsError] = useState<string | null>(null);
-
-  const [rangeStats, setRangeStats] = useState<RangeStats | null>(null);
-  const [statsQuery, setStatsQueryState] = useState<StatsQuery>(defaultStatsQuery);
-  const [rangeLoaded, setRangeLoaded] = useState(false);
-  const [rangeLoading, setRangeLoading] = useState(false);
-  const [rangeError, setRangeError] = useState<string | null>(null);
-
-  const [subscriptionGroups, setSubscriptionGroups] = useState<SubscriptionGroup[]>([]);
-  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
-  const [subscriptionsLoaded, setSubscriptionsLoaded] = useState(false);
-  const [subscriptionsLoading, setSubscriptionsLoading] = useState(false);
-  const [subscriptionsError, setSubscriptionsError] = useState<string | null>(null);
+  const [statsQuery, setStatsQueryState] = useState<StatsQuery>(defaultMonthStatsQuery);
+  const [exchangeRateSaving, setExchangeRateSaving] = useState(false);
   const [subscriptionsReordering, setSubscriptionsReordering] = useState(false);
-  const subscriptionsRef = useRef(subscriptions);
-  const reorderPending = useRef<Promise<void> | null>(null);
-
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const rateGenRef = useRef(0);
+  const reorderLockRef = useRef(false);
+
+  const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-
-  // Refs for generation guards, loaded flags, and current queries
-  const configGenRef = useRef(0);
-  const txGenRef = useRef(0);
-  const statsGenRef = useRef(0);
-  const rangeGenRef = useRef(0);
-  const subGenRef = useRef(0);
-
-  const configLoadedRef = useRef(configLoaded);
-  configLoadedRef.current = configLoaded;
-  const txLoadedRef = useRef(Boolean(initialSnapshots?.transactions?.length));
-  const statsLoadedRef = useRef(statsLoaded);
-  statsLoadedRef.current = statsLoaded;
-  const rangeLoadedRef = useRef(rangeLoaded);
-  rangeLoadedRef.current = rangeLoaded;
-  const subLoadedRef = useRef(subscriptionsLoaded);
-  subLoadedRef.current = subscriptionsLoaded;
-
-  const txQueryRef = useRef(transactionQuery);
-  const statsQueryRef = useRef(statsQuery);
-  statsQueryRef.current = statsQuery;
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -258,8 +235,9 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
 
   const showToast = useCallback(
     (type: ToastMessage['type'], message: string) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+      if (!message) return;
+      const id = `toast-${++toastSeqRef.current}`;
+      setToasts((prev) => [...prev.slice(-2), { id, type, message }]);
       const timer = setTimeout(() => {
         toastTimersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -270,368 +248,531 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   );
 
   useEffect(() => {
+    const timers = toastTimersRef.current;
     return () => {
-      for (const timer of toastTimersRef.current.values()) {
-        clearTimeout(timer);
-      }
-      toastTimersRef.current.clear();
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
     };
   }, []);
 
-  const handleDomainError = useCallback(
-    (
-      err: unknown,
-      hasData: boolean,
-      setError: (msg: string | null) => void,
-      fallbackMsg: string
-    ) => {
-      if (err instanceof ApiError && err.isUnauthorized) {
-        void expire('登录已过期，请重新解锁');
-        return;
-      }
-      const msg = err instanceof Error && err.message ? err.message : fallbackMsg;
-      if (hasData) {
-        // Isolate background refresh failures from already-hydrated snapshot/loaded data
-        setError(null);
-        showToast('error', msg);
-      } else {
-        setError(msg);
-      }
-    },
-    [expire, showToast]
+  // Reset queries & caches on logout / lock
+  useEffect(() => {
+    if (!isAuth) {
+      queryClient.removeQueries({ queryKey: ['ledger'] });
+      setTxQueryState({ type: 'all' });
+      setWindowDays(DEFAULT_WINDOW_DAYS);
+      setStatsQueryState(defaultMonthStatsQuery());
+    }
+  }, [isAuth, queryClient]);
+
+  // 1. Config + Exchange Rate query (TanStack Query with cold-start snapshot hydration)
+  const configQueryKey = useMemo(() => ['ledger', serverKey, 'config'] as const, [serverKey]);
+  const configInitial: ConfigSnapshot | undefined = useMemo(
+    () => (isAuth && initialSnapshots?.config ? initialSnapshots.config : undefined),
+    [isAuth, initialSnapshots?.config]
   );
 
-  const writeConfigSnapshot = useCallback(() => {
-    const config = configSnapshotRef.current;
-    if (config) void writeSnapshot(CACHE_KEYS.config, serverKey, { ...config, exchangeRate: exchangeRateRef.current });
-  }, [serverKey]);
+  const configQuery = useQuery<ConfigSnapshot>({
+    queryKey: configQueryKey,
+    enabled: isAuth,
+    initialData: configInitial,
+    initialDataUpdatedAt: configInitial ? 0 : undefined,
+    queryFn: async () => {
+      const rateGen = rateGenRef.current;
+      const [cats, pms, rate] = await Promise.all([
+        api.getCategories(),
+        api.getPaymentMethods(),
+        api.getExchangeRate().catch(() => null),
+      ]);
+      const prev = queryClient.getQueryData<ConfigSnapshot>(configQueryKey);
+      const effectiveRate =
+        rate && rateGen === rateGenRef.current
+          ? rate
+          : prev?.exchangeRate ?? DEFAULT_EXCHANGE_RATE;
+      const snapshot: ConfigSnapshot = {
+        categories: cats,
+        paymentMethods: pms,
+        exchangeRate: effectiveRate,
+      };
+      void writeSnapshot(CACHE_KEYS.config, serverKey, snapshot);
+      return snapshot;
+    },
+  });
 
-  const applyExchangeRate = useCallback((rate: ExchangeRate) => {
-    exchangeRateRef.current = rate;
-    setExchangeRate(rate);
-    writeConfigSnapshot();
-  }, [writeConfigSnapshot]);
+  const categories = configQuery.data?.categories ?? [];
+  const paymentMethods = configQuery.data?.paymentMethods ?? [];
+  const exchangeRate = configQuery.data?.exchangeRate ?? DEFAULT_EXCHANGE_RATE;
 
-  const refreshExchangeRate = useCallback(async () => {
-    if (exchangeLockRef.current) return;
-    const gen = ++exchangeGenRef.current;
-    try {
-      const rate = await api.getExchangeRate();
-      if (gen === exchangeGenRef.current) applyExchangeRate(rate);
-    } catch (err) {
-      if (err instanceof ApiError && err.isUnauthorized) void expire('登录已过期，请重新解锁');
+  // Prune invalid filters whenever config refreshes
+  useEffect(() => {
+    if (!configQuery.data) return;
+    setTxQueryState((prev) => pruneTransactionQuery(prev, configQuery.data.categories, configQuery.data.paymentMethods));
+    setStatsQueryState((prev) => pruneStatsQuery(prev, configQuery.data.categories));
+  }, [configQuery.data]);
+
+  // 2. Transactions query (window when unfiltered, full search/filter when filtered)
+  const unfiltered = isUnfilteredQuery(transactionQuery);
+  const txQueryKey = useMemo(
+    () =>
+      [
+        'ledger',
+        serverKey,
+        'transactions',
+        unfiltered ? 'window' : 'filtered',
+        unfiltered ? windowDays : null,
+        transactionQuery.type ?? 'all',
+        transactionQuery.categoryId ?? null,
+        transactionQuery.tagId ?? null,
+        transactionQuery.paymentMethodId ?? null,
+        transactionQuery.q?.trim() ?? '',
+      ] as const,
+    [serverKey, unfiltered, windowDays, transactionQuery]
+  );
+
+  type TxResult = {
+    items: Transaction[];
+    hasMore: boolean | null;
+    nextWindowDays: number | null;
+    latestOlderAt: string | null;
+  };
+
+  const txInitial: TxResult | undefined = useMemo(() => {
+    if (!isAuth || !unfiltered || windowDays !== DEFAULT_WINDOW_DAYS || !initialSnapshots?.transactions) {
+      return undefined;
     }
-  }, [applyExchangeRate, expire]);
+    return {
+      items: initialSnapshots.transactions,
+      hasMore: null,
+      nextWindowDays: null,
+      latestOlderAt: null,
+    };
+  }, [isAuth, unfiltered, windowDays, initialSnapshots?.transactions]);
 
-  const saveExchangeRate = useCallback(async (write: () => Promise<ExchangeRate>, failure: string) => {
-    if (exchangeLockRef.current) return false;
-    exchangeLockRef.current = true;
-    ++exchangeGenRef.current;
-    setExchangeRateSaving(true);
-    try {
-      applyExchangeRate(await write());
-      return true;
-    } catch (err) {
-      if (err instanceof ApiError && err.isUnauthorized) void expire('登录已过期，请重新解锁');
-      else showToast('error', failure);
-      return false;
-    } finally {
-      exchangeLockRef.current = false;
-      setExchangeRateSaving(false);
-    }
-  }, [applyExchangeRate, expire, showToast]);
-
-  const updateExchangeRate = useCallback((rate: number) =>
-    saveExchangeRate(() => api.updateExchangeRate(rate), '汇率保存失败，请重试'), [saveExchangeRate]);
-  const syncExchangeRate = useCallback(() =>
-    saveExchangeRate(() => api.syncExchangeRate(), '未能同步汇率，仍使用当前汇率'), [saveExchangeRate]);
-
-  const requestTransactions = useCallback(async (query: TransactionQuery, days?: number) => {
-    const gen = ++txGenRef.current;
-    const unfiltered = isUnfilteredQuery(query);
-    txBusyRef.current = true;
-    setTransactionsExpanding(days !== undefined);
-    setTransactionsLoading(true);
-    setTransactionsError(null);
-    try {
-      let list: Transaction[];
+  const txQuery = useQuery<TxResult>({
+    queryKey: txQueryKey,
+    enabled: isAuth,
+    initialData: txInitial,
+    initialDataUpdatedAt: txInitial ? 0 : undefined,
+    placeholderData: (prev) => prev,
+    queryFn: async () => {
       if (unfiltered) {
-        const { items, ...window } = await api.getTransactionsWindow({ days: days ?? txWindowRef.current?.window_days ?? DEFAULT_WINDOW_DAYS });
-        if (gen !== txGenRef.current) return;
-        list = items;
-        txWindowRef.current = window;
-        setTxWindow(window);
-        if (window.window_days === DEFAULT_WINDOW_DAYS) void writeSnapshot(CACHE_KEYS.transactions, serverKey, list);
-      } else {
-        list = await api.getTransactions({ ...query, all: true });
-        if (gen !== txGenRef.current) return;
-      }
-      setTransactions(list);
-      setTransactionsLoaded(true);
-      txLoadedRef.current = true;
-    } catch (err) {
-      if (gen !== txGenRef.current) return;
-      handleDomainError(err, txLoadedRef.current, setTransactionsError, '账目流水加载失败');
-    } finally {
-      if (gen === txGenRef.current) {
-        txBusyRef.current = false;
-        setTransactionsLoading(false);
-        setTransactionsExpanding(false);
-      }
-    }
-  }, [serverKey, handleDomainError]);
-
-  const refreshTransactions = useCallback((queryOverride?: TransactionQuery) =>
-    requestTransactions(queryOverride ?? txQueryRef.current), [requestTransactions]);
-
-  const loadMoreTransactions = useCallback(async () => {
-    const query = txQueryRef.current;
-    const next = txWindowRef.current?.next_window_days;
-    if (txBusyRef.current || !isUnfilteredQuery(query) || !next) return;
-    await requestTransactions(query, next);
-  }, [requestTransactions]);
-
-  const setTransactionQuery = useCallback((next: TransactionQuery) => {
-    const prev = txQueryRef.current;
-    if (isUnfilteredQuery(prev) && isUnfilteredQuery(next)) return;
-    txQueryRef.current = next;
-    txWindowRef.current = null;
-    txLoadedRef.current = false;
-    setTxWindow(null);
-    setTransactionsLoaded(false);
-    setTransactions([]);
-    setTransactionQueryState(next);
-    void refreshTransactions(next);
-  }, [refreshTransactions]);
-
-  const refreshStatsSummary = useCallback(async () => {
-    const gen = ++statsGenRef.current;
-    setStatsLoading(true);
-    setStatsError(null);
-    try {
-      const summary = await api.getStatsSummary();
-      if (gen !== statsGenRef.current) return;
-      setStatsSummary(summary);
-      setStatsLoaded(true);
-      statsLoadedRef.current = true;
-      setStatsError(null);
-      void writeSnapshot(CACHE_KEYS.stats, serverKey, summary);
-    } catch (err) {
-      if (gen !== statsGenRef.current) return;
-      handleDomainError(err, statsLoadedRef.current, setStatsError, '统计汇总加载失败');
-    } finally {
-      if (gen === statsGenRef.current) {
-        setStatsLoading(false);
-      }
-    }
-  }, [serverKey, handleDomainError]);
-
-  const refreshRangeStats = useCallback(
-    async (queryOverride?: StatsQuery) => {
-      const query = queryOverride ?? statsQueryRef.current;
-      const gen = ++rangeGenRef.current;
-      setRangeLoading(true);
-      setRangeError(null);
-      try {
-        const data = await api.getStatsRange(query);
-        if (gen !== rangeGenRef.current) return;
-        setRangeStats(data);
-        setRangeLoaded(true);
-        rangeLoadedRef.current = true;
-        setRangeError(null);
-      } catch (err) {
-        if (gen !== rangeGenRef.current) return;
-        handleDomainError(err, rangeLoadedRef.current, setRangeError, '区间统计加载失败');
-      } finally {
-        if (gen === rangeGenRef.current) {
-          setRangeLoading(false);
+        const res: TransactionWindowResponse = await api.getTransactionsWindow({ days: windowDays });
+        if (windowDays === DEFAULT_WINDOW_DAYS) {
+          void writeSnapshot(CACHE_KEYS.transactions, serverKey, res.items);
         }
+        return {
+          items: res.items,
+          hasMore: res.has_more,
+          nextWindowDays: res.next_window_days,
+          latestOlderAt: res.latest_older_at,
+        };
       }
+      const items = await api.getTransactions({ ...transactionQuery, all: true });
+      return {
+        items,
+        hasMore: null,
+        nextWindowDays: null,
+        latestOlderAt: null,
+      };
     },
-    [handleDomainError]
+  });
+
+  // 3. Stats summary query
+  const statsSummaryKey = useMemo(() => ['ledger', serverKey, 'statsSummary'] as const, [serverKey]);
+  const statsInitial = isAuth && initialSnapshots?.stats ? initialSnapshots.stats : undefined;
+
+  const statsSummaryQuery = useQuery<StatsSummary>({
+    queryKey: statsSummaryKey,
+    enabled: isAuth,
+    initialData: statsInitial,
+    initialDataUpdatedAt: statsInitial ? 0 : undefined,
+    queryFn: async () => {
+      const data = await api.getStatsSummary();
+      void writeSnapshot(CACHE_KEYS.stats, serverKey, data);
+      return data;
+    },
+  });
+
+  // 4. Range stats query
+  const rangeStatsKey = useMemo(
+    () =>
+      [
+        'ledger',
+        serverKey,
+        'rangeStats',
+        statsQuery.start ?? null,
+        statsQuery.end ?? null,
+        statsQuery.categoryId ?? null,
+        statsQuery.tagId ?? null,
+      ] as const,
+    [serverKey, statsQuery]
   );
 
-  const refreshConfig = useCallback(async () => {
-    const gen = ++configGenRef.current;
-    setConfigLoading(true);
-    setConfigError(null);
-    try {
-      const [cats, pms] = await Promise.all([api.getCategories(), api.getPaymentMethods()]);
-      if (gen !== configGenRef.current) return;
-      setCategories(cats);
-      setPaymentMethods(pms);
-      setConfigLoaded(true);
-      configLoadedRef.current = true;
-      setConfigError(null);
-      configSnapshotRef.current = { categories: cats, paymentMethods: pms };
-      writeConfigSnapshot();
+  const rangeStatsQuery = useQuery<RangeStats>({
+    queryKey: rangeStatsKey,
+    enabled: isAuth,
+    placeholderData: (prev) => prev,
+    queryFn: () => api.getStatsRange(statsQuery),
+  });
 
-      // Prune stale filter dimensions after config refresh
-      const prunedTx = pruneTransactionQuery(txQueryRef.current, cats, pms);
-      if (prunedTx.changed) setTransactionQuery(prunedTx.next);
-      const prunedStats = pruneStatsQuery(statsQueryRef.current, cats);
-      if (prunedStats.changed) {
-        statsQueryRef.current = prunedStats.next;
-        setStatsQueryState(prunedStats.next);
-        void refreshRangeStats(prunedStats.next);
-      }
-    } catch (err) {
-      if (gen !== configGenRef.current) return;
-      handleDomainError(err, configLoadedRef.current, setConfigError, '基础配置加载失败');
-    } finally {
-      if (gen === configGenRef.current) {
-        setConfigLoading(false);
-      }
-    }
-  }, [writeConfigSnapshot, handleDomainError, setTransactionQuery, refreshRangeStats]);
+  // 5. Subscriptions query
+  const subscriptionsKey = useMemo(() => ['ledger', serverKey, 'subscriptions'] as const, [serverKey]);
+  type SubscriptionsData = {
+    groups: SubscriptionGroup[];
+    subscriptions: Subscription[];
+  };
 
-  const refreshSubscriptions = useCallback(async () => {
-    while (reorderPending.current) await reorderPending.current;
-    const gen = ++subGenRef.current;
-    setSubscriptionsLoading(true);
-    setSubscriptionsError(null);
-    try {
-      const [groups, items] = await Promise.all([
+  const subscriptionsQuery = useQuery<SubscriptionsData>({
+    queryKey: subscriptionsKey,
+    enabled: isAuth,
+    queryFn: async () => {
+      const [groups, subscriptions] = await Promise.all([
         api.getSubscriptionGroups(),
         api.getSubscriptions(),
       ]);
-      if (gen !== subGenRef.current) return;
-      setSubscriptionGroups(groups);
-      subscriptionsRef.current = items;
-      setSubscriptions(items);
-      setSubscriptionsLoaded(true);
-      subLoadedRef.current = true;
-      setSubscriptionsError(null);
-    } catch (err) {
-      if (gen !== subGenRef.current) return;
-      handleDomainError(err, subLoadedRef.current, setSubscriptionsError, '订阅数据加载失败');
-    } finally {
-      if (gen === subGenRef.current) {
-        setSubscriptionsLoading(false);
+      return { groups, subscriptions };
+    },
+  });
+
+  // 6. Templates query
+  const templatesKey = useMemo(() => ['ledger', serverKey, 'templates'] as const, [serverKey]);
+  const templatesQuery = useQuery<TransactionTemplate[]>({
+    queryKey: templatesKey,
+    enabled: isAuth,
+    queryFn: () => api.getTemplates(),
+  });
+
+  // Surface background refresh errors gently without wiping cached data
+  const lastErrRef = useRef<Record<string, unknown>>({});
+  useEffect(() => {
+    const pairs: Array<[string, unknown, boolean, string]> = [
+      ['config', configQuery.error, Boolean(configQuery.data), '加载配置失败'],
+      ['tx', txQuery.error, Boolean(txQuery.data), '加载流水失败'],
+      ['stats', statsSummaryQuery.error, Boolean(statsSummaryQuery.data), '加载统计失败'],
+      ['range', rangeStatsQuery.error, Boolean(rangeStatsQuery.data), '加载区间统计失败'],
+      ['subs', subscriptionsQuery.error, Boolean(subscriptionsQuery.data), '加载订阅失败'],
+    ];
+    for (const [key, err, hasData, fallback] of pairs) {
+      if (err && err !== lastErrRef.current[key]) {
+        lastErrRef.current[key] = err;
+        if (hasData) {
+          const msg = errorText(err, fallback);
+          if (msg) showToast('error', msg);
+        }
+      } else if (!err) {
+        lastErrRef.current[key] = null;
       }
     }
-  }, [handleDomainError]);
+  }, [
+    configQuery.error,
+    configQuery.data,
+    txQuery.error,
+    txQuery.data,
+    statsSummaryQuery.error,
+    statsSummaryQuery.data,
+    rangeStatsQuery.error,
+    rangeStatsQuery.data,
+    subscriptionsQuery.error,
+    subscriptionsQuery.data,
+    showToast,
+  ]);
 
-  const reorderSubscriptions = useCallback(async (groupId: number | null, ids: number[]) => {
-    if (reorderPending.current) return;
-    const members = subscriptionsRef.current.filter((s) => s.group_id === groupId);
-    const previous = new Map(members.map((s) => [s.id, s.sort_order]));
-    const positions = new Map(ids.map((id, index) => [id, index + 1]));
-    if (ids.length !== members.length || positions.size !== previous.size || ids.some((id) => !previous.has(id))) return;
-    const apply = (order: Map<number, number>) => {
-      const items = subscriptionsRef.current.map((item) => {
-        const position = item.group_id === groupId ? order.get(item.id) : undefined;
-        return position === undefined ? item : { ...item, sort_order: position };
+  // Actions
+  const setTransactionQuery = useCallback((next: TransactionQuery) => {
+    setTxQueryState((prev) => {
+      if (sameTxQuery(prev, next)) return prev;
+      setWindowDays(DEFAULT_WINDOW_DAYS);
+      return next;
+    });
+  }, []);
+
+  const setStatsQuery = useCallback((next: StatsQuery) => {
+    setStatsQueryState((prev) => (sameStatsQuery(prev, next) ? prev : next));
+  }, []);
+
+  const refreshConfig = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: configQueryKey });
+  }, [queryClient, configQueryKey]);
+
+  const refreshTransactions = useCallback(
+    async (queryOverride?: TransactionQuery) => {
+      if (queryOverride && !sameTxQuery(transactionQuery, queryOverride)) {
+        setTxQueryState(queryOverride);
+        setWindowDays(DEFAULT_WINDOW_DAYS);
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'transactions'] });
+    },
+    [queryClient, serverKey, transactionQuery]
+  );
+
+  const loadMoreTransactions = useCallback(async () => {
+    if (!unfiltered || !txQuery.data?.hasMore || !txQuery.data.nextWindowDays || transactionsExpanding) {
+      return;
+    }
+    const nextDays = txQuery.data.nextWindowDays;
+    setTransactionsExpanding(true);
+    try {
+      const res = await api.getTransactionsWindow({ days: nextDays });
+      setWindowDays(nextDays);
+      queryClient.setQueryData<TxResult>(
+        [
+          'ledger',
+          serverKey,
+          'transactions',
+          'window',
+          nextDays,
+          transactionQuery.type ?? 'all',
+          transactionQuery.categoryId ?? null,
+          transactionQuery.tagId ?? null,
+          transactionQuery.paymentMethodId ?? null,
+          transactionQuery.q?.trim() ?? '',
+        ],
+        {
+          items: res.items,
+          hasMore: res.has_more,
+          nextWindowDays: res.next_window_days,
+          latestOlderAt: res.latest_older_at,
+        }
+      );
+    } catch (err) {
+      const msg = errorText(err, '加载更早账单失败');
+      if (msg) showToast('error', msg);
+    } finally {
+      setTransactionsExpanding(false);
+    }
+  }, [unfiltered, txQuery.data, transactionsExpanding, queryClient, serverKey, transactionQuery, showToast]);
+
+  const refreshStatsSummary = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: statsSummaryKey });
+  }, [queryClient, statsSummaryKey]);
+
+  const refreshRangeStats = useCallback(
+    async (queryOverride?: StatsQuery) => {
+      if (queryOverride && !sameStatsQuery(statsQuery, queryOverride)) {
+        setStatsQueryState(queryOverride);
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'rangeStats'] });
+    },
+    [queryClient, serverKey, statsQuery]
+  );
+
+  const refreshSubscriptions = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: subscriptionsKey });
+  }, [queryClient, subscriptionsKey]);
+
+  const refreshTemplates = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: templatesKey });
+  }, [queryClient, templatesKey]);
+
+  const refreshExchangeRate = useCallback(async () => {
+    const gen = rateGenRef.current;
+    try {
+      const rate = await api.getExchangeRate();
+      if (gen !== rateGenRef.current) return;
+      queryClient.setQueryData<ConfigSnapshot | undefined>(configQueryKey, (prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, exchangeRate: rate };
+        void writeSnapshot(CACHE_KEYS.config, serverKey, next);
+        return next;
       });
-      subscriptionsRef.current = items;
-      setSubscriptions(items);
-    };
-    ++subGenRef.current;
-    setSubscriptionsLoading(false);
-    setSubscriptionsReordering(true);
-    apply(positions);
-    const pending = Promise.resolve().then(async () => {
+    } catch {
+      // Non-critical foreground refresh
+    }
+  }, [queryClient, configQueryKey, serverKey]);
+
+  const updateExchangeRate = useCallback(
+    async (raw: number): Promise<boolean> => {
+      setExchangeRateSaving(true);
       try {
-        await api.reorderSubscriptions(groupId, ids);
+        const rate = await api.updateExchangeRate(raw);
+        rateGenRef.current += 1;
+        queryClient.setQueryData<ConfigSnapshot | undefined>(configQueryKey, (prev) => {
+          const next: ConfigSnapshot = {
+            categories: prev?.categories ?? [],
+            paymentMethods: prev?.paymentMethods ?? [],
+            exchangeRate: rate,
+          };
+          void writeSnapshot(CACHE_KEYS.config, serverKey, next);
+          return next;
+        });
+        showToast('success', '汇率已保存');
+        return true;
       } catch (err) {
-        apply(previous);
-        if (err instanceof ApiError && err.isUnauthorized) void expire('登录已过期，请重新解锁');
-        else showToast('error', '订阅排序保存失败，已恢复原顺序');
+        const msg = errorText(err, '保存汇率失败');
+        if (msg) showToast('error', msg);
+        return false;
       } finally {
-        reorderPending.current = null;
+        setExchangeRateSaving(false);
+      }
+    },
+    [queryClient, configQueryKey, serverKey, showToast]
+  );
+
+  const syncExchangeRate = useCallback(async (): Promise<boolean> => {
+    setExchangeRateSaving(true);
+    try {
+      const rate = await api.syncExchangeRate();
+      rateGenRef.current += 1;
+      queryClient.setQueryData<ConfigSnapshot | undefined>(configQueryKey, (prev) => {
+        const next: ConfigSnapshot = {
+          categories: prev?.categories ?? [],
+          paymentMethods: prev?.paymentMethods ?? [],
+          exchangeRate: rate,
+        };
+        void writeSnapshot(CACHE_KEYS.config, serverKey, next);
+        return next;
+      });
+      showToast('success', `汇率已同步：1 USD = ¥${rate.usd_cny.toFixed(4)}`);
+      return true;
+    } catch (err) {
+      const msg = errorText(err, '同步汇率失败，已保留当前汇率');
+      if (msg) showToast('error', msg);
+      return false;
+    } finally {
+      setExchangeRateSaving(false);
+    }
+  }, [queryClient, configQueryKey, serverKey, showToast]);
+
+  const reorderSubscriptions = useCallback(
+    async (groupId: number | null, orderedIds: number[]) => {
+      if (reorderLockRef.current) return;
+      reorderLockRef.current = true;
+      const prev = queryClient.getQueryData<SubscriptionsData>(subscriptionsKey);
+      const prevGroupOrders = new Map(
+        (prev?.subscriptions ?? [])
+          .filter((s) => s.group_id === groupId)
+          .map((s) => [s.id, s.sort_order])
+      );
+      if (prev) {
+        const orderMap = new Map(orderedIds.map((id, idx) => [id, idx + 1]));
+        const optimistic = prev.subscriptions.map((sub) => {
+          if (sub.group_id === groupId && orderMap.has(sub.id)) {
+            return { ...sub, sort_order: orderMap.get(sub.id)! };
+          }
+          return sub;
+        });
+        queryClient.setQueryData<SubscriptionsData>(subscriptionsKey, {
+          ...prev,
+          subscriptions: optimistic,
+        });
+      }
+      setSubscriptionsReordering(true);
+      try {
+        await api.reorderSubscriptions(groupId, orderedIds);
+        await queryClient.invalidateQueries({ queryKey: subscriptionsKey });
+      } catch (err) {
+        queryClient.setQueryData<SubscriptionsData | undefined>(subscriptionsKey, (cur) => {
+          if (!cur) return prev;
+          return {
+            ...cur,
+            subscriptions: cur.subscriptions.map((sub) =>
+              sub.group_id === groupId && prevGroupOrders.has(sub.id)
+                ? { ...sub, sort_order: prevGroupOrders.get(sub.id)! }
+                : sub
+            ),
+          };
+        });
+        const msg = errorText(err, '保存排序失败');
+        if (msg) showToast('error', msg);
+      } finally {
+        reorderLockRef.current = false;
         setSubscriptionsReordering(false);
       }
-    });
-    reorderPending.current = pending;
-    await pending;
-  }, [expire, showToast]);
-
-  const setStatsQuery = useCallback(
-    (next: StatsQuery) => {
-      statsQueryRef.current = next;
-      setStatsQueryState(next);
-      void refreshRangeStats(next);
     },
-    [refreshRangeStats]
+    [queryClient, subscriptionsKey, showToast]
   );
 
   const onTransactionMutated = useCallback(async () => {
-    await Promise.all([refreshTransactions(), refreshStatsSummary(), refreshRangeStats()]);
-  }, [refreshTransactions, refreshStatsSummary, refreshRangeStats]);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'transactions'] }),
+      queryClient.invalidateQueries({ queryKey: statsSummaryKey }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'rangeStats'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', 'budgets'] }),
+    ]);
+  }, [queryClient, serverKey, statsSummaryKey]);
 
   const onConfigMutated = useCallback(async () => {
-    await refreshConfig();
-    await Promise.all([refreshStatsSummary(), refreshRangeStats(), refreshTransactions()]);
-  }, [refreshConfig, refreshStatsSummary, refreshRangeStats, refreshTransactions]);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: configQueryKey }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'transactions'] }),
+      queryClient.invalidateQueries({ queryKey: statsSummaryKey }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'rangeStats'] }),
+      queryClient.invalidateQueries({ queryKey: templatesKey }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', 'budgets'] }),
+    ]);
+  }, [queryClient, configQueryKey, serverKey, statsSummaryKey, templatesKey]);
 
   const onSubscriptionsMutated = useCallback(async () => {
-    await refreshSubscriptions();
-  }, [refreshSubscriptions]);
+    await queryClient.invalidateQueries({ queryKey: subscriptionsKey });
+  }, [queryClient, subscriptionsKey]);
 
-  // Trigger initial background refresh when authenticated
-  useEffect(() => {
-    if (phase !== 'authenticated') return;
-    void refreshConfig();
-    void refreshExchangeRate();
-    void refreshTransactions();
-    void refreshStatsSummary();
-    void refreshRangeStats();
-    void refreshSubscriptions();
-  }, [
-    phase,
-    refreshConfig,
-    refreshExchangeRate,
-    refreshTransactions,
-    refreshStatsSummary,
-    refreshRangeStats,
-    refreshSubscriptions,
-  ]);
-
-  useEffect(() => {
-    if (phase !== 'authenticated') return;
-    return lifecycle.onForegroundResume(() => { void refreshExchangeRate(); });
-  }, [phase, refreshExchangeRate]);
+  const onTemplatesMutated = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: templatesKey });
+  }, [queryClient, templatesKey]);
 
   const value = useMemo<LedgerContextValue>(
     () => ({
-      txHasMore: txWindow?.has_more ?? null,
-      txLatestOlderAt: txWindow?.latest_older_at ?? null,
       categories,
       paymentMethods,
-      configLoading,
-      configLoaded,
-      configError,
+      configLoading: configQuery.isLoading || configQuery.isFetching,
+      configLoaded: Boolean(configQuery.data),
+      configError: !configQuery.data && configQuery.error ? errorText(configQuery.error, '加载配置失败') || null : null,
       exchangeRate,
       exchangeRateSaving,
       refreshExchangeRate,
       updateExchangeRate,
       syncExchangeRate,
-      transactions,
+
+      transactions: txQuery.data?.items ?? [],
       transactionQuery,
-      transactionsLoading,
-      transactionsLoaded,
-      transactionsError,
+      transactionsLoading: txQuery.isLoading || txQuery.isFetching,
+      transactionsLoaded: Boolean(txQuery.data),
+      transactionsError: !txQuery.data && txQuery.error ? errorText(txQuery.error, '加载流水失败') || null : null,
+      txHasMore: txQuery.data?.hasMore ?? null,
+      txLatestOlderAt: txQuery.data?.latestOlderAt ?? null,
       transactionsExpanding,
       loadMoreTransactions,
-      statsSummary,
-      statsLoading,
-      statsLoaded,
-      statsError,
-      rangeStats,
+
+      statsSummary: statsSummaryQuery.data ?? null,
+      statsLoading: statsSummaryQuery.isLoading || statsSummaryQuery.isFetching,
+      statsLoaded: Boolean(statsSummaryQuery.data),
+      statsError:
+        !statsSummaryQuery.data && statsSummaryQuery.error
+          ? errorText(statsSummaryQuery.error, '加载统计失败') || null
+          : null,
+
+      rangeStats: rangeStatsQuery.data ?? null,
       statsQuery,
-      rangeLoading,
-      rangeLoaded,
-      rangeError,
-      subscriptionGroups,
-      subscriptions,
-      subscriptionsLoading,
-      subscriptionsLoaded,
-      subscriptionsError,
+      rangeLoading: rangeStatsQuery.isLoading || rangeStatsQuery.isFetching,
+      rangeLoaded: Boolean(rangeStatsQuery.data),
+      rangeError:
+        !rangeStatsQuery.data && rangeStatsQuery.error
+          ? errorText(rangeStatsQuery.error, '加载区间统计失败') || null
+          : null,
+
+      subscriptionGroups: subscriptionsQuery.data?.groups ?? [],
+      subscriptions: subscriptionsQuery.data?.subscriptions ?? [],
+      subscriptionsLoading: subscriptionsQuery.isLoading || subscriptionsQuery.isFetching,
+      subscriptionsLoaded: Boolean(subscriptionsQuery.data),
+      subscriptionsError:
+        !subscriptionsQuery.data && subscriptionsQuery.error
+          ? errorText(subscriptionsQuery.error, '加载订阅失败') || null
+          : null,
       subscriptionsReordering,
       reorderSubscriptions,
+
+      templates: templatesQuery.data ?? [],
+      templatesLoading: templatesQuery.isLoading || templatesQuery.isFetching,
+      templatesLoaded: Boolean(templatesQuery.data),
+      refreshTemplates,
+      onTemplatesMutated,
+
       toasts,
       showToast,
       dismissToast,
+
       setTransactionQuery,
       setStatsQuery,
       refreshConfig,
@@ -644,40 +785,44 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
       onSubscriptionsMutated,
     }),
     [
-      txWindow,
       categories,
       paymentMethods,
-      configLoading,
-      configLoaded,
-      configError,
+      configQuery.isLoading,
+      configQuery.isFetching,
+      configQuery.data,
+      configQuery.error,
       exchangeRate,
       exchangeRateSaving,
       refreshExchangeRate,
       updateExchangeRate,
       syncExchangeRate,
-      transactions,
+      txQuery.data,
+      txQuery.isLoading,
+      txQuery.isFetching,
+      txQuery.error,
       transactionQuery,
-      transactionsLoading,
-      transactionsLoaded,
-      transactionsError,
       transactionsExpanding,
       loadMoreTransactions,
-      statsSummary,
-      statsLoading,
-      statsLoaded,
-      statsError,
-      rangeStats,
+      statsSummaryQuery.data,
+      statsSummaryQuery.isLoading,
+      statsSummaryQuery.isFetching,
+      statsSummaryQuery.error,
+      rangeStatsQuery.data,
+      rangeStatsQuery.isLoading,
+      rangeStatsQuery.isFetching,
+      rangeStatsQuery.error,
       statsQuery,
-      rangeLoading,
-      rangeLoaded,
-      rangeError,
-      subscriptionGroups,
-      subscriptions,
-      subscriptionsLoading,
-      subscriptionsLoaded,
-      subscriptionsError,
+      subscriptionsQuery.data,
+      subscriptionsQuery.isLoading,
+      subscriptionsQuery.isFetching,
+      subscriptionsQuery.error,
       subscriptionsReordering,
       reorderSubscriptions,
+      templatesQuery.data,
+      templatesQuery.isLoading,
+      templatesQuery.isFetching,
+      refreshTemplates,
+      onTemplatesMutated,
       toasts,
       showToast,
       dismissToast,
@@ -695,6 +840,18 @@ export const LedgerProvider: FC<{ children: ReactNode }> = ({ children }) => {
   );
 
   return <LedgerContext.Provider value={value}>{children}</LedgerContext.Provider>;
+};
+
+export const LedgerProvider: FC<{ children: ReactNode; client?: QueryClient }> = ({
+  children,
+  client,
+}) => {
+  const [fallbackClient] = useState(() => createLedgerQueryClient());
+  return (
+    <QueryClientProvider client={client ?? fallbackClient}>
+      <LedgerProviderInner>{children}</LedgerProviderInner>
+    </QueryClientProvider>
+  );
 };
 
 export function useLedger(): LedgerContextValue {

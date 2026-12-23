@@ -114,8 +114,68 @@ export function buildMetaParts(item: MetaItemInput): string[] {
   return metaParts;
 }
 
-export function isRefunded(item: { refunded_at?: string | null }): boolean {
-  return Boolean(item.refunded_at);
+export function isRefunded(item: {
+  refunded_at?: string | null;
+  refund_amount_cents?: number;
+}): boolean {
+  return Boolean(item.refunded_at) || (item.refund_amount_cents ?? 0) > 0;
+}
+
+/** Resolved refund amount in positive Yuan (handles legacy payloads with only refunded_at). */
+export function getRefundAmount(item: {
+  amount: number;
+  amount_cents?: number;
+  refunded_at?: string | null;
+  refund_amount?: number;
+  refund_amount_cents?: number;
+}): number {
+  const absAmt = Math.abs(item.amount);
+  if (typeof item.refund_amount_cents === 'number' && item.refund_amount_cents > 0) {
+    return Math.min(absAmt, item.refund_amount_cents / 100);
+  }
+  if (typeof item.refund_amount === 'number' && item.refund_amount > 0) {
+    return Math.min(absAmt, item.refund_amount);
+  }
+  if (item.refunded_at) {
+    return absAmt;
+  }
+  return 0;
+}
+
+export function isFullyRefunded(item: {
+  amount: number;
+  amount_cents?: number;
+  refunded_at?: string | null;
+  refund_amount?: number;
+  refund_amount_cents?: number;
+}): boolean {
+  const absAmt = Math.abs(item.amount);
+  if (absAmt <= 0) return false;
+  return getRefundAmount(item) >= absAmt - 0.0001;
+}
+
+export function isPartiallyRefunded(item: {
+  amount: number;
+  amount_cents?: number;
+  refunded_at?: string | null;
+  refund_amount?: number;
+  refund_amount_cents?: number;
+}): boolean {
+  const refunded = getRefundAmount(item);
+  return refunded > 0 && !isFullyRefunded(item);
+}
+
+/** Positive net effective amount after partial or full refund. */
+export function getNetEffectiveAmount(item: {
+  amount: number;
+  amount_cents?: number;
+  refunded_at?: string | null;
+  refund_amount?: number;
+  refund_amount_cents?: number;
+}): number {
+  const absAmt = Math.abs(item.amount);
+  const refunded = getRefundAmount(item);
+  return Math.max(0, Math.round((absAmt - refunded) * 100) / 100);
 }
 
 export function toLocalDateKey(isoStr: string): string {
@@ -155,14 +215,17 @@ export function groupTransactionsByDay(
     }
     group.items.push(tx);
 
-    if (isRefunded(tx) || excludedCategoryIds.has(tx.category_id)) {
+    if (excludedCategoryIds.has(tx.category_id)) {
       continue;
     }
-    const absAmount = Math.abs(tx.amount);
+    const netAmount = getNetEffectiveAmount(tx);
+    if (netAmount <= 0) {
+      continue;
+    }
     if (tx.type === 'expense') {
-      group.expenseTotal = Math.round((group.expenseTotal + absAmount) * 100) / 100;
+      group.expenseTotal = Math.round((group.expenseTotal + netAmount) * 100) / 100;
     } else if (tx.type === 'income') {
-      group.incomeTotal = Math.round((group.incomeTotal + absAmount) * 100) / 100;
+      group.incomeTotal = Math.round((group.incomeTotal + netAmount) * 100) / 100;
     }
   }
 

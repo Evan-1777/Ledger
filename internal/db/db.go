@@ -90,12 +90,33 @@ func migrateAndSeed(db *sql.DB) error {
 		source_payment_method_id INTEGER DEFAULT NULL REFERENCES payment_methods(id) ON DELETE RESTRICT,
 		fee_cents INTEGER NOT NULL DEFAULT 0,
 		refunded_at TEXT DEFAULT NULL,
+		refund_amount_cents INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_transactions_transacted_at ON transactions(transacted_at);
 	CREATE INDEX IF NOT EXISTS idx_transactions_category_id ON transactions(category_id);
 	CREATE INDEX IF NOT EXISTS idx_transactions_payment_method_id ON transactions(payment_method_id);
+
+	CREATE VIRTUAL TABLE IF NOT EXISTS transactions_fts USING fts5(
+		content,
+		tokenize='trigram'
+	);
+
+	CREATE TABLE IF NOT EXISTS transaction_templates (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		type TEXT NOT NULL DEFAULT 'expense' CHECK(type IN ('expense','income','repayment','transfer')),
+		amount_cents INTEGER NOT NULL DEFAULT 0,
+		fee_cents INTEGER NOT NULL DEFAULT 0,
+		description TEXT NOT NULL DEFAULT '',
+		payment_method_id INTEGER DEFAULT NULL REFERENCES payment_methods(id) ON DELETE SET NULL,
+		source_payment_method_id INTEGER DEFAULT NULL REFERENCES payment_methods(id) ON DELETE SET NULL,
+		category_id INTEGER DEFAULT NULL REFERENCES categories(id) ON DELETE SET NULL,
+		tag_id INTEGER DEFAULT NULL REFERENCES tags(id) ON DELETE SET NULL,
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT DEFAULT CURRENT_TIMESTAMP
+	);
 
 	CREATE TABLE IF NOT EXISTS subscription_groups (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -113,10 +134,25 @@ func migrateAndSeed(db *sql.DB) error {
 		status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused')),
 		currency TEXT NOT NULL DEFAULT 'CNY' CHECK(currency IN ('CNY','USD')),
 		sort_order INTEGER NOT NULL DEFAULT 0,
+		billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK(billing_cycle IN ('weekly','monthly','quarterly','yearly')),
+		billing_month INTEGER DEFAULT NULL,
+		category_id INTEGER DEFAULT NULL REFERENCES categories(id) ON DELETE SET NULL,
+		tag_id INTEGER DEFAULT NULL REFERENCES tags(id) ON DELETE SET NULL,
+		payment_method_id INTEGER DEFAULT NULL REFERENCES payment_methods(id) ON DELETE SET NULL,
+		last_recorded_at TEXT DEFAULT NULL,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_subscriptions_group_id ON subscriptions(group_id);
+
+	CREATE TABLE IF NOT EXISTS budgets (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		category_id INTEGER DEFAULT NULL UNIQUE REFERENCES categories(id) ON DELETE CASCADE,
+		amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+		updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_total_unique ON budgets((1)) WHERE category_id IS NULL;
 
 	CREATE TABLE IF NOT EXISTS system_meta (
 		key TEXT PRIMARY KEY,
@@ -144,8 +180,14 @@ func migrateAndSeed(db *sql.DB) error {
 	if err := migrateTransactionsColumns(tx); err != nil {
 		return fmt.Errorf("failed to migrate transactions columns: %w", err)
 	}
+	if err := ensureTransactionsIndexes(tx); err != nil {
+		return fmt.Errorf("failed to create transactions indexes: %w", err)
+	}
 	if err := migrateSubscriptionsColumns(tx); err != nil {
 		return fmt.Errorf("failed to migrate subscriptions columns: %w", err)
+	}
+	if err := ensureTransactionsFTS(tx); err != nil {
+		return fmt.Errorf("failed to ensure transactions fts index: %w", err)
 	}
 	// Check if seed has already been initialized
 	var seedInit string
@@ -369,6 +411,7 @@ func migrateTransactionsColumns(tx *sql.Tx) error {
 	hasSourcePM := false
 	hasFeeCents := false
 	hasRefundedAt := false
+	hasRefundAmountCents := false
 
 	for rows.Next() {
 		var cid int
@@ -387,6 +430,8 @@ func migrateTransactionsColumns(tx *sql.Tx) error {
 			hasFeeCents = true
 		case "refunded_at":
 			hasRefundedAt = true
+		case "refund_amount_cents":
+			hasRefundAmountCents = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -416,13 +461,31 @@ func migrateTransactionsColumns(tx *sql.Tx) error {
 			return fmt.Errorf("failed to add column refunded_at to transactions: %w", err)
 		}
 	}
+	if !hasRefundAmountCents {
+		if _, err := tx.Exec("ALTER TABLE transactions ADD COLUMN refund_amount_cents INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("failed to add column refund_amount_cents to transactions: %w", err)
+		}
+	}
+	// Lossless backfill: existing full refunds stored via refunded_at map to full ABS(amount_cents)
+	if _, err := tx.Exec("UPDATE transactions SET refund_amount_cents = ABS(amount_cents) WHERE refunded_at IS NOT NULL AND refund_amount_cents = 0"); err != nil {
+		return fmt.Errorf("failed to backfill refund_amount_cents: %w", err)
+	}
 
 	return nil
 }
 
 func migrateSubscriptionsColumns(tx *sql.Tx) error {
-	var currency, order int
-	if err := tx.QueryRow("SELECT COUNT(*) FILTER (WHERE name = 'currency'), COUNT(*) FILTER (WHERE name = 'sort_order') FROM pragma_table_info('subscriptions')").Scan(&currency, &order); err != nil {
+	var currency, order, billingCycle, billingMonth, catID, tagID, pmID, lastRecorded int
+	if err := tx.QueryRow(`SELECT
+		COUNT(*) FILTER (WHERE name = 'currency'),
+		COUNT(*) FILTER (WHERE name = 'sort_order'),
+		COUNT(*) FILTER (WHERE name = 'billing_cycle'),
+		COUNT(*) FILTER (WHERE name = 'billing_month'),
+		COUNT(*) FILTER (WHERE name = 'category_id'),
+		COUNT(*) FILTER (WHERE name = 'tag_id'),
+		COUNT(*) FILTER (WHERE name = 'payment_method_id'),
+		COUNT(*) FILTER (WHERE name = 'last_recorded_at')
+	FROM pragma_table_info('subscriptions')`).Scan(&currency, &order, &billingCycle, &billingMonth, &catID, &tagID, &pmID, &lastRecorded); err != nil {
 		return err
 	}
 	if currency == 0 {
@@ -434,12 +497,153 @@ func migrateSubscriptionsColumns(tx *sql.Tx) error {
 		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`WITH ranked AS (
+		if _, err := tx.Exec(`WITH ranked AS (
    SELECT id, ROW_NUMBER() OVER (PARTITION BY group_id ORDER BY billing_day, id) AS position FROM subscriptions
-  ) UPDATE subscriptions SET sort_order = ranked.position FROM ranked WHERE subscriptions.id = ranked.id`)
-		return err
+  ) UPDATE subscriptions SET sort_order = ranked.position FROM ranked WHERE subscriptions.id = ranked.id`); err != nil {
+			return err
+		}
+	}
+	if billingCycle == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK(billing_cycle IN ('weekly','monthly','quarterly','yearly'))"); err != nil {
+			return err
+		}
+	}
+	if billingMonth == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN billing_month INTEGER DEFAULT NULL"); err != nil {
+			return err
+		}
+	}
+	if catID == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN category_id INTEGER DEFAULT NULL REFERENCES categories(id) ON DELETE SET NULL"); err != nil {
+			return err
+		}
+	}
+	if tagID == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN tag_id INTEGER DEFAULT NULL REFERENCES tags(id) ON DELETE SET NULL"); err != nil {
+			return err
+		}
+	}
+	if pmID == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN payment_method_id INTEGER DEFAULT NULL REFERENCES payment_methods(id) ON DELETE SET NULL"); err != nil {
+			return err
+		}
+	}
+	if lastRecorded == 0 {
+		if _, err := tx.Exec("ALTER TABLE subscriptions ADD COLUMN last_recorded_at TEXT DEFAULT NULL"); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func ensureTransactionsIndexes(tx *sql.Tx) error {
+	stmts := []string{
+		"CREATE INDEX IF NOT EXISTS idx_transactions_transacted_id ON transactions(transacted_at DESC, id DESC)",
+		"CREATE INDEX IF NOT EXISTS idx_transactions_type_transacted ON transactions(type, transacted_at)",
+		"CREATE INDEX IF NOT EXISTS idx_transactions_tag_id ON transactions(tag_id)",
+		"CREATE INDEX IF NOT EXISTS idx_transactions_source_pm_id ON transactions(source_payment_method_id)",
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureTransactionsFTS(tx *sql.Tx) error {
+	// Ensure triggers always exist so every write (API, batch, or direct SQL) keeps FTS5 consistent.
+	triggers := `
+	CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_ai AFTER INSERT ON transactions BEGIN
+		INSERT INTO transactions_fts (rowid, content)
+		SELECT NEW.id,
+		       TRIM(COALESCE(NEW.description, '') || ' ' ||
+		            COALESCE((SELECT name FROM categories WHERE id = NEW.category_id), '') || ' ' ||
+		            COALESCE((SELECT name FROM tags WHERE id = NEW.tag_id), '') || ' ' ||
+		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.payment_method_id), '') || ' ' ||
+		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.source_payment_method_id), ''));
+	END;
+
+	CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_au AFTER UPDATE OF description, category_id, tag_id, payment_method_id, source_payment_method_id ON transactions BEGIN
+		DELETE FROM transactions_fts WHERE rowid = OLD.id;
+		INSERT INTO transactions_fts (rowid, content)
+		SELECT NEW.id,
+		       TRIM(COALESCE(NEW.description, '') || ' ' ||
+		            COALESCE((SELECT name FROM categories WHERE id = NEW.category_id), '') || ' ' ||
+		            COALESCE((SELECT name FROM tags WHERE id = NEW.tag_id), '') || ' ' ||
+		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.payment_method_id), '') || ' ' ||
+		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.source_payment_method_id), ''));
+	END;
+
+	CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_ad AFTER DELETE ON transactions BEGIN
+		DELETE FROM transactions_fts WHERE rowid = OLD.id;
+	END;
+
+	CREATE TRIGGER IF NOT EXISTS trg_categories_fts_au AFTER UPDATE OF name ON categories BEGIN
+		DELETE FROM transactions_fts WHERE rowid IN (SELECT id FROM transactions WHERE category_id = NEW.id);
+		INSERT INTO transactions_fts (rowid, content)
+		SELECT t.id,
+		       TRIM(COALESCE(t.description, '') || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(tg.name, '') || ' ' || COALESCE(pm.name, '') || ' ' || COALESCE(spm.name, ''))
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		LEFT JOIN tags tg ON t.tag_id = tg.id
+		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
+		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
+		WHERE t.category_id = NEW.id;
+	END;
+
+	CREATE TRIGGER IF NOT EXISTS trg_tags_fts_au AFTER UPDATE OF name ON tags BEGIN
+		DELETE FROM transactions_fts WHERE rowid IN (SELECT id FROM transactions WHERE tag_id = NEW.id);
+		INSERT INTO transactions_fts (rowid, content)
+		SELECT t.id,
+		       TRIM(COALESCE(t.description, '') || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(tg.name, '') || ' ' || COALESCE(pm.name, '') || ' ' || COALESCE(spm.name, ''))
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		LEFT JOIN tags tg ON t.tag_id = tg.id
+		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
+		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
+		WHERE t.tag_id = NEW.id;
+	END;
+
+	CREATE TRIGGER IF NOT EXISTS trg_payment_methods_fts_au AFTER UPDATE OF name ON payment_methods BEGIN
+		DELETE FROM transactions_fts WHERE rowid IN (SELECT id FROM transactions WHERE payment_method_id = NEW.id OR source_payment_method_id = NEW.id);
+		INSERT INTO transactions_fts (rowid, content)
+		SELECT t.id,
+		       TRIM(COALESCE(t.description, '') || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(tg.name, '') || ' ' || COALESCE(pm.name, '') || ' ' || COALESCE(spm.name, ''))
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		LEFT JOIN tags tg ON t.tag_id = tg.id
+		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
+		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
+		WHERE t.payment_method_id = NEW.id OR t.source_payment_method_id = NEW.id;
+	END;
+	`
+	if _, err := tx.Exec(triggers); err != nil {
+		return err
+	}
+
+	var built string
+	err := tx.QueryRow("SELECT value FROM system_meta WHERE key = 'transactions_fts_v2'").Scan(&built)
+	if err == nil && built == "true" {
+		return nil
+	}
+	if _, err := tx.Exec("DELETE FROM transactions_fts"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO transactions_fts (rowid, content)
+		SELECT t.id,
+		       TRIM(COALESCE(t.description, '') || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(tg.name, '') || ' ' || COALESCE(pm.name, '') || ' ' || COALESCE(spm.name, ''))
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		LEFT JOIN tags tg ON t.tag_id = tg.id
+		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
+		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
+	`); err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('transactions_fts_v2', 'true')")
+	return err
 }
 
 func ensureSystemRepaymentCategory(tx *sql.Tx) error {

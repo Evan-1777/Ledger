@@ -19,14 +19,19 @@ const defaultUSDCNY = 7.25
 
 func validUSDCNY(rate float64) bool { return rate >= 1 && rate <= 100 }
 
-func (s *Server) handleGetExchangeRate(w http.ResponseWriter, r *http.Request) {
+func (s *Server) readExchangeRate(ctx context.Context) (ExchangeRate, error) {
 	var rate ExchangeRate
-	err := s.db.QueryRowContext(r.Context(), `SELECT
+	err := s.db.QueryRowContext(ctx, `SELECT
    COALESCE(MAX(value) FILTER (WHERE key = 'usd_cny_rate'), ?),
    MAX(value) FILTER (WHERE key = 'usd_cny_updated_at'),
    COALESCE(MAX(value) FILTER (WHERE key = 'usd_cny_source'), 'default')
  FROM system_meta WHERE key IN ('usd_cny_rate', 'usd_cny_updated_at', 'usd_cny_source')`, defaultUSDCNY).
 		Scan(&rate.USDCNY, &rate.UpdatedAt, &rate.Source)
+	return rate, err
+}
+
+func (s *Server) handleGetExchangeRate(w http.ResponseWriter, r *http.Request) {
+	rate, err := s.readExchangeRate(r.Context())
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to read exchange rate")
 		return

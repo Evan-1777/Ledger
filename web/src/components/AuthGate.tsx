@@ -1,52 +1,45 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FC, FormEvent, ReactNode } from 'react';
-import { useSession } from '../state/SessionContext';
 import { isNativePlatform } from '../native/platform';
 import { validateServerUrlPolicy } from '../native/serverUrl';
-import { Badge, Button, GroupedCard, IconButton } from './primitives';
-import { BrandIcon, EyeIcon, EyeOffIcon, LockIcon, ServerIcon } from './Icons';
+import { useSession } from '../state/SessionContext';
+import { EyeIcon, EyeOffIcon, LockIcon, ServerIcon } from './Icons';
+import { Button } from './primitives';
 
-export interface AuthGateProps {
-  children: ReactNode;
-}
-
-export const AuthGate: FC<AuthGateProps> = ({ children }) => {
+export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
   const { phase, serverUrl, busy, loginError, clearLoginError, login } = useSession();
   const native = isNativePlatform();
 
-  const [urlInput, setUrlInput] = useState(serverUrl ?? '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rawServerUrl, setRawServerUrl] = useState(serverUrl ?? '');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const passwordId = useId();
+  const serverId = useId();
 
   useEffect(() => {
-    if (serverUrl !== null) {
-      setUrlInput(serverUrl);
-    }
+    if (serverUrl) setRawServerUrl(serverUrl);
   }, [serverUrl]);
 
   useEffect(() => {
     if (phase === 'locked') {
       setPassword('');
+      setLocalError(null);
+      if (!native) {
+        setTimeout(() => passwordInputRef.current?.focus({ preventScroll: true }), 40);
+      }
     }
-  }, [phase]);
-
-  const localHttpPreview = useMemo(() => {
-    if (!native || !urlInput.trim()) return false;
-    try {
-      return validateServerUrlPolicy(urlInput).isInsecureLocalHttp;
-    } catch {
-      return false;
-    }
-  }, [native, urlInput]);
+  }, [phase, native]);
 
   if (phase === 'booting') {
     return (
-      <div
-        role="status"
-        aria-label="正在加载"
-        className="min-h-dvh flex items-center justify-center bg-[var(--bg-canvas)]"
-      >
-        <div className="w-7 h-7 rounded-full border-2 border-[var(--separator)] border-t-[var(--accent)] animate-spin" />
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--ui-surface-canvas)]">
+        <div
+          role="status"
+          aria-label="加载中"
+          className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--ui-border-default)] border-t-[var(--ui-accent-solid)]"
+        />
       </div>
     );
   }
@@ -55,100 +48,136 @@ export const AuthGate: FC<AuthGateProps> = ({ children }) => {
     return <>{children}</>;
   }
 
+  let lanWarning = false;
+  if (native && rawServerUrl.trim()) {
+    try {
+      lanWarning = validateServerUrlPolicy(rawServerUrl).isInsecureLocalHttp;
+    } catch {
+      lanWarning = false;
+    }
+  }
+
+  const displayError = localError ?? loginError;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
-    await login(password, native ? urlInput : undefined);
+    setLocalError(null);
+    clearLoginError();
+
+    if (native) {
+      try {
+        validateServerUrlPolicy(rawServerUrl);
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : '请输入有效的服务器地址');
+        return;
+      }
+    }
+    if (!password.trim()) {
+      setLocalError('请输入管理员密码');
+      passwordInputRef.current?.focus();
+      return;
+    }
+
+    await login(password, native ? rawServerUrl : undefined);
   };
 
   return (
-    <div className="min-h-dvh flex items-center justify-center px-5 py-10 bg-[var(--bg-canvas)]">
-      <GroupedCard className="w-full max-w-[368px] p-6 sm:p-7 animate-scale-in">
-        <div className="flex flex-col items-center text-center mb-6">
-          <BrandIcon size={44} className="mb-3" />
-          <h1 className="m-0 text-[22px] font-bold tracking-[-0.02em] text-[var(--label-primary)]">
-            Ledger
-          </h1>
+    <main className="flex min-h-[100dvh] items-center justify-center bg-[var(--ui-surface-canvas)] px-4 py-10">
+      <div className="warm-card w-full max-w-[392px] p-6 min-[600px]:p-7">
+        <div className="mb-6 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--ui-accent-solid)] text-[var(--ui-accent-contrast)]">
+            <LockIcon size={18} />
+          </div>
+          <div>
+            <h1 className="text-[19px] font-semibold leading-tight tracking-[-0.015em] text-[var(--ui-text-primary)]">
+              Ledger
+            </h1>
+            <p className="mt-0.5 text-[12px] text-[var(--ui-text-muted)]">解锁账本</p>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-          {native && (
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4" noValidate>
+          {native ? (
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="auth-server-url"
-                  className="text-[13px] font-medium text-[var(--label-secondary)] inline-flex items-center gap-1.5"
-                >
-                  <ServerIcon size={14} />
-                  服务器地址
-                </label>
-                {localHttpPreview && <Badge tone="neutral">局域网明文连接</Badge>}
-              </div>
+              <label
+                htmlFor={serverId}
+                className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--ui-text-secondary)]"
+              >
+                <ServerIcon size={14} />
+                服务器地址
+              </label>
               <input
-                id="auth-server-url"
+                id={serverId}
                 type="url"
                 inputMode="url"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
+                autoComplete="url"
                 placeholder="https://ledger.example.com"
-                value={urlInput}
+                value={rawServerUrl}
                 onChange={(e) => {
-                  setUrlInput(e.target.value);
-                  if (loginError) clearLoginError();
+                  setRawServerUrl(e.target.value);
+                  setLocalError(null);
+                  clearLoginError();
                 }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] transition-shadow"
+                disabled={busy}
+                className="warm-input"
               />
+              {lanWarning ? (
+                <p className="text-[12px] text-[var(--ui-status-warning-fg)]">
+                  局域网明文连接
+                </p>
+              ) : null}
             </div>
-          )}
+          ) : null}
 
           <div className="flex flex-col gap-1.5">
             <label
-              htmlFor="auth-password"
-              className="text-[13px] font-medium text-[var(--label-secondary)] inline-flex items-center gap-1.5"
+              htmlFor={passwordId}
+              className="text-[13px] font-medium text-[var(--ui-text-secondary)]"
             >
-              <LockIcon size={14} />
               管理员密码
             </label>
-            <div className="relative flex items-center">
+            <div className="relative">
               <input
-                id="auth-password"
+                ref={passwordInputRef}
+                id={passwordId}
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 placeholder="输入密码"
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
-                  if (loginError) clearLoginError();
+                  setLocalError(null);
+                  clearLoginError();
                 }}
-                className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] transition-shadow"
+                disabled={busy}
+                aria-invalid={Boolean(displayError)}
+                className="warm-input pr-11"
               />
-              <div className="absolute right-1">
-                <IconButton
-                  label={showPassword ? '隐藏密码' : '显示密码'}
-                  size={34}
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
-                </IconButton>
-              </div>
+              <button
+                type="button"
+                aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-1.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-[var(--ui-text-muted)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] cursor-pointer"
+              >
+                {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+              </button>
             </div>
           </div>
 
-          {loginError && (
-            <div
+          {displayError ? (
+            <p
               role="alert"
-              className="px-3.5 py-2.5 rounded-xl bg-[var(--tone-expense-soft)] text-[var(--tone-expense)] text-[13px] font-medium"
+              className="rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-status-danger-border)] bg-[var(--ui-status-danger-bg)] px-3 py-2 text-[13px] text-[var(--ui-status-danger-fg)]"
             >
-              {loginError}
-            </div>
-          )}
+              {displayError}
+            </p>
+          ) : null}
 
-          <Button type="submit" variant="accent" size="lg" loading={busy} className="w-full mt-1">
+          <Button type="submit" variant="primary" size="lg" loading={busy} className="mt-1 w-full">
             {native ? '连接并解锁' : '解锁'}
           </Button>
         </form>
-      </GroupedCard>
-    </div>
+      </div>
+    </main>
   );
 };

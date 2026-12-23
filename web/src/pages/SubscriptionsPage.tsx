@@ -1,1117 +1,1227 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FC, FormEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { useMemo, useState } from 'react';
+import type { FC } from 'react';
 import { api } from '../lib/api';
-import type { Subscription, SubscriptionCurrency, SubscriptionGroup } from '../lib/api';
+import type {
+  BillingCycle,
+  Subscription,
+  SubscriptionCurrency,
+  SubscriptionGroup,
+} from '../lib/api';
 import { formatMoney } from '../lib/format';
+import { donutColor } from '../lib/palette';
 import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  EditIcon,
+  FolderPlusIcon,
+  GripIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  ReceiptIcon,
+  SubscriptionsIcon,
+  TrashIcon,
+} from '../components/Icons';
+import {
+  Badge,
+  Button,
+  CapsuleTabs,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  GroupedCard,
+  HeroBand,
+  OverflowMenu,
+  PageHeader,
+  SheetDialog,
+  Skeleton,
+} from '../components/primitives';
+import { useLedger } from '../state/LedgerContext';
+import { parsePositiveAmount } from './recordRules';
+import {
+  CYCLE_LABELS,
   buildSubscriptionSections,
+  formatBillingSchedule,
   formatRenewalDate,
   mergeSubsetOrder,
   nextRenewalDate,
   summarizeSubscriptions,
   toCnyCents,
 } from './subscriptionsUtils';
-import type { SubscriptionFilter, SubscriptionSection } from './subscriptionsUtils';
-import { lifecycle } from '../native/lifecycle';
-import { useLedger } from '../state/LedgerContext';
-import {
-  Button,
-  ConfirmDialog,
-  EmptyState,
-  ErrorState,
-  GroupedCard,
-  HeroBand,
-  HeroMetric,
-  PageHeader,
-  PAGE_WIDTH,
-  OverflowMenu,
-  SegmentedControl,
-  SheetDialog,
-  Skeleton,
-  SkeletonList,
-} from '../components/primitives';
-import { chartColor } from '../components/Charts';
-import { ChevronRightIcon, PlusIcon, SubscriptionIcon } from '../components/Icons';
+import type { SubscriptionFilter } from './subscriptionsUtils';
 
-const FILTER_ITEMS = [
-  { key: 'all', label: '全部' },
-  { key: 'active', label: '使用中' },
-  { key: 'paused', label: '已暂停' },
+const CYCLE_OPTIONS: Array<{ value: BillingCycle; label: string }> = [
+  { value: 'weekly', label: '每周' },
+  { value: 'monthly', label: '每月' },
+  { value: 'quarterly', label: '每季' },
+  { value: 'yearly', label: '每年' },
 ];
 
-type SubDialogState =
-  | { mode: 'create'; defaultGroupId: number | null }
-  | { mode: 'edit'; sub: Subscription }
-  | null;
-
-type GroupDialogState =
-  | { mode: 'create' }
-  | { mode: 'rename'; group: SubscriptionGroup }
-  | null;
-
-type PendingDelete =
-  | { kind: 'sub'; sub: Subscription }
-  | { kind: 'group'; group: SubscriptionGroup; memberCount: number }
-  | null;
-
-interface SubscriptionDrag {
-  groupKey: string;
-  from: number;
-  to: number;
-  offset: number;
-  height: number;
-}
+const WEEKDAY_OPTIONS = [
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
+  { value: 7, label: '周日' },
+];
 
 export const SubscriptionsPage: FC = () => {
-  const ledger = useLedger();
   const {
+    categories,
+    paymentMethods,
     subscriptionGroups,
     subscriptions,
     subscriptionsLoading,
     subscriptionsLoaded,
     subscriptionsError,
     subscriptionsReordering,
+    exchangeRate,
     reorderSubscriptions,
-    exchangeRate: { usd_cny: usdCnyRate },
     refreshSubscriptions,
     onSubscriptionsMutated,
+    onTransactionMutated,
     showToast,
-  } = ledger;
+  } = useLedger();
 
   const [filter, setFilter] = useState<SubscriptionFilter>('all');
-  const [subDialog, setSubDialog] = useState<SubDialogState>(null);
-  const [groupDialog, setGroupDialog] = useState<GroupDialogState>(null);
-  const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
+
+  // Subscription Form State
+  const [subSheetOpen, setSubSheetOpen] = useState(false);
+  const [editingSub, setEditingSub] = useState<Subscription | null>(null);
+  const [subName, setSubName] = useState('');
+  const [subAmount, setSubAmount] = useState('');
+  const [subCurrency, setSubCurrency] = useState<SubscriptionCurrency>('CNY');
+  const [subCycle, setSubCycle] = useState<BillingCycle>('monthly');
+  const [subBillingDay, setSubBillingDay] = useState('1');
+  const [subBillingMonth, setSubBillingMonth] = useState('1');
+  const [subGroupId, setSubGroupId] = useState<string>('');
+  const [subCatId, setSubCatId] = useState<string>('');
+  const [subTagId, setSubTagId] = useState<string>('');
+  const [subPmId, setSubPmId] = useState<string>('');
+  const [subErrors, setSubErrors] = useState<Record<string, string>>({});
+  const [subBusy, setSubBusy] = useState(false);
+
+  // Group Form State
+  const [groupSheetOpen, setGroupSheetOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<SubscriptionGroup | null>(null);
+  const [groupName, setGroupName] = useState('');
+  const [groupError, setGroupError] = useState('');
+  const [groupBusy, setGroupBusy] = useState(false);
+
+  // One-click Record-to-Stream Sheet (P2)
+  const [recordTarget, setRecordTarget] = useState<Subscription | null>(null);
+  const [recCatId, setRecCatId] = useState<string>('');
+  const [recTagId, setRecTagId] = useState<string>('');
+  const [recPmId, setRecPmId] = useState<string>('');
+  const [recDesc, setRecDesc] = useState('');
+  const [recBusy, setRecBusy] = useState(false);
+
+  // Delete Confirmations
+  const [deleteSubTarget, setDeleteSubTarget] = useState<Subscription | null>(null);
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<SubscriptionGroup | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
-  const [togglingIds, setTogglingIds] = useState<ReadonlySet<number>>(() => new Set());
-  const [reordering, setReordering] = useState(false);
-  const [drag, setDrag] = useState<SubscriptionDrag | null>(null);
-  const cancelGestureRef = useRef<(() => void) | null>(null);
-  const suppressClickRef = useRef<number | null>(null);
 
-  const now = useMemo(() => new Date(), [subscriptions, subscriptionGroups, filter]);
+  // Drag reorder state
+  const [dragging, setDragging] = useState<{ groupId: number | null; id: number } | null>(null);
 
-  const orderedGroups = useMemo(
-    () =>
-      [...subscriptionGroups].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id),
-    [subscriptionGroups]
-  );
-
+  const now = useMemo(() => new Date(), []);
   const summary = useMemo(
-    () => summarizeSubscriptions(subscriptions, now, usdCnyRate),
-    [subscriptions, now, usdCnyRate]
+    () => summarizeSubscriptions(subscriptions, now, exchangeRate.usd_cny),
+    [subscriptions, now, exchangeRate.usd_cny]
   );
-
   const sections = useMemo(
-    () => buildSubscriptionSections(orderedGroups, subscriptions, filter, usdCnyRate),
-    [orderedGroups, subscriptions, filter, usdCnyRate]
+    () => buildSubscriptionSections(subscriptionGroups, subscriptions, filter, exchangeRate.usd_cny),
+    [subscriptionGroups, subscriptions, filter, exchangeRate.usd_cny]
   );
 
-  const moveSubscription = (section: SubscriptionSection, from: number, to: number) => {
-    if (from === to || to < 0 || to >= section.items.length) return;
-    const visible = section.items.map((item) => item.id);
-    const reordered = [...visible];
-    reordered.splice(to, 0, reordered.splice(from, 1)[0]);
-    void reorderSubscriptions(section.group?.id ?? null, mergeSubsetOrder(section.allIds, visible, reordered));
+  const expenseCategories = useMemo(
+    () => categories.filter((c) => c.type === 'expense' && c.tags.length > 0),
+    [categories]
+  );
+
+  const openCreateSub = (presetGroupId?: number | null) => {
+    setEditingSub(null);
+    setSubName('');
+    setSubAmount('');
+    setSubCurrency('CNY');
+    setSubCycle('monthly');
+    setSubBillingDay(String(new Date().getDate()));
+    setSubBillingMonth(String(new Date().getMonth() + 1));
+    setSubGroupId(presetGroupId ? String(presetGroupId) : '');
+    setSubCatId('');
+    setSubTagId('');
+    setSubPmId('');
+    setSubErrors({});
+    setSubSheetOpen(true);
   };
 
-  useEffect(() => {
-    const cancel = () => cancelGestureRef.current?.();
-    const stop = lifecycle.onInteractionInterrupted(cancel);
-    return () => { stop(); cancel(); };
-  }, [sections]);
+  const openEditSub = (sub: Subscription) => {
+    setEditingSub(sub);
+    setSubName(sub.name);
+    setSubAmount((sub.amount_cents / 100).toFixed(2));
+    setSubCurrency(sub.currency);
+    setSubCycle(sub.billing_cycle ?? 'monthly');
+    setSubBillingDay(String(sub.billing_day));
+    setSubBillingMonth(String(sub.billing_month ?? 1));
+    setSubGroupId(sub.group_id ? String(sub.group_id) : '');
+    setSubCatId(sub.category_id ? String(sub.category_id) : '');
+    setSubTagId(sub.tag_id ? String(sub.tag_id) : '');
+    setSubPmId(sub.payment_method_id ? String(sub.payment_method_id) : '');
+    setSubErrors({});
+    setSubSheetOpen(true);
+  };
 
-  const startSubscriptionGesture = (e: ReactPointerEvent<HTMLButtonElement>, section: SubscriptionSection, from: number) => {
-    if (e.button !== 0 || cancelGestureRef.current) return;
-    const id = section.items[from].id;
-    // Record the menu state before its outside-press handler dismisses it.
-    suppressClickRef.current = openMenuKey ? id : null;
-    if (openMenuKey || subscriptionsReordering || section.items.length < 2) return;
-    const touch = e.pointerType === 'touch';
-    const { clientX: x, clientY: y, pointerId } = e;
-    const body = e.currentTarget;
-    const group = body.closest('[data-subscription-list]');
-    if (!group) return;
+  const handleSaveSub = async () => {
+    const errs: Record<string, string> = {};
+    const trimmedName = subName.trim();
+    if (!trimmedName) errs.name = '请输入订阅名称';
+    const parsedAmt = parsePositiveAmount(subAmount);
+    if (!parsedAmt || parsedAmt < 0.01 || parsedAmt > 1_000_000) {
+      errs.amount = '金额需在 0.01 至 1,000,000 之间';
+    }
+    const dayNum = Number(subBillingDay);
+    if (subCycle === 'weekly') {
+      if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 7) {
+        errs.billingDay = '请选择周一至周日';
+      }
+    } else if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 31) {
+      errs.billingDay = '扣款日需在 1 至 31 之间';
+    }
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let rects: DOMRect[] | undefined;
-    let target = from;
-    const begin = () => {
-      const rows = group.querySelectorAll<HTMLElement>('[data-subscription-row]');
-      if (rows.length !== section.items.length) { cancel(); return; }
-      rects = Array.from(rows, (row) => row.getBoundingClientRect());
-      suppressClickRef.current = id;
-      setDrag({ groupKey: section.key, from, to: from, offset: 0, height: rects[from].height });
-    };
-    const onTouchMove = (event: TouchEvent) => {
-      if (rects && event.cancelable) event.preventDefault();
-    };
-    const preventContextMenu = (event: Event) => event.preventDefault();
-    const onMove = (event: PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      const delta = event.clientY - y;
-      if (!rects) {
-        const distance = Math.hypot(event.clientX - x, delta);
-        if (touch) {
-          if (distance > 8) { suppressClickRef.current = id; cancel(); }
-          return;
-        }
-        if (distance < 5) return;
-        begin();
+    let monthNum: number | null = null;
+    if (subCycle === 'yearly') {
+      const m = Number(subBillingMonth);
+      if (!Number.isInteger(m) || m < 1 || m > 12) errs.billingMonth = '月份需在 1 至 12 之间';
+      else monthNum = m;
+    } else if (subCycle === 'quarterly') {
+      const m = Number(subBillingMonth);
+      if (!Number.isInteger(m) || m < 1 || m > 3) errs.billingMonth = '季度内月份需为 1–3';
+      else monthNum = m;
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setSubErrors(errs);
+      return;
+    }
+
+    setSubBusy(true);
+    try {
+      const payload = {
+        name: trimmedName,
+        group_id: subGroupId ? Number(subGroupId) : null,
+        amount: parsedAmt!,
+        billing_day: dayNum,
+        billing_cycle: subCycle,
+        billing_month: monthNum,
+        status: editingSub?.status ?? ('active' as const),
+        currency: subCurrency,
+        category_id: subCatId ? Number(subCatId) : null,
+        tag_id: subTagId ? Number(subTagId) : null,
+        payment_method_id: subPmId ? Number(subPmId) : null,
+      };
+      if (editingSub) {
+        await api.updateSubscription(editingSub.id, payload);
+        showToast('success', '订阅已更新');
+      } else {
+        await api.createSubscription(payload);
+        if (filter === 'paused') setFilter('all');
+        showToast('success', '已添加订阅');
       }
-      if (!rects) return;
-      const source = rects[from];
-      const offset = Math.max(rects[0].top - source.top, Math.min(rects.at(-1)!.bottom - source.bottom, delta));
-      target = from;
-      for (let i = from + 1; offset > 0 && i < rects.length; i++) {
-        if (source.bottom + offset >= rects[i].top + rects[i].height / 2) target = i;
-      }
-      for (let i = from - 1; offset < 0 && i >= 0; i--) {
-        if (source.top + offset <= rects[i].top + rects[i].height / 2) target = i;
-      }
-      setDrag({ groupKey: section.key, from, to: target, offset, height: source.height });
-    };
-    const onUp = (event: PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      const drop = rects ? target : from;
-      cancel();
-      moveSubscription(section, from, drop);
-    };
-    const onCancel = (event: PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      suppressClickRef.current = id;
-      cancel();
-    };
-    const cancel = () => {
-      clearTimeout(timer);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      window.removeEventListener('touchmove', onTouchMove, true);
-      body.removeEventListener('contextmenu', preventContextMenu);
-      cancelGestureRef.current = null;
-      setDrag(null);
-    };
-    cancelGestureRef.current = cancel;
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-    if (touch) {
-      timer = setTimeout(begin, 300);
-      window.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
-      body.addEventListener('contextmenu', preventContextMenu);
+      setSubSheetOpen(false);
+      await onSubscriptionsMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '保存订阅失败');
+    } finally {
+      setSubBusy(false);
     }
   };
 
-  // Stacked distribution across all groups (active monthly cents)
-  const distributionSegments = useMemo(() => {
-    const allSections = buildSubscriptionSections(orderedGroups, subscriptions, 'all', usdCnyRate);
-    const total = allSections.reduce((acc, s) => acc + s.monthlyCents, 0);
-    if (total <= 0) return [];
-    return allSections
-      .filter((s) => s.monthlyCents > 0)
-      .map((s, idx) => ({
-        key: s.key,
-        name: s.name,
-        monthlyCents: s.monthlyCents,
-        percent: (s.monthlyCents / total) * 100,
-        color: chartColor(idx, 'expense'),
-      }));
-  }, [orderedGroups, subscriptions, usdCnyRate]);
-
   const handleToggleStatus = async (sub: Subscription) => {
-    if (togglingIds.has(sub.id)) return;
     const nextStatus = sub.status === 'active' ? 'paused' : 'active';
-    setTogglingIds((prev) => {
-      const next = new Set(prev);
-      next.add(sub.id);
-      return next;
-    });
     try {
       await api.updateSubscription(sub.id, {
         name: sub.name,
         group_id: sub.group_id,
-        amount: sub.amount,
+        amount: sub.amount_cents / 100,
         billing_day: sub.billing_day,
+        billing_cycle: sub.billing_cycle ?? 'monthly',
+        billing_month: sub.billing_month ?? null,
         status: nextStatus,
+        currency: sub.currency,
+        category_id: sub.category_id ?? null,
+        tag_id: sub.tag_id ?? null,
+        payment_method_id: sub.payment_method_id ?? null,
       });
       showToast('success', nextStatus === 'paused' ? '已暂停订阅' : '已恢复订阅');
       await onSubscriptionsMutated();
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '状态切换失败');
-    } finally {
-      setTogglingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(sub.id);
-        return next;
+      showToast('error', err instanceof Error ? err.message : '切换状态失败');
+    }
+  };
+
+  const openRecordSheet = (sub: Subscription) => {
+    setRecordTarget(sub);
+    const defaultCat =
+      (sub.category_id && expenseCategories.find((c) => c.id === sub.category_id)) ||
+      expenseCategories[0] ||
+      null;
+    const defaultTag =
+      (defaultCat && sub.tag_id && defaultCat.tags.find((t) => t.id === sub.tag_id)) ||
+      defaultCat?.tags[0] ||
+      null;
+    const defaultPm =
+      (sub.payment_method_id && paymentMethods.find((p) => p.id === sub.payment_method_id)) ||
+      paymentMethods[0] ||
+      null;
+    setRecCatId(defaultCat ? String(defaultCat.id) : '');
+    setRecTagId(defaultTag ? String(defaultTag.id) : '');
+    setRecPmId(defaultPm ? String(defaultPm.id) : '');
+    setRecDesc(sub.name);
+  };
+
+  const handleRecordToStream = async () => {
+    if (!recordTarget) return;
+    if (!recCatId || !recTagId || !recPmId) {
+      showToast('error', '请选择分类、标签和支付渠道');
+      return;
+    }
+    setRecBusy(true);
+    try {
+      const res = await api.recordSubscription(recordTarget.id, {
+        category_id: Number(recCatId),
+        tag_id: Number(recTagId),
+        payment_method_id: Number(recPmId),
+        description: recDesc.trim() || recordTarget.name,
       });
+      setRecordTarget(null);
+      showToast(
+        'success',
+        `已入账 ¥${Math.abs(res.transaction.amount).toFixed(2)} 到流水`
+      );
+      await Promise.all([onSubscriptionsMutated(), onTransactionMutated()]);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '入账失败');
+    } finally {
+      setRecBusy(false);
+    }
+  };
+
+  const openGroupSheet = (group?: SubscriptionGroup) => {
+    setEditingGroup(group ?? null);
+    setGroupName(group?.name ?? '');
+    setGroupError('');
+    setGroupSheetOpen(true);
+  };
+
+  const handleSaveGroup = async () => {
+    const trimmed = groupName.trim();
+    if (!trimmed) {
+      setGroupError('请输入分组名称');
+      return;
+    }
+    setGroupBusy(true);
+    try {
+      if (editingGroup) {
+        await api.updateSubscriptionGroup(editingGroup.id, trimmed, editingGroup.sort_order);
+        showToast('success', '分组已更新');
+      } else {
+        await api.createSubscriptionGroup(trimmed, subscriptionGroups.length + 1);
+        if (filter !== 'all') setFilter('all');
+        showToast('success', '已新建分组');
+      }
+      setGroupSheetOpen(false);
+      await onSubscriptionsMutated();
+    } catch (err) {
+      setGroupError(err instanceof Error ? err.message : '保存分组失败');
+    } finally {
+      setGroupBusy(false);
     }
   };
 
   const handleMoveGroup = async (group: SubscriptionGroup, direction: -1 | 1) => {
-    if (reordering) return;
-    const idx = orderedGroups.findIndex((g) => g.id === group.id);
-    const swapIdx = idx + direction;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= orderedGroups.length) return;
-
-    const target = orderedGroups[swapIdx];
-    const orderA = group.sort_order;
-    const orderB = target.sort_order === orderA ? orderA + direction : target.sort_order;
-
-    setReordering(true);
+    const sorted = [...subscriptionGroups].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+    const idx = sorted.findIndex((g) => g.id === group.id);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= sorted.length) return;
+    const neighbor = sorted[targetIdx];
+    const orderA = neighbor.sort_order === group.sort_order ? targetIdx + 1 : neighbor.sort_order;
+    const orderB = neighbor.sort_order === group.sort_order ? idx + 1 : group.sort_order;
     try {
-      await api.updateSubscriptionGroup(group.id, group.name, orderB);
-      try {
-        await api.updateSubscriptionGroup(target.id, target.name, orderA);
-      } catch (err) {
-        // Rollback first update if second fails
-        await api.updateSubscriptionGroup(group.id, group.name, orderA).catch(() => {});
-        throw err;
-      }
+      await api.updateSubscriptionGroup(group.id, group.name, orderA);
+      await api.updateSubscriptionGroup(neighbor.id, neighbor.name, orderB);
       await onSubscriptionsMutated();
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '排序更新失败');
-    } finally {
-      setReordering(false);
+      showToast('error', err instanceof Error ? err.message : '调整分组顺序失败');
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!pendingDelete) return;
-    setDeleting(true);
-    try {
-      if (pendingDelete.kind === 'sub') {
-        await api.deleteSubscription(pendingDelete.sub.id);
-        showToast('success', '订阅已删除');
-      } else {
-        await api.deleteSubscriptionGroup(pendingDelete.group.id);
-        showToast('success', '分组已删除');
-      }
-      setPendingDelete(null);
-      await onSubscriptionsMutated();
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '删除失败');
-    } finally {
-      setDeleting(false);
-    }
+  const handleMoveSubInSection = async (
+    sectionAllIds: number[],
+    visibleIds: number[],
+    groupId: number | null,
+    subId: number,
+    direction: -1 | 1
+  ) => {
+    const idx = visibleIds.indexOf(subId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= visibleIds.length) return;
+    const nextVisible = [...visibleIds];
+    [nextVisible[idx], nextVisible[targetIdx]] = [nextVisible[targetIdx], nextVisible[idx]];
+    const merged = mergeSubsetOrder(sectionAllIds, visibleIds, nextVisible);
+    await reorderSubscriptions(groupId, merged);
   };
 
-  const isInitialLoading =
-    subscriptionsLoading &&
-    !subscriptionsLoaded &&
-    subscriptions.length === 0 &&
-    subscriptionGroups.length === 0;
-  const isInitialError =
-    Boolean(subscriptionsError) &&
-    !subscriptionsLoaded &&
-    subscriptions.length === 0 &&
-    subscriptionGroups.length === 0;
+  const handleDropOnSub = async (
+    sectionAllIds: number[],
+    visibleIds: number[],
+    groupId: number | null,
+    targetId: number
+  ) => {
+    if (!dragging || dragging.groupId !== groupId || dragging.id === targetId) {
+      setDragging(null);
+      return;
+    }
+    const fromIdx = visibleIds.indexOf(dragging.id);
+    const toIdx = visibleIds.indexOf(targetId);
+    setDragging(null);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const nextVisible = [...visibleIds];
+    const [moved] = nextVisible.splice(fromIdx, 1);
+    nextVisible.splice(toIdx, 0, moved);
+    const merged = mergeSubsetOrder(sectionAllIds, visibleIds, nextVisible);
+    await reorderSubscriptions(groupId, merged);
+  };
+
+  const subPreviewCny = useMemo(() => {
+    if (subCurrency !== 'USD') return null;
+    const amt = parsePositiveAmount(subAmount);
+    if (!amt) return null;
+    return toCnyCents(Math.round(amt * 100), 'USD', exchangeRate.usd_cny) / 100;
+  }, [subCurrency, subAmount, exchangeRate.usd_cny]);
+
+  const activeSectionsForBar = sections.filter((s) => s.monthlyCents > 0);
+  const barTotal = activeSectionsForBar.reduce((acc, s) => acc + s.monthlyCents, 0);
 
   return (
-    <>
-      <PageHeader title="订阅" actions={
-        <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-2">
-          <SegmentedControl items={FILTER_ITEMS} value={filter} onChange={(k) => setFilter(k as SubscriptionFilter)} ariaLabel="订阅状态筛选" className="order-last w-full sm:order-none sm:w-auto" />
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <Button variant="secondary" size="sm" className="!rounded-full !bg-[var(--bg-surface)] shadow-[var(--shadow-card)]" onClick={() => setGroupDialog({ mode: 'create' })}>新建分组</Button>
-            <Button variant="accent" size="sm" className="!rounded-full" onClick={() => setSubDialog({ mode: 'create', defaultGroupId: orderedGroups[0]?.id ?? null })}>
-              <PlusIcon size={15} /><span>添加订阅</span>
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        title="订阅开支"
+        trailing={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => openGroupSheet()}>
+              <FolderPlusIcon size={15} />
+              新建分组
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openCreateSub()}>
+              <PlusIcon size={15} />
+              添加订阅
             </Button>
           </div>
+        }
+      />
+
+      {subscriptionsError && !subscriptionsLoaded ? (
+        <ErrorState message={subscriptionsError} onRetry={() => void refreshSubscriptions()} />
+      ) : !subscriptionsLoaded && subscriptionsLoading ? (
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-40 w-full rounded-[var(--ui-radius-card)]" />
+          <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
         </div>
-      } />
-      <div className={`${PAGE_WIDTH} space-y-6`}>
-      {!isInitialError && (isInitialLoading ? (
-        <HeroBand primary={<div className="space-y-3"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-9 w-40" /></div>} footer={<Skeleton className="h-1.5 w-full rounded-full" />} />
       ) : (
-        <HeroBand
-          primary={<>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] font-medium text-[var(--label-secondary)]">
-              <span>本月固定支出</span>
-              {summary.hasActiveUsd && <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] tabular-nums">1 USD ≈ ¥{usdCnyRate.toFixed(4)}</span>}
-            </div>
-            <div className="mt-1 break-words text-[36px] font-bold leading-tight tracking-tight tabular-nums sm:text-[40px]">
-              {formatMoney(summary.monthlyCents / 100, { sign: 'none' })}
-            </div>
-          </>}
-          metrics={<>
-            <HeroMetric label="年度预估">{formatMoney(summary.annualCents / 100, { sign: 'none' })}</HeroMetric>
-            <HeroMetric label="未来 7 天待扣">
-              <span className="text-[var(--tone-expense)]">{formatMoney(summary.upcomingCents / 100, { sign: 'none' })}</span>
-              <span className="mt-1 block text-[12px] font-medium text-[var(--label-secondary)]">{summary.upcomingCount} 项</span>
-            </HeroMetric>
-          </>}
-          footer={distributionSegments.length > 0 && (
-              <div className="space-y-2">
+        <>
+          {/* Monthly / Annual / 7-Day Forecast Hero */}
+          <HeroBand
+            eyebrow="折合每月固定开支"
+            primary={
+              <span>
+                <span className="mr-0.5 text-[22px] font-medium text-[var(--ui-text-muted)]">¥</span>
+                {formatMoney(summary.monthlyCents / 100, { sign: 'none', withCurrency: false })}
+              </span>
+            }
+            primaryNote={
+              summary.hasActiveUsd ? (
+                <span className="num text-[12px] text-[var(--ui-text-muted)]">
+                  含美元订阅 · 按 1 USD = ¥{exchangeRate.usd_cny.toFixed(4)} 折算
+                </span>
+              ) : null
+            }
+            metrics={[
+              {
+                label: '年度预估',
+                value: `¥${formatMoney(summary.annualCents / 100, { sign: 'none', withCurrency: false })}`,
+                sub: `${summary.activeCount} 项使用中`,
+              },
+              {
+                label: '未来 7 天续费',
+                value: `¥${formatMoney(summary.upcomingCents / 100, { sign: 'none', withCurrency: false })}`,
+                sub: summary.upcomingCount > 0 ? `${summary.upcomingCount} 项即将扣款` : '近期无扣款',
+                tone: summary.upcomingCount > 0 ? 'expense' : 'muted',
+              },
+            ]}
+            footer={
+              barTotal > 0 ? (
                 <div
-                  aria-label="按分组支出分布"
-                  className="h-1.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-fill)]"
+                  aria-label="按分组划分的每月固定开支"
+                  className="flex h-2 w-full overflow-hidden rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)]"
                 >
-                  {distributionSegments.map((seg) => (
+                  {activeSectionsForBar.map((sec, idx) => (
                     <div
-                      key={seg.key}
-                      title={`${seg.name} ${formatMoney(seg.monthlyCents / 100, { sign: 'none' })}`}
-                      style={{ width: `${seg.percent}%`, backgroundColor: seg.color }}
-                      className="h-full rounded-full transition-all duration-300"
+                      key={sec.key}
+                      title={`${sec.name}: ¥${(sec.monthlyCents / 100).toFixed(2)}/月`}
+                      style={{
+                        width: `${(sec.monthlyCents / barTotal) * 100}%`,
+                        backgroundColor: donutColor(idx),
+                      }}
+                      className="h-full"
                     />
                   ))}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12px] text-[var(--label-secondary)]">
-                  {distributionSegments.map((seg) => (
-                    <span key={seg.key} className="inline-flex max-w-full min-w-0 items-center gap-1.5">
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: seg.color }}
-                        className="w-2 h-2 rounded-full flex-shrink-0"
-                      />
-                      <span className="truncate">{seg.name}</span>
-                      <span className="tabular-nums text-[var(--label-tertiary)]">
-                        {formatMoney(seg.monthlyCents / 100, { sign: 'none' })}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-        />
-      ))}
+              ) : null
+            }
+          />
 
-      {/* Main list 4 states */}
-      {isInitialLoading ? (
-        <SkeletonList groups={2} />
-      ) : isInitialError ? (
-        <ErrorState
-          title="订阅列表加载失败"
-          message={subscriptionsError!}
-          onRetry={() => void refreshSubscriptions()}
-        />
-      ) : subscriptions.length === 0 && orderedGroups.length === 0 ? (
-        <EmptyState
-          icon={<SubscriptionIcon size={24} />}
-          title="暂无订阅项目"
-          action={{
-            label: '添加订阅',
-            onClick: () => setSubDialog({ mode: 'create', defaultGroupId: null }),
-          }}
-        />
-      ) : sections.length === 0 ? (
-        <EmptyState
-          icon={<SubscriptionIcon size={24} />}
-          title={filter === 'paused' ? '暂无已暂停的订阅' : '暂无使用中的订阅'}
-          action={{
-            label: '查看全部',
-            onClick: () => setFilter('all'),
-          }}
-        />
-      ) : (
-        <div className="space-y-7">
-          {sections.map((section) => {
-            const groupIdx = section.group
-              ? orderedGroups.findIndex((g) => g.id === section.group!.id)
-              : -1;
-            const countLabel =
-              filter === 'all'
-                ? `共 ${section.totalCount} 项`
-                : filter === 'active'
-                  ? `${section.activeCount} 项使用中`
-                  : `${section.items.length} 项已暂停`;
-            const subtotalText =
-              filter === 'paused' || section.monthlyCents <= 0
-                ? '—'
-                : `${formatMoney(section.monthlyCents / 100, { sign: 'none' })}/月`;
+          {/* Status Filter */}
+          <div className="flex items-center justify-between gap-3">
+            <CapsuleTabs
+              value={filter}
+              onChange={setFilter}
+              ariaLabel="订阅状态筛选"
+              options={[
+                { value: 'all', label: '全部' },
+                { value: 'active', label: '使用中' },
+                { value: 'paused', label: '已暂停' },
+              ]}
+            />
+          </div>
 
-            return (
-              <section key={section.key} aria-label={section.name}>
-                <div className="flex items-center justify-between gap-2 px-1.5 mb-1.5">
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <h2 className="m-0 text-[14px] font-semibold text-[var(--label-primary)] truncate">
-                      {section.name}
-                    </h2>
-                    <span className="text-[12px] text-[var(--label-tertiary)] flex-shrink-0">
-                      {countLabel}
-                    </span>
-                  </div>
+          {/* Subscription Sections */}
+          {sections.length === 0 ? (
+            <EmptyState
+              icon={<SubscriptionsIcon size={22} />}
+              title={subscriptions.length === 0 ? '暂无订阅项目' : '该状态下暂无订阅'}
+              action={
+                subscriptions.length === 0 ? (
+                  <Button variant="primary" onClick={() => openCreateSub()}>
+                    <PlusIcon size={15} />
+                    添加第一个订阅
+                  </Button>
+                ) : (
+                  <Button variant="secondary" onClick={() => setFilter('all')}>
+                    查看全部
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            <div className="flex flex-col gap-4">
+              {sections.map((section, secIdx) => {
+                const countLabel =
+                  filter === 'active'
+                    ? `${section.items.length} 项使用中`
+                    : filter === 'paused'
+                      ? `${section.items.length} 项已暂停`
+                      : `共 ${section.totalCount} 项`;
+                const visibleIds = section.items.map((i) => i.id);
+                const groupIndex = section.group
+                  ? subscriptionGroups
+                      .slice()
+                      .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)
+                      .findIndex((g) => g.id === section.group?.id)
+                  : -1;
 
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <span className="text-[12.5px] font-semibold tabular-nums text-[var(--label-secondary)]">
-                      {subtotalText}
-                    </span>
-                    {section.group && (
-                      <OverflowMenu
-                        label={`分组操作：${section.name}`}
-                        open={openMenuKey === section.key}
-                        onOpenChange={(next) => setOpenMenuKey(next ? section.key : null)}
-                        items={[
-                          {
-                            label: '重命名',
-                            onSelect: () =>
-                              setGroupDialog({ mode: 'rename', group: section.group! }),
-                          },
-                          {
-                            label: '上移',
-                            disabled: reordering || groupIdx <= 0,
-                            onSelect: () => void handleMoveGroup(section.group!, -1),
-                          },
-                          {
-                            label: '下移',
-                            disabled: reordering || groupIdx >= orderedGroups.length - 1,
-                            onSelect: () => void handleMoveGroup(section.group!, 1),
-                          },
-                          'divider',
-                          {
-                            label: '删除分组',
-                            tone: 'danger',
-                            onSelect: () =>
-                              setPendingDelete({
-                                kind: 'group',
-                                group: section.group!,
-                                memberCount: section.totalCount,
-                              }),
-                          },
-                        ]}
-                      />
-                    )}
-                  </div>
-                </div>
-
-                <GroupedCard>
-                <div data-subscription-list>
+                return (
+                  <GroupedCard
+                    key={section.key}
+                    title={
+                      <div className="flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor:
+                              section.monthlyCents > 0
+                                ? donutColor(secIdx)
+                                : 'var(--ui-border-strong)',
+                          }}
+                        />
+                        <span className="truncate">{section.name}</span>
+                        <span className="text-[12px] font-normal text-[var(--ui-text-muted)]">
+                          {countLabel}
+                        </span>
+                      </div>
+                    }
+                    trailing={
+                      <div className="flex items-center gap-2">
+                        <span className="num text-[13px] font-semibold text-[var(--ui-text-secondary)]">
+                          {filter === 'paused' || section.activeCount === 0
+                            ? '—'
+                            : `¥${formatMoney(section.monthlyCents / 100, {
+                                sign: 'none',
+                                withCurrency: false,
+                              })}/月`}
+                        </span>
+                        {section.group ? (
+                          <OverflowMenu
+                            label={`分组操作：${section.name}`}
+                            size={30}
+                            items={[
+                              {
+                                label: '在此组添加订阅',
+                                icon: <PlusIcon size={14} />,
+                                onSelect: () => openCreateSub(section.group!.id),
+                              },
+                              {
+                                label: '重命名分组',
+                                icon: <EditIcon size={14} />,
+                                onSelect: () => openGroupSheet(section.group!),
+                              },
+                              {
+                                label: '上移',
+                                icon: <ChevronUpIcon size={14} />,
+                                disabled: groupIndex <= 0,
+                                onSelect: () => void handleMoveGroup(section.group!, -1),
+                              },
+                              {
+                                label: '下移',
+                                icon: <ChevronDownIcon size={14} />,
+                                disabled: groupIndex < 0 || groupIndex >= subscriptionGroups.length - 1,
+                                onSelect: () => void handleMoveGroup(section.group!, 1),
+                              },
+                              {
+                                label: '删除分组',
+                                icon: <TrashIcon size={14} />,
+                                danger: true,
+                                onSelect: () => setDeleteGroupTarget(section.group!),
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </div>
+                    }
+                  >
                     {section.items.length === 0 ? (
-                      <div className="px-4 py-5 flex items-center justify-between gap-2 text-[13.5px] text-[var(--label-tertiary)]">
-                        <span>该分组暂无订阅</span>
+                      <div className="flex items-center justify-between px-4 py-4 text-[13px] text-[var(--ui-text-muted)]">
+                        <span>暂无订阅项</span>
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() =>
-                            setSubDialog({
-                              mode: 'create',
-                              defaultGroupId: section.group?.id ?? null,
-                            })
-                          }
+                          onClick={() => openCreateSub(section.group?.id ?? null)}
                         >
+                          <PlusIcon size={14} />
                           添加订阅
                         </Button>
                       </div>
                     ) : (
-                      section.items.map((sub, index) => {
-                        const paused = sub.status === 'paused';
-                        const busy = togglingIds.has(sub.id);
-                        const renewal = formatRenewalDate(nextRenewalDate(sub.billing_day, now));
-                        const sameGroup = drag?.groupKey === section.key ? drag : null;
-                        const lifted = sameGroup?.from === index;
-                        const shift = sameGroup && !lifted
-                          ? index > sameGroup.from && index <= sameGroup.to ? -sameGroup.height
-                            : index < sameGroup.from && index >= sameGroup.to ? sameGroup.height : 0
-                          : 0;
-                        const offset = lifted ? sameGroup.offset : shift;
+                      <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                        {section.items.map((sub, itemIdx) => {
+                          const cycle = sub.billing_cycle ?? 'monthly';
+                          const nextDate = nextRenewalDate(
+                            sub.billing_day,
+                            now,
+                            cycle,
+                            sub.billing_month
+                          );
+                          const isPaused = sub.status === 'paused';
+                          const cnyVal =
+                            sub.currency === 'USD'
+                              ? toCnyCents(sub.amount_cents, 'USD', exchangeRate.usd_cny) / 100
+                              : null;
 
-                        return (
-                          <div
-                            key={sub.id}
-                            data-subscription-row={sub.id}
-                            data-lifted={lifted || undefined}
-                            style={offset ? { transform: `translateY(${offset}px)` } : undefined}
-                            className={`relative flex items-stretch gap-1 rounded-[12px] hover:bg-[var(--bg-panel)] after:pointer-events-none after:absolute after:bottom-0 after:left-3 after:right-3 after:h-px after:bg-[var(--separator)] last:after:hidden ${lifted
-                              ? 'z-20 scale-[1.015] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] ring-1 ring-[var(--accent-soft)]'
-                              : 'transition-transform duration-[190ms] ease-[var(--ease-apple)] motion-reduce:transition-none'}`}
-                          >
-                            <button
-                              type="button"
-                              aria-label={`编辑订阅：${sub.name}`}
-                              aria-describedby={`subscription-details-${sub.id} subscription-amount-${sub.id}`}
-                              onPointerDown={(e) => startSubscriptionGesture(e, section, index)}
-                              onClick={(e) => {
-                                if (openMenuKey || (e.detail > 0 && suppressClickRef.current === sub.id)) {
-                                  suppressClickRef.current = null;
-                                  setOpenMenuKey(null);
-                                  return;
-                                }
-                                setSubDialog({ mode: 'edit', sub });
-                              }}
-                              className="flex min-h-14 min-w-0 flex-1 cursor-pointer select-none items-center justify-between gap-1.5 rounded-xl py-2.5 pl-3 text-left lg:grid lg:grid-cols-[minmax(0,1fr)_120px_105px_125px] lg:gap-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)] sm:gap-3 sm:pl-4"
+                          return (
+                            <li
+                              key={sub.id}
+                              draggable={section.items.length > 1 && !subscriptionsReordering}
+                              onDragStart={() =>
+                                setDragging({ groupId: section.group?.id ?? null, id: sub.id })
+                              }
+                              onDragOver={(e) => e.preventDefault()}
+                              onDrop={() =>
+                                void handleDropOnSub(
+                                  section.allIds,
+                                  visibleIds,
+                                  section.group?.id ?? null,
+                                  sub.id
+                                )
+                              }
+                              className={`flex items-center gap-3 px-4 py-3 transition-colors ${
+                                isPaused
+                                  ? 'bg-[var(--ui-surface-subtle)]/70 opacity-75'
+                                  : 'hover:bg-[var(--ui-surface-interactive-hover)]/45'
+                              }`}
                             >
-                              <span className="min-w-0 lg:contents">
-                                <span className="flex min-w-0 items-center gap-2 text-[15px] font-medium">
-                                  <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${paused ? 'bg-[var(--label-tertiary)]' : 'bg-[var(--tone-income)]'}`} />
-                                  <span className="truncate">{sub.name}</span>
+                              {section.items.length > 1 ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="hidden cursor-grab text-[var(--ui-text-muted)] min-[840px]:inline-flex"
+                                >
+                                  <GripIcon size={15} />
                                 </span>
-                                <span id={`subscription-details-${sub.id}`} className="mt-0.5 block text-[11.5px] tabular-nums text-[var(--label-secondary)] sm:text-[12.5px] lg:mt-0">
-                                  {paused ? '已暂停' : <span className="whitespace-nowrap">下次 {renewal}</span>}
-                                  <span className="whitespace-nowrap lg:block"><span className="lg:hidden"> · </span>每月{sub.billing_day}日</span>
-                                </span>
-                              </span>
-                              <span id={`subscription-amount-${sub.id}`} className="shrink-0 whitespace-nowrap text-right tabular-nums lg:contents">
-                                <span className="block text-[14px] font-semibold lg:text-right lg:text-[13px]">
-                                  <span className={sub.currency === 'CNY' ? 'lg:hidden' : ''}>{formatMoney(sub.amount_cents / 100, { sign: 'none', currency: sub.currency })}</span>
-                                  {sub.currency === 'CNY' && <span className="hidden text-[var(--label-secondary)] lg:inline">—</span>}
-                                  <span className="ml-0.5 text-[11px] font-normal text-[var(--label-secondary)] lg:hidden">/月</span>
-                                </span>
-                                <span className={`text-[11px] text-[var(--label-secondary)] lg:block lg:text-right lg:text-[14px] lg:font-semibold lg:text-[var(--label-primary)] ${sub.currency === 'USD' ? 'block' : 'hidden'}`}>
-                                  <span className="lg:hidden">≈ </span>{formatMoney(toCnyCents(sub.amount_cents, sub.currency, usdCnyRate) / 100, { sign: 'none' })}
-                                </span>
-                              </span>
-                            </button>
-                            <div className="flex shrink-0 items-center pr-1 sm:gap-1 sm:pr-2">
+                              ) : null}
 
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => void handleToggleStatus(sub)}
-                                className="min-h-11 min-w-11 px-1.5 text-[12.5px] lg:min-h-8 lg:min-w-10"
+                              <div
+                                className="min-w-0 flex-1 cursor-pointer"
+                                onClick={() => openEditSub(sub)}
                               >
-                                {paused ? '恢复' : '暂停'}
-                              </Button>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                                    {sub.name}
+                                  </span>
+                                  <Badge tone="neutral">{CYCLE_LABELS[cycle]}</Badge>
+                                  {isPaused ? <Badge tone="warning">已暂停</Badge> : null}
+                                  {sub.last_recorded_at ? (
+                                    <Badge tone="success">已入账</Badge>
+                                  ) : null}
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ui-text-muted)]">
+                                  <span>{formatBillingSchedule(sub)}</span>
+                                  {!isPaused ? (
+                                    <>
+                                      <span>·</span>
+                                      <span className="whitespace-nowrap">
+                                        下次 {formatRenewalDate(nextDate)}
+                                      </span>
+                                    </>
+                                  ) : null}
+                                </div>
+                              </div>
 
-                              <OverflowMenu
-                                label={`订阅操作：${sub.name}`}
-                                open={openMenuKey === `sub-${sub.id}`}
-                                onOpenChange={(next) =>
-                                  setOpenMenuKey(next ? `sub-${sub.id}` : null)
-                                }
-                                items={[
-                                  {
-                                    label: '编辑',
-                                    onSelect: () => setSubDialog({ mode: 'edit', sub }),
-                                  },
-                                  {
-                                    label: paused ? '恢复使用' : '暂停订阅',
-                                    disabled: busy,
-                                    onSelect: () => void handleToggleStatus(sub),
-                                  },
-                                  {
-                                    label: '上移',
-                                    disabled: subscriptionsReordering || index === 0,
-                                    onSelect: () => moveSubscription(section, index, index - 1),
-                                  },
-                                  {
-                                    label: '下移',
-                                    disabled: subscriptionsReordering || index === section.items.length - 1,
-                                    onSelect: () => moveSubscription(section, index, index + 1),
-                                  },
-                                  'divider',
-                                  {
-                                    label: '删除',
-                                    tone: 'danger',
-                                    onSelect: () => setPendingDelete({ kind: 'sub', sub }),
-                                  },
-                                ]}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })
+                              <div className="flex shrink-0 flex-col items-end">
+                                <span className="num text-[15px] font-semibold text-[var(--ui-text-primary)] whitespace-nowrap">
+                                  {formatMoney(sub.amount_cents / 100, {
+                                    sign: 'none',
+                                    currency: sub.currency,
+                                  })}
+                                </span>
+                                {cnyVal !== null ? (
+                                  <span className="num text-[11px] text-[var(--ui-text-muted)] whitespace-nowrap">
+                                    ≈ ¥{cnyVal.toFixed(2)}
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => openRecordSheet(sub)}
+                                  className="hidden min-[600px]:inline-flex"
+                                >
+                                  <ReceiptIcon size={14} />
+                                  入账
+                                </Button>
+                                <OverflowMenu
+                                  label={`操作：${sub.name}`}
+                                  size={32}
+                                  items={[
+                                    {
+                                      label: '一键入账到流水',
+                                      icon: <ReceiptIcon size={14} />,
+                                      onSelect: () => openRecordSheet(sub),
+                                    },
+                                    {
+                                      label: '编辑',
+                                      icon: <EditIcon size={14} />,
+                                      onSelect: () => openEditSub(sub),
+                                    },
+                                    {
+                                      label: isPaused ? '恢复订阅' : '暂停订阅',
+                                      icon: isPaused ? <PlayIcon size={14} /> : <PauseIcon size={14} />,
+                                      onSelect: () => void handleToggleStatus(sub),
+                                    },
+                                    ...(section.items.length > 1
+                                      ? [
+                                          {
+                                            label: '上移',
+                                            icon: <ChevronUpIcon size={14} />,
+                                            disabled: itemIdx === 0 || subscriptionsReordering,
+                                            onSelect: () =>
+                                              void handleMoveSubInSection(
+                                                section.allIds,
+                                                visibleIds,
+                                                section.group?.id ?? null,
+                                                sub.id,
+                                                -1
+                                              ),
+                                          },
+                                          {
+                                            label: '下移',
+                                            icon: <ChevronDownIcon size={14} />,
+                                            disabled:
+                                              itemIdx === section.items.length - 1 ||
+                                              subscriptionsReordering,
+                                            onSelect: () =>
+                                              void handleMoveSubInSection(
+                                                section.allIds,
+                                                visibleIds,
+                                                section.group?.id ?? null,
+                                                sub.id,
+                                                1
+                                              ),
+                                          },
+                                        ]
+                                      : []),
+                                    {
+                                      label: '删除',
+                                      icon: <TrashIcon size={14} />,
+                                      danger: true,
+                                      onSelect: () => setDeleteSubTarget(sub),
+                                    },
+                                  ]}
+                                />
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     )}
-                </div>
-                </GroupedCard>
-              </section>
-            );
-          })}
-        </div>
-      )}
-
-      </div>
-      {/* Subscription create/edit SheetDialog */}
-      {subDialog && (
-        <SubscriptionFormSheet
-          state={subDialog}
-          groups={orderedGroups}
-          usdCnyRate={usdCnyRate}
-          onClose={() => setSubDialog(null)}
-          onSaved={async (savedStatus) => {
-            if (
-              subDialog.mode === 'create' &&
-              filter !== 'all' &&
-              filter !== savedStatus
-            ) {
-              setFilter('all');
-            }
-            setSubDialog(null);
-            await onSubscriptionsMutated();
-          }}
-          showToast={showToast}
-        />
-      )}
-
-      {/* Group create/rename SheetDialog */}
-      {groupDialog && (
-        <GroupFormSheet
-          state={groupDialog}
-          existingGroups={orderedGroups}
-          onClose={() => setGroupDialog(null)}
-          onSaved={async () => {
-            if (groupDialog.mode === 'create' && filter !== 'all') {
-              setFilter('all');
-            }
-            setGroupDialog(null);
-            await onSubscriptionsMutated();
-          }}
-          showToast={showToast}
-        />
-      )}
-
-      {/* Delete confirmation */}
-      <ConfirmDialog
-        open={Boolean(pendingDelete)}
-        title={pendingDelete?.kind === 'group' ? '删除分组' : '删除订阅'}
-        description={
-          pendingDelete?.kind === 'group'
-            ? pendingDelete.memberCount > 0
-              ? `组内 ${pendingDelete.memberCount} 项订阅将移入「未分组」，不会删除订阅本身。`
-              : '删除后不可恢复。'
-            : '删除后不可恢复，本月固定支出汇总将同步重算。'
-        }
-        detail={
-          pendingDelete?.kind === 'group'
-            ? pendingDelete.group.name
-            : pendingDelete?.sub.name
-        }
-        confirmLabel="删除"
-        cancelLabel="取消"
-        tone="danger"
-        loading={deleting}
-        onConfirm={() => void handleConfirmDelete()}
-        onCancel={() => setPendingDelete(null)}
-      />
-    </>
-  );
-};
-
-interface SubscriptionFormSheetProps {
-  state: NonNullable<SubDialogState>;
-  groups: SubscriptionGroup[];
-  usdCnyRate: number;
-  onClose: () => void;
-  onSaved: (status: 'active' | 'paused') => Promise<void>;
-  showToast: (type: 'success' | 'error' | 'info', msg: string) => void;
-}
-
-const SubscriptionFormSheet: FC<SubscriptionFormSheetProps> = ({
-  state,
-  groups,
-  usdCnyRate,
-  onClose,
-  onSaved,
-  showToast,
-}) => {
-  const isEdit = state.mode === 'edit';
-  const [name, setName] = useState(isEdit ? state.sub.name : '');
-  const [amountStr, setAmountStr] = useState(
-    isEdit ? String(state.sub.amount_cents / 100) : ''
-  );
-  const [currency, setCurrency] = useState<SubscriptionCurrency>(isEdit ? state.sub.currency : 'CNY');
-  const symbol = currency === 'USD' ? '$' : '¥';
-  const parsedAmount = Number(amountStr.trim());
-  const validAmount = Number.isFinite(parsedAmount) && parsedAmount >= 0.01 && parsedAmount <= 1_000_000;
-  const [billingDayStr, setBillingDayStr] = useState(
-    isEdit ? String(state.sub.billing_day) : '1'
-  );
-  const [groupId, setGroupId] = useState<string>(
-    isEdit
-      ? state.sub.group_id === null
-        ? ''
-        : String(state.sub.group_id)
-      : state.defaultGroupId === null
-        ? ''
-        : String(state.defaultGroupId)
-  );
-  const [status, setStatus] = useState<'active' | 'paused'>(
-    isEdit ? state.sub.status : 'active'
-  );
-  const [fieldErrors, setFieldErrors] = useState<{
-    name?: string;
-    amount?: string;
-    billingDay?: string;
-  }>({});
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const nameRef = useRef<HTMLInputElement>(null);
-  const amountRef = useRef<HTMLInputElement>(null);
-  const dayRef = useRef<HTMLInputElement>(null);
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-
-    const errs: { name?: string; amount?: string; billingDay?: string } = {};
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      errs.name = '请输入订阅名称';
-    }
-
-    if (!validAmount) {
-      errs.amount = '金额需在 0.01 至 1,000,000 之间';
-    }
-
-    const parsedDay = Number(billingDayStr.trim());
-    if (!billingDayStr.trim() || !Number.isInteger(parsedDay) || parsedDay < 1 || parsedDay > 31) {
-      errs.billingDay = '扣款日需为 1 至 31 的整数';
-    }
-
-    if (errs.name || errs.amount || errs.billingDay) {
-      setFieldErrors(errs);
-      if (errs.name) nameRef.current?.focus();
-      else if (errs.amount) amountRef.current?.focus();
-      else if (errs.billingDay) dayRef.current?.focus();
-      return;
-    }
-
-    setFieldErrors({});
-    setSubmitError(null);
-    setSubmitting(true);
-
-    const payload = {
-      name: trimmedName,
-      group_id: groupId ? Number(groupId) : null,
-      amount: Math.round(parsedAmount * 100) / 100,
-      billing_day: parsedDay,
-      status,
-      currency,
-    };
-
-    try {
-      if (isEdit) {
-        await api.updateSubscription(state.sub.id, payload);
-        showToast('success', '订阅已更新');
-      } else {
-        await api.createSubscription(payload);
-        showToast('success', '订阅已添加');
-      }
-      await onSaved(status);
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : '保存失败');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <SheetDialog
-      open
-      onClose={onClose}
-      title={isEdit ? '编辑订阅' : '添加订阅'}
-      locked={submitting}
-      footer={
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            variant="secondary"
-            size="lg"
-            disabled={submitting}
-            onClick={onClose}
-            className="min-w-[100px]"
-          >
-            取消
-          </Button>
-          <Button
-            type="submit"
-            form="subscription-form"
-            variant="primary"
-            size="lg"
-            loading={submitting}
-            className="flex-1 min-w-0"
-          >
-            {isEdit ? '保存修改' : '添加'}
-          </Button>
-        </div>
-      }
-    >
-      <form
-        id="subscription-form"
-        onSubmit={(e) => void handleSubmit(e)}
-        className="px-5 py-4 space-y-4"
-        noValidate
-      >
-        <div className="space-y-1.5">
-          <label
-            htmlFor="sub-name-input"
-            className="block text-[13px] font-medium text-[var(--label-secondary)]"
-          >
-            订阅名称
-          </label>
-          <input
-            ref={nameRef}
-            id="sub-name-input"
-            type="text"
-            value={name}
-            disabled={submitting}
-            placeholder="例如 iCloud+、Spotify"
-            aria-invalid={Boolean(fieldErrors.name)}
-            onChange={(e) => {
-              setName(e.target.value);
-              setFieldErrors((p) => ({ ...p, name: undefined }));
-            }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] transition-shadow"
-          />
-          {fieldErrors.name && (
-            <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">
-              {fieldErrors.name}
-            </p>
-          )}
-        </div>
-
-        <SegmentedControl
-          ariaLabel="订阅币种"
-          items={[{ key: 'CNY', label: '人民币 ¥' }, { key: 'USD', label: '美元 $' }]}
-          value={currency}
-          disabled={submitting}
-          onChange={(value) => setCurrency(value as SubscriptionCurrency)}
-          className="w-full"
-        />
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="min-w-0 space-y-1.5">
-            <label
-              htmlFor="sub-amount-input"
-              className="block text-[13px] font-medium text-[var(--label-secondary)]"
-            >
-              月费用 ({symbol})
-            </label>
-            <div className="relative">
-              <span aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--label-secondary)]">{symbol}</span>
-              <input
-                ref={amountRef}
-                id="sub-amount-input"
-                type="text"
-                inputMode="decimal"
-                value={amountStr}
-                disabled={submitting}
-                placeholder="0.00"
-                aria-invalid={Boolean(fieldErrors.amount)}
-                onChange={(e) => {
-                  setAmountStr(e.target.value);
-                  setFieldErrors((p) => ({ ...p, amount: undefined }));
-                }}
-                className="w-full h-11 pl-8 pr-2 rounded-xl bg-[var(--bg-panel)] text-[16px] lg:text-[15px] text-[var(--label-primary)] tabular-nums transition-shadow"
-              />
+                  </GroupedCard>
+                );
+              })}
             </div>
-            {currency === 'USD' && !fieldErrors.amount && (
-              <p className="m-0 text-[12px] text-[var(--label-secondary)] tabular-nums">
-                {validAmount
-                  ? `≈ ${formatMoney(toCnyCents(Math.round(parsedAmount * 100), currency, usdCnyRate) / 100, { sign: 'none' })}`
-                  : `1 USD ≈ ¥${usdCnyRate.toFixed(4)}`}
-              </p>
-            )}
-            {fieldErrors.amount && (
-              <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">
-                {fieldErrors.amount}
-              </p>
-            )}
-          </div>
+          )}
+        </>
+      )}
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="sub-day-input"
-              className="block text-[13px] font-medium text-[var(--label-secondary)]"
-            >
-              每月扣款日
+      {/* Create / Edit Subscription Sheet */}
+      <SheetDialog
+        open={subSheetOpen}
+        onClose={() => setSubSheetOpen(false)}
+        title={editingSub ? '编辑订阅' : '添加订阅'}
+        busy={subBusy}
+        footer={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setSubSheetOpen(false)} disabled={subBusy}>
+              取消
+            </Button>
+            <Button variant="primary" loading={subBusy} onClick={() => void handleSaveSub()}>
+              {editingSub ? '保存' : '添加订阅'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="sub-name" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+              服务名称
             </label>
             <input
-              ref={dayRef}
-              id="sub-day-input"
+              id="sub-name"
               type="text"
-              inputMode="numeric"
-              value={billingDayStr}
-              disabled={submitting}
-              placeholder="1-31"
-              aria-invalid={Boolean(fieldErrors.billingDay)}
+              placeholder="如：iCloud+、Spotify"
+              value={subName}
+              aria-invalid={Boolean(subErrors.name)}
               onChange={(e) => {
-                setBillingDayStr(e.target.value);
-                setFieldErrors((p) => ({ ...p, billingDay: undefined }));
+                setSubName(e.target.value);
+                setSubErrors((p) => ({ ...p, name: '' }));
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] tabular-nums transition-shadow"
+              className="warm-input"
             />
-            {fieldErrors.billingDay && (
-              <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">
-                {fieldErrors.billingDay}
-              </p>
-            )}
+            {subErrors.name ? (
+              <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{subErrors.name}</p>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="sub-amount" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                每期金额
+              </label>
+              <input
+                id="sub-amount"
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                value={subAmount}
+                aria-invalid={Boolean(subErrors.amount)}
+                onChange={(e) => {
+                  if (/^\d*\.?\d{0,2}$/.test(e.target.value)) {
+                    setSubAmount(e.target.value);
+                    setSubErrors((p) => ({ ...p, amount: '' }));
+                  }
+                }}
+                className="warm-input num"
+              />
+              {subErrors.amount ? (
+                <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{subErrors.amount}</p>
+              ) : subPreviewCny !== null ? (
+                <p className="num text-[11px] text-[var(--ui-text-muted)]">
+                  ≈ ¥{subPreviewCny.toFixed(2)}（1 USD = ¥{exchangeRate.usd_cny.toFixed(4)}）
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">币种</span>
+              <CapsuleTabs
+                value={subCurrency}
+                onChange={setSubCurrency}
+                ariaLabel="订阅币种"
+                fullWidth
+                options={[
+                  { value: 'CNY', label: 'CNY ¥' },
+                  { value: 'USD', label: 'USD $' },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">扣款周期</span>
+            <CapsuleTabs
+              value={subCycle}
+              onChange={(next) => {
+                setSubCycle(next);
+                if (next === 'weekly' && (Number(subBillingDay) < 1 || Number(subBillingDay) > 7)) {
+                  setSubBillingDay('1');
+                }
+                if (next === 'quarterly' && Number(subBillingMonth) > 3) {
+                  setSubBillingMonth('1');
+                }
+              }}
+              ariaLabel="扣款周期"
+              fullWidth
+              options={CYCLE_OPTIONS}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            {subCycle === 'yearly' || subCycle === 'quarterly' ? (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="sub-month" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                  {subCycle === 'yearly' ? '扣款月份' : '季度内第几月'}
+                </label>
+                <select
+                  id="sub-month"
+                  value={subBillingMonth}
+                  onChange={(e) => setSubBillingMonth(e.target.value)}
+                  className="warm-input"
+                >
+                  {(subCycle === 'yearly'
+                    ? Array.from({ length: 12 }, (_, i) => i + 1)
+                    : [1, 2, 3]
+                  ).map((m) => (
+                    <option key={m} value={m}>
+                      {subCycle === 'yearly' ? `${m} 月` : `第 ${m} 个月`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="sub-day" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                {subCycle === 'weekly' ? '扣款星期' : '扣款日'}
+              </label>
+              {subCycle === 'weekly' ? (
+                <select
+                  id="sub-day"
+                  value={subBillingDay}
+                  onChange={(e) => setSubBillingDay(e.target.value)}
+                  className="warm-input"
+                >
+                  {WEEKDAY_OPTIONS.map((w) => (
+                    <option key={w.value} value={w.value}>
+                      {w.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="sub-day"
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={subBillingDay}
+                  onChange={(e) => setSubBillingDay(e.target.value)}
+                  className="warm-input num"
+                />
+              )}
+              {subErrors.billingDay ? (
+                <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{subErrors.billingDay}</p>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="sub-group" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                所属分组
+              </label>
+              <select
+                id="sub-group"
+                value={subGroupId}
+                onChange={(e) => setSubGroupId(e.target.value)}
+                className="warm-input"
+              >
+                <option value="">未分组</option>
+                {subscriptionGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Optional defaults for 1-click record to stream */}
+          <div className="rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-3">
+            <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-secondary)]">
+              默认入账归属（可选）
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 min-[600px]:grid-cols-3">
+              <select
+                aria-label="默认分类"
+                value={subCatId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSubCatId(id);
+                  const cat = expenseCategories.find((c) => String(c.id) === id);
+                  setSubTagId(cat?.tags[0] ? String(cat.tags[0].id) : '');
+                }}
+                className="warm-input"
+              >
+                <option value="">分类（不预设）</option>
+                {expenseCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="默认标签"
+                disabled={!subCatId}
+                value={subTagId}
+                onChange={(e) => setSubTagId(e.target.value)}
+                className="warm-input"
+              >
+                <option value="">细分标签</option>
+                {(expenseCategories.find((c) => String(c.id) === subCatId)?.tags ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="默认支付渠道"
+                value={subPmId}
+                onChange={(e) => setSubPmId(e.target.value)}
+                className="warm-input"
+              >
+                <option value="">渠道（不预设）</option>
+                {paymentMethods.map((pm) => (
+                  <option key={pm.id} value={pm.id}>
+                    {pm.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
+      </SheetDialog>
 
-        <div className="space-y-1.5">
-          <label
-            htmlFor="sub-group-select"
-            className="block text-[13px] font-medium text-[var(--label-secondary)]"
-          >
-            所属分组
-          </label>
-          <div className="relative">
+      {/* One-Click Record Subscription to Stream Sheet */}
+      <SheetDialog
+        open={Boolean(recordTarget)}
+        onClose={() => setRecordTarget(null)}
+        title="订阅入账到流水"
+        subtitle={
+          recordTarget
+            ? `${recordTarget.name} · ${formatMoney(recordTarget.amount_cents / 100, {
+                sign: 'none',
+                currency: recordTarget.currency,
+              })}${
+                recordTarget.currency === 'USD'
+                  ? `（约 ¥${(
+                      toCnyCents(recordTarget.amount_cents, 'USD', exchangeRate.usd_cny) / 100
+                    ).toFixed(2)}）`
+                  : ''
+              }`
+            : undefined
+        }
+        maxWidthClass="min-[840px]:max-w-[440px]"
+        busy={recBusy}
+        footer={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setRecordTarget(null)} disabled={recBusy}>
+              取消
+            </Button>
+            <Button variant="primary" loading={recBusy} onClick={() => void handleRecordToStream()}>
+              确认入账
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-3.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="rec-cat" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                支出分类
+              </label>
+              <select
+                id="rec-cat"
+                value={recCatId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setRecCatId(id);
+                  const cat = expenseCategories.find((c) => String(c.id) === id);
+                  setRecTagId(cat?.tags[0] ? String(cat.tags[0].id) : '');
+                }}
+                className="warm-input"
+              >
+                {expenseCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="rec-tag" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                细分标签
+              </label>
+              <select
+                id="rec-tag"
+                value={recTagId}
+                onChange={(e) => setRecTagId(e.target.value)}
+                className="warm-input"
+              >
+                {(expenseCategories.find((c) => String(c.id) === recCatId)?.tags ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="rec-pm" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+              支付渠道
+            </label>
             <select
-              id="sub-group-select"
-              value={groupId}
-              disabled={submitting}
-              onChange={(e) => setGroupId(e.target.value)}
-              className="w-full h-11 pl-3.5 pr-9 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] appearance-none transition-shadow"
+              id="rec-pm"
+              value={recPmId}
+              onChange={(e) => setRecPmId(e.target.value)}
+              className="warm-input"
             >
-              <option value="">未分组</option>
-              {groups.map((g) => (
-                <option key={g.id} value={String(g.id)}>
-                  {g.name}
+              {paymentMethods.map((pm) => (
+                <option key={pm.id} value={pm.id}>
+                  {pm.name}
                 </option>
               ))}
             </select>
-            <ChevronRightIcon
-              size={16}
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rotate-90 text-[var(--label-tertiary)]"
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="rec-desc" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+              账单备注
+            </label>
+            <input
+              id="rec-desc"
+              type="text"
+              value={recDesc}
+              onChange={(e) => setRecDesc(e.target.value)}
+              className="warm-input"
             />
           </div>
         </div>
+      </SheetDialog>
 
-        <div className="space-y-1.5">
-          <div className="text-[13px] font-medium text-[var(--label-secondary)]">状态</div>
-          <SegmentedControl
-            items={[
-              { key: 'active', label: '使用中' },
-              { key: 'paused', label: '已暂停' },
-            ]}
-            value={status}
-            onChange={(k) => setStatus(k as 'active' | 'paused')}
-            disabled={submitting}
-            className="w-full"
-            ariaLabel="订阅状态"
-          />
-        </div>
-
-        {submitError && (
-          <p
-            role="alert"
-            className="m-0 rounded-xl px-3.5 py-2.5 bg-[var(--tone-expense-soft)] text-[13px] font-medium text-[var(--tone-expense)]"
-          >
-            {submitError}
-          </p>
-        )}
-      </form>
-    </SheetDialog>
-  );
-};
-
-interface GroupFormSheetProps {
-  state: NonNullable<GroupDialogState>;
-  existingGroups: SubscriptionGroup[];
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-  showToast: (type: 'success' | 'error' | 'info', msg: string) => void;
-}
-
-const GroupFormSheet: FC<GroupFormSheetProps> = ({
-  state,
-  existingGroups,
-  onClose,
-  onSaved,
-  showToast,
-}) => {
-  const isRename = state.mode === 'rename';
-  const [name, setName] = useState(isRename ? state.group.name : '');
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setError('请输入分组名称');
-      inputRef.current?.focus();
-      return;
-    }
-    const duplicate = existingGroups.some(
-      (g) => g.name === trimmed && (!isRename || g.id !== state.group.id)
-    );
-    if (duplicate) {
-      setError('分组名称已存在');
-      inputRef.current?.focus();
-      return;
-    }
-
-    setSubmitting(true);
-    setError(null);
-    try {
-      if (isRename) {
-        await api.updateSubscriptionGroup(state.group.id, trimmed, state.group.sort_order);
-        showToast('success', '分组已重命名');
-      } else {
-        const nextOrder =
-          existingGroups.reduce((max, g) => Math.max(max, g.sort_order), 0) + 1;
-        await api.createSubscriptionGroup(trimmed, nextOrder);
-        showToast('success', '分组已创建');
-      }
-      await onSaved();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <SheetDialog
-      open
-      onClose={onClose}
-      title={isRename ? '重命名分组' : '新建分组'}
-      locked={submitting}
-      footer={
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            variant="secondary"
-            size="lg"
-            disabled={submitting}
-            onClick={onClose}
-            className="min-w-[100px]"
-          >
-            取消
-          </Button>
-          <Button
-            type="submit"
-            form="sub-group-form"
-            variant="primary"
-            size="lg"
-            loading={submitting}
-            className="flex-1 min-w-0"
-          >
-            保存
-          </Button>
-        </div>
-      }
-    >
-      <form
-        id="sub-group-form"
-        onSubmit={(e) => void handleSubmit(e)}
-        className="px-5 py-4 space-y-3"
-        noValidate
+      {/* Group Create / Rename Sheet */}
+      <SheetDialog
+        open={groupSheetOpen}
+        onClose={() => setGroupSheetOpen(false)}
+        title={editingGroup ? '重命名分组' : '新建分组'}
+        maxWidthClass="min-[840px]:max-w-[400px]"
+        busy={groupBusy}
+        footer={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setGroupSheetOpen(false)} disabled={groupBusy}>
+              取消
+            </Button>
+            <Button variant="primary" loading={groupBusy} onClick={() => void handleSaveGroup()}>
+              保存
+            </Button>
+          </div>
+        }
       >
-        <div className="space-y-1.5">
-          <label
-            htmlFor="sub-group-name-input"
-            className="block text-[13px] font-medium text-[var(--label-secondary)]"
-          >
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="group-name" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
             分组名称
           </label>
           <input
-            ref={inputRef}
-            id="sub-group-name-input"
+            id="group-name"
             type="text"
-            value={name}
-            disabled={submitting}
-            placeholder="例如 云服务、影音会员"
-            aria-invalid={Boolean(error)}
+            placeholder="如：云服务、影音娱乐"
+            value={groupName}
+            aria-invalid={Boolean(groupError)}
             onChange={(e) => {
-              setName(e.target.value);
-              setError(null);
+              setGroupName(e.target.value);
+              setGroupError('');
             }}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-panel)] text-[15px] text-[var(--label-primary)] transition-shadow"
+            className="warm-input"
           />
-          {error && (
-            <p role="alert" className="m-0 text-[12.5px] text-[var(--tone-expense)]">
-              {error}
-            </p>
-          )}
+          {groupError ? (
+            <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{groupError}</p>
+          ) : null}
         </div>
-      </form>
-    </SheetDialog>
+      </SheetDialog>
+
+      {/* Delete Subscription Confirm */}
+      <ConfirmDialog
+        open={Boolean(deleteSubTarget)}
+        title="删除订阅"
+        message={deleteSubTarget ? `确定删除「${deleteSubTarget.name}」？不影响历史流水。` : ''}
+        confirmLabel="删除"
+        destructive
+        busy={deleting}
+        onCancel={() => setDeleteSubTarget(null)}
+        onConfirm={async () => {
+          if (!deleteSubTarget) return;
+          setDeleting(true);
+          try {
+            await api.deleteSubscription(deleteSubTarget.id);
+            setDeleteSubTarget(null);
+            showToast('success', '已删除订阅');
+            await onSubscriptionsMutated();
+          } catch (err) {
+            showToast('error', err instanceof Error ? err.message : '删除失败');
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
+
+      {/* Delete Group Confirm */}
+      <ConfirmDialog
+        open={Boolean(deleteGroupTarget)}
+        title="删除分组"
+        message={
+          deleteGroupTarget
+            ? subscriptions.some((s) => s.group_id === deleteGroupTarget.id)
+              ? `删除「${deleteGroupTarget.name}」后，组内订阅将移入「未分组」。`
+              : `确定删除空分组「${deleteGroupTarget.name}」？`
+            : ''
+        }
+        confirmLabel="删除分组"
+        destructive
+        busy={deleting}
+        onCancel={() => setDeleteGroupTarget(null)}
+        onConfirm={async () => {
+          if (!deleteGroupTarget) return;
+          setDeleting(true);
+          try {
+            await api.deleteSubscriptionGroup(deleteGroupTarget.id);
+            setDeleteGroupTarget(null);
+            showToast('success', '已删除分组');
+            await onSubscriptionsMutated();
+          } catch (err) {
+            showToast('error', err instanceof Error ? err.message : '删除分组失败');
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
+    </div>
   );
 };

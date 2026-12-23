@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FC, FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { FC } from 'react';
+import { z } from 'zod';
 import { api } from '../lib/api';
-import type { Category, PaymentMethod } from '../lib/api';
+import type { TransactionTemplate } from '../lib/api';
 import { fromLocalInputValue, toLocalInputValue } from '../lib/format';
 import {
   categoryHasTags,
@@ -17,94 +18,51 @@ import type { RecordType } from '../pages/recordRules';
 import { useLedger } from '../state/LedgerContext';
 import { useAppShell } from './AppShell';
 import type { RecordDraft } from './AppShell';
-import {
-  Button,
-  PickerSheet,
-  SegmentedControl,
-  SheetDialog,
-} from './primitives';
-import type { PickerOption } from './primitives';
-import {
-  AlertTriangleIcon,
-  CalendarIcon,
-  ChevronRightIcon,
-  CloseIcon,
-  PlusIcon,
-} from './Icons';
+import { BookmarkIcon, ChevronRightIcon, CloseIcon, PlusIcon } from './Icons';
+import { Button, CapsuleTabs, PickerSheet, SheetDialog } from './primitives';
 
-type PickerTarget = 'category' | 'tag' | 'targetChannel' | 'sourceChannel' | null;
-
-const TYPE_ITEMS = [
-  { key: 'expense' as const, label: '支出' },
-  { key: 'income' as const, label: '收入' },
-  { key: 'transfer' as const, label: '转账' },
-  { key: 'repayment' as const, label: '还款' },
+const RECORD_TYPE_OPTIONS: Array<{ value: RecordType; label: string }> = [
+  { value: 'expense', label: '支出' },
+  { value: 'income', label: '收入' },
+  { value: 'transfer', label: '转账' },
+  { value: 'repayment', label: '还款' },
 ];
 
-const EXTERNAL_SOURCE_VALUE = 0;
+const amountSchema = z
+  .string()
+  .refine((v) => parsePositiveAmount(v) !== null, { message: '请输入大于 0 的金额' });
 
-function filterCategoriesByType(type: RecordType, categories: Category[]): Category[] {
-  if (type === 'income') {
-    return categories.filter((c) => c.type === 'income');
-  }
-  if (type === 'expense') {
-    return categories.filter((c) => c.type === 'expense');
-  }
-  return [];
-}
+const feeSchema = z
+  .string()
+  .refine((v) => parseFee(v) !== null, { message: '手续费不能为负数' });
 
-function defaultCategoryFor(type: RecordType, categories: Category[]): Category | null {
-  const pool = filterCategoriesByType(type, categories);
-  return pool[0] ?? null;
-}
-
-function defaultChannelSelection(type: RecordType, channels: PaymentMethod[]): {
-  targetId: number | null;
-  sourceId: number | null;
-} {
-  const targets = targetChannels(type, channels);
-  if (type === 'transfer') {
-    const first = targets[0]?.id ?? null;
-    const second = targets[1]?.id ?? null;
-    return { sourceId: first, targetId: second };
-  }
-  if (type === 'repayment') {
-    const liability = targets[0]?.id ?? null;
-    const asset = sourceChannels('repayment', channels)[0]?.id ?? null;
-    return { targetId: liability, sourceId: asset };
-  }
-  return { targetId: targets[0]?.id ?? null, sourceId: null };
-}
-
-function tokenForRecordType(type: RecordType): string {
-  switch (type) {
-    case 'income':
-      return '--tone-income';
-    case 'transfer':
-      return '--tone-transfer';
-    case 'repayment':
-      return '--tone-repay';
-    default:
-      return '--tone-expense';
-  }
+function nowLocalInput(): string {
+  return toLocalInputValue(new Date().toISOString());
 }
 
 export const RecordSheet: FC = () => {
-  const ledger = useLedger();
-  const shell = useAppShell();
   const {
-    recordSheetOpen: open,
+    categories,
+    paymentMethods,
+    templates,
+    onTransactionMutated,
+    onTemplatesMutated,
+    showToast,
+  } = useLedger();
+  const {
+    recordSheetOpen,
     editingTransaction,
     recordDraft,
     closeRecordSheet,
     clearRecordDraft,
     navigateToSettings,
-  } = shell;
-  const { categories, paymentMethods } = ledger;
+  } = useAppShell();
 
-  const [recordType, setRecordType] = useState<RecordType>('expense');
-  const [amountStr, setAmountStr] = useState('');
-  const [feeStr, setFeeStr] = useState('');
+  const isEdit = Boolean(editingTransaction);
+
+  const [type, setType] = useState<RecordType>('expense');
+  const [amount, setAmount] = useState('');
+  const [fee, setFee] = useState('');
   const [feeExpanded, setFeeExpanded] = useState(false);
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState<number | null>(null);
@@ -112,127 +70,32 @@ export const RecordSheet: FC = () => {
   const [paymentMethodId, setPaymentMethodId] = useState<number | null>(null);
   const [sourcePaymentMethodId, setSourcePaymentMethodId] = useState<number | null>(null);
   const [transactedAt, setTransactedAt] = useState('');
-  const [activePicker, setActivePicker] = useState<PickerTarget>(null);
-  const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const submittingRef = useRef(false);
-  const wasOpenRef = useRef(false);
-  const amountInputRef = useRef<HTMLInputElement>(null);
+  // Save-as-template inline state
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templatePromptOpen, setTemplatePromptOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
 
-  // Initialize form strictly on closed -> open transition to avoid clobbering IME input on background config refreshes.
-  useEffect(() => {
-    const justOpened = open && !wasOpenRef.current;
-    wasOpenRef.current = open;
-    if (!justOpened) return;
+  // Pickers
+  const [picker, setPicker] = useState<'category' | 'tag' | 'target' | 'source' | null>(null);
 
-    setError(null);
-    setActivePicker(null);
-    submittingRef.current = false;
-    setSubmitting(false);
+  const submitLockRef = useRef(false);
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const amountId = useId();
+  const descId = useId();
+  const feeId = useId();
+  const timeId = useId();
 
-    if (editingTransaction) {
-      const txType = (editingTransaction.type || 'expense') as RecordType;
-      setRecordType(txType);
-      setAmountStr(String(Math.abs(editingTransaction.amount)));
-      const feeVal = editingTransaction.fee ?? 0;
-      setFeeStr(feeVal > 0 ? String(feeVal) : '');
-      setFeeExpanded(txType === 'transfer' && feeVal > 0);
-      setDescription(editingTransaction.description ?? '');
-      setCategoryId(editingTransaction.category_id || null);
-      setTagId(editingTransaction.tag_id || null);
-      setPaymentMethodId(editingTransaction.payment_method_id || null);
-      setSourcePaymentMethodId(editingTransaction.source_payment_method_id ?? null);
-      setTransactedAt(
-        editingTransaction.transacted_at
-          ? toLocalInputValue(editingTransaction.transacted_at)
-          : toLocalInputValue(new Date().toISOString())
-      );
-    } else if (recordDraft) {
-      const draftType = recordDraft.type;
-      setRecordType(draftType);
-      setAmountStr(recordDraft.amount);
-      setFeeStr(recordDraft.fee);
-      setFeeExpanded(Boolean(recordDraft.feeExpanded || recordDraft.fee));
-      setDescription(recordDraft.description);
-
-      // Reconcile category & tag against latest config (user may have just created a tag in Settings)
-      if (draftType === 'expense' || draftType === 'income') {
-        const pool = filterCategoriesByType(draftType, categories);
-        const matchedCat =
-          pool.find((c) => c.id === recordDraft.categoryId) ?? pool[0] ?? null;
-        setCategoryId(matchedCat?.id ?? null);
-        const matchedTag =
-          matchedCat?.tags.find((t) => t.id === recordDraft.tagId) ??
-          matchedCat?.tags[0] ??
-          null;
-        setTagId(matchedTag?.id ?? null);
-      } else {
-        setCategoryId(null);
-        setTagId(null);
-      }
-
-      // Reconcile channels against latest config (user may have just added a liability/asset channel)
-      const targets = targetChannels(draftType, paymentMethods);
-      const defaults = defaultChannelSelection(draftType, paymentMethods);
-      const nextTarget =
-        targets.find((c) => c.id === recordDraft.paymentMethodId)?.id ?? defaults.targetId;
-      let nextSource: number | null = null;
-      if (draftType === 'transfer') {
-        const sources = sourceChannels('transfer', paymentMethods, nextTarget);
-        nextSource =
-          sources.find((c) => c.id === recordDraft.sourcePaymentMethodId)?.id ??
-          sources[0]?.id ??
-          null;
-      } else if (draftType === 'repayment') {
-        const assets = sourceChannels('repayment', paymentMethods);
-        if (recordDraft.sourcePaymentMethodId === null) {
-          nextSource = null;
-        } else {
-          nextSource =
-            assets.find((c) => c.id === recordDraft.sourcePaymentMethodId)?.id ??
-            assets[0]?.id ??
-            null;
-        }
-      }
-      setPaymentMethodId(nextTarget);
-      setSourcePaymentMethodId(nextSource);
-      setTransactedAt(recordDraft.transactedAt || toLocalInputValue(new Date().toISOString()));
-    } else {
-      const initialType: RecordType = 'expense';
-      const defaultCat = defaultCategoryFor(initialType, categories);
-      const defaults = defaultChannelSelection(initialType, paymentMethods);
-      setRecordType(initialType);
-      setAmountStr('');
-      setFeeStr('');
-      setFeeExpanded(false);
-      setDescription('');
-      setCategoryId(defaultCat?.id ?? null);
-      setTagId(defaultCat?.tags[0]?.id ?? null);
-      setPaymentMethodId(defaults.targetId);
-      setSourcePaymentMethodId(defaults.sourceId);
-      setTransactedAt(toLocalInputValue(new Date().toISOString()));
-    }
-
-    if (editingTransaction || window.matchMedia?.('(pointer: coarse)').matches) {
-      return;
-    }
-
-    // Focus amount input after SheetDialog mounts on desktop create mode
-    const raf = requestAnimationFrame(() => {
-      amountInputRef.current?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [open, editingTransaction, recordDraft, categories, paymentMethods]);
-
-  const visibleCategories = useMemo(
-    () => filterCategoriesByType(recordType, categories),
-    [recordType, categories]
+  const availableCategories = useMemo(
+    () => categories.filter((c) => c.type === type),
+    [categories, type]
   );
 
   const selectedCategory = useMemo(
-    () => visibleCategories.find((c) => c.id === categoryId) ?? null,
-    [visibleCategories, categoryId]
+    () => availableCategories.find((c) => c.id === categoryId) ?? null,
+    [availableCategories, categoryId]
   );
 
   const selectedTag = useMemo(
@@ -240,745 +103,771 @@ export const RecordSheet: FC = () => {
     [selectedCategory, tagId]
   );
 
-  const availableTargetChannels = useMemo(
-    () => targetChannels(recordType, paymentMethods),
-    [recordType, paymentMethods]
+  const targets = useMemo(
+    () => targetChannels(type, paymentMethods),
+    [type, paymentMethods]
   );
 
-  const availableSourceChannels = useMemo(
-    () =>
-      sourceChannels(
-        recordType,
-        paymentMethods,
-        recordType === 'transfer' ? undefined : null
-      ),
-    [recordType, paymentMethods]
+  const sources = useMemo(
+    () => sourceChannels(type, paymentMethods, paymentMethodId),
+    [type, paymentMethods, paymentMethodId]
   );
 
-  const selectedTargetChannel = useMemo(
-    () => paymentMethods.find((c) => c.id === paymentMethodId) ?? null,
-    [paymentMethods, paymentMethodId]
+  const selectedTarget = useMemo(
+    () => targets.find((p) => p.id === paymentMethodId) ?? null,
+    [targets, paymentMethodId]
   );
 
-  const selectedSourceChannel = useMemo(
-    () => paymentMethods.find((c) => c.id === sourcePaymentMethodId) ?? null,
-    [paymentMethods, sourcePaymentMethodId]
+  const selectedSource = useMemo(
+    () => sources.find((p) => p.id === sourcePaymentMethodId) ?? null,
+    [sources, sourcePaymentMethodId]
   );
 
-  const isExpenseOrIncome = recordType === 'expense' || recordType === 'income';
-  const missingCategory = isExpenseOrIncome && visibleCategories.length === 0;
-  const missingTags =
-    isExpenseOrIncome && Boolean(selectedCategory) && !categoryHasTags(selectedCategory);
-  const missingTransferChannels =
-    recordType === 'transfer' && !transferReady(paymentMethods);
-  const missingLiabilityChannel =
-    recordType === 'repayment' && !repaymentReady(paymentMethods);
-  const missingBasicChannel =
-    isExpenseOrIncome && availableTargetChannels.length === 0;
+  // Single open transition initialization (never resets on background config refresh)
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    const justOpened = recordSheetOpen && !wasOpenRef.current;
+    wasOpenRef.current = recordSheetOpen;
+    if (!justOpened) return;
 
-  const isBlocked =
-    missingCategory ||
-    missingTags ||
-    missingTransferChannels ||
-    missingLiabilityChannel ||
-    missingBasicChannel;
+    setErrors({});
+    setPicker(null);
+    setTemplatePromptOpen(false);
+    setTemplateName('');
 
-  const buildCurrentDraft = (): RecordDraft => ({
-    type: recordType,
-    amount: amountStr,
-    fee: feeStr,
-    feeExpanded,
-    description,
+    if (editingTransaction) {
+      const txType = editingTransaction.type;
+      setType(txType);
+      setAmount(Math.abs(editingTransaction.amount).toFixed(2));
+      const txFee = editingTransaction.fee ?? 0;
+      setFee(txFee > 0 ? txFee.toFixed(2) : '');
+      setFeeExpanded(txFee > 0);
+      setDescription(editingTransaction.description);
+      setCategoryId(editingTransaction.category_id);
+      setTagId(editingTransaction.tag_id);
+      setPaymentMethodId(editingTransaction.payment_method_id);
+      setSourcePaymentMethodId(editingTransaction.source_payment_method_id ?? null);
+      setTransactedAt(toLocalInputValue(editingTransaction.transacted_at));
+      return;
+    }
+
+    if (recordDraft) {
+      setType(recordDraft.type);
+      setAmount(recordDraft.amount);
+      setFee(recordDraft.fee);
+      setFeeExpanded(Boolean(recordDraft.feeExpanded || recordDraft.fee));
+      setDescription(recordDraft.description);
+      setCategoryId(recordDraft.categoryId);
+      setTagId(recordDraft.tagId);
+      setPaymentMethodId(recordDraft.paymentMethodId);
+      setSourcePaymentMethodId(recordDraft.sourcePaymentMethodId);
+      setTransactedAt(recordDraft.transactedAt || nowLocalInput());
+      return;
+    }
+
+    const defaultType: RecordType = 'expense';
+    const defaultCats = categories.filter((c) => c.type === defaultType);
+    const firstCat = defaultCats.find((c) => c.tags.length > 0) ?? defaultCats[0] ?? null;
+    const defaultTargets = targetChannels(defaultType, paymentMethods);
+
+    setType(defaultType);
+    setAmount('');
+    setFee('');
+    setFeeExpanded(false);
+    setDescription('');
+    setCategoryId(firstCat?.id ?? null);
+    setTagId(firstCat?.tags[0]?.id ?? null);
+    setPaymentMethodId(defaultTargets[0]?.id ?? null);
+    setSourcePaymentMethodId(null);
+    setTransactedAt(nowLocalInput());
+
+    // Focus amount input on desktop new record only if user has not already focused another input
+    if (typeof window !== 'undefined' && window.innerWidth >= 840) {
+      const raf = window.requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement
+        ) {
+          return;
+        }
+        amountInputRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [recordSheetOpen, editingTransaction, recordDraft, categories, paymentMethods]);
+
+  // Incremental fallback if config arrives after sheet opens
+  useEffect(() => {
+    if (!recordSheetOpen || editingTransaction) return;
+    if ((type === 'expense' || type === 'income') && !categoryId && availableCategories.length > 0) {
+      const cat = availableCategories.find((c) => c.tags.length > 0) ?? availableCategories[0];
+      setCategoryId(cat.id);
+      setTagId(cat.tags[0]?.id ?? null);
+    }
+    if (!paymentMethodId && targets.length > 0) {
+      setPaymentMethodId(targets[0].id);
+    }
+    if (type === 'transfer' && !sourcePaymentMethodId && sources.length > 0) {
+      setSourcePaymentMethodId(sources[0].id);
+    }
+  }, [
+    recordSheetOpen,
+    editingTransaction,
+    type,
     categoryId,
-    tagId,
     paymentMethodId,
     sourcePaymentMethodId,
-    transactedAt,
-  });
+    availableCategories,
+    targets,
+    sources,
+  ]);
 
-  const handleSwitchType = (nextType: RecordType) => {
-    if (editingTransaction || nextType === recordType) return;
-    setRecordType(nextType);
-    setError(null);
-    setActivePicker(null);
+  const handleTypeChange = (nextType: RecordType) => {
+    if (isEdit) return;
+    setType(nextType);
+    setErrors({});
+
+    const nextTargets = targetChannels(nextType, paymentMethods);
+    const keepTarget = nextTargets.some((c) => c.id === paymentMethodId);
+    const resolvedTarget = keepTarget ? paymentMethodId : nextTargets[0]?.id ?? null;
+    setPaymentMethodId(resolvedTarget);
+
+    if (nextType === 'transfer') {
+      const nextSources = sourceChannels('transfer', paymentMethods, resolvedTarget);
+      setSourcePaymentMethodId(nextSources[0]?.id ?? null);
+    } else if (nextType === 'repayment') {
+      const nextSources = sourceChannels('repayment', paymentMethods, resolvedTarget);
+      setSourcePaymentMethodId(nextSources[0]?.id ?? null);
+    } else {
+      setSourcePaymentMethodId(null);
+      setFee('');
+      setFeeExpanded(false);
+    }
 
     if (nextType === 'expense' || nextType === 'income') {
-      const nextCat = defaultCategoryFor(nextType, categories);
-      setCategoryId(nextCat?.id ?? null);
-      setTagId(nextCat?.tags[0]?.id ?? null);
+      const cats = categories.filter((c) => c.type === nextType);
+      const firstCat = cats.find((c) => c.tags.length > 0) ?? cats[0] ?? null;
+      setCategoryId(firstCat?.id ?? null);
+      setTagId(firstCat?.tags[0]?.id ?? null);
     } else {
       setCategoryId(null);
       setTagId(null);
     }
-
-    if (nextType !== 'transfer') {
-      setFeeExpanded(false);
-      setFeeStr('');
-    }
-
-    const defaults = defaultChannelSelection(nextType, paymentMethods);
-    setPaymentMethodId(defaults.targetId);
-    setSourcePaymentMethodId(defaults.sourceId);
   };
 
-  const handleAmountChange = (val: string) => {
-    setError(null);
-    if (!editingTransaction) {
-      if (val.startsWith('+')) {
-        handleSwitchType('income');
-        val = val.slice(1);
-      } else if (val.startsWith('-')) {
-        handleSwitchType('expense');
-        val = val.slice(1);
-      }
-    }
-    if (/^\d*\.?\d*$/.test(val)) {
-      setAmountStr(val);
-    }
-  };
+  const applyTemplate = (tpl: TransactionTemplate) => {
+    setErrors({});
+    setType(tpl.type);
+    setAmount(tpl.amount > 0 ? tpl.amount.toFixed(2) : '');
+    const tplFee = tpl.fee ?? 0;
+    setFee(tplFee > 0 ? tplFee.toFixed(2) : '');
+    setFeeExpanded(tplFee > 0);
+    setDescription(tpl.description || tpl.name);
 
-  const handleFeeChange = (val: string) => {
-    setError(null);
-    if (/^\d*\.?\d*$/.test(val)) {
-      setFeeStr(val);
-    }
-  };
+    const nextTargets = targetChannels(tpl.type, paymentMethods);
+    const validTarget =
+      tpl.payment_method_id && nextTargets.some((c) => c.id === tpl.payment_method_id)
+        ? tpl.payment_method_id
+        : nextTargets[0]?.id ?? null;
+    setPaymentMethodId(validTarget);
 
-  const handleSelectCategory = (nextCatId: number) => {
-    setCategoryId(nextCatId);
-    const cat = visibleCategories.find((c) => c.id === nextCatId);
-    setTagId(cat?.tags[0]?.id ?? null);
-    setError(null);
-  };
-
-  const handleSelectSourceChannel = (nextId: number) => {
-    setError(null);
-    if (recordType === 'repayment' && nextId === EXTERNAL_SOURCE_VALUE) {
-      setSourcePaymentMethodId(null);
-      return;
-    }
-    setSourcePaymentMethodId(nextId);
-    if (recordType === 'transfer' && nextId === paymentMethodId) {
-      const alt = availableTargetChannels.find((c) => c.id !== nextId);
-      setPaymentMethodId(alt?.id ?? null);
-    }
-  };
-
-  const handleSelectTargetChannel = (nextId: number) => {
-    setError(null);
-    setPaymentMethodId(nextId);
-    if (recordType === 'transfer' && nextId === sourcePaymentMethodId) {
-      const alt = availableSourceChannels.find((c) => c.id !== nextId);
-      setSourcePaymentMethodId(alt?.id ?? null);
-    }
-  };
-
-  const openPicker = (target: Exclude<PickerTarget, null>) => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) {
-      active.blur();
-    }
-    setActivePicker(target);
-  };
-
-  const handleJumpToSettings = (section: 'categories' | 'channels') => {
-    navigateToSettings(section, { preserveDraft: buildCurrentDraft() });
-  };
-
-  const handleSubmit = async (e?: FormEvent) => {
-    e?.preventDefault();
-    if (submittingRef.current || isBlocked) return;
-
-    const parsedAmount = parsePositiveAmount(amountStr);
-    if (parsedAmount === null) {
-      setError('请输入大于 0 的有效金额');
-      amountInputRef.current?.focus();
-      return;
-    }
-
-    let finalFee: number | undefined = undefined;
-    if (recordType === 'transfer') {
-      if (feeExpanded && feeStr.trim()) {
-        const parsedFee = parseFee(feeStr);
-        if (parsedFee === null) {
-          setError('请输入非负的有效手续费');
-          return;
-        }
-        finalFee = parsedFee;
-      } else {
-        finalFee = 0;
-      }
-
-      if (!sourcePaymentMethodId || !paymentMethodId) {
-        setError('请选择转出与转入资产账户');
-        return;
-      }
-      if (sourcePaymentMethodId === paymentMethodId) {
-        setError('转出账户与转入账户不能相同');
-        return;
-      }
-    } else if (recordType === 'repayment') {
-      if (!paymentMethodId) {
-        setError('请选择还入负债账户');
-        return;
-      }
+    if (tpl.type === 'transfer' || tpl.type === 'repayment') {
+      const nextSources = sourceChannels(tpl.type, paymentMethods, validTarget);
+      const validSource =
+        tpl.source_payment_method_id &&
+        nextSources.some((c) => c.id === tpl.source_payment_method_id)
+          ? tpl.source_payment_method_id
+          : nextSources[0]?.id ?? null;
+      setSourcePaymentMethodId(validSource);
+      setCategoryId(null);
+      setTagId(null);
     } else {
-      if (!selectedCategory) {
-        setError('请选择分类');
-        return;
+      setSourcePaymentMethodId(null);
+      const cats = categories.filter((c) => c.type === tpl.type);
+      const matchedCat =
+        (tpl.category_id && cats.find((c) => c.id === tpl.category_id)) ||
+        cats.find((c) => c.tags.length > 0) ||
+        cats[0] ||
+        null;
+      setCategoryId(matchedCat?.id ?? null);
+      const matchedTag =
+        (matchedCat && tpl.tag_id && matchedCat.tags.find((t) => t.id === tpl.tag_id)) ||
+        matchedCat?.tags[0] ||
+        null;
+      setTagId(matchedTag?.id ?? null);
+    }
+  };
+
+  const currentDraft = useCallback(
+    (): RecordDraft => ({
+      type,
+      amount,
+      fee,
+      feeExpanded,
+      description,
+      categoryId,
+      tagId,
+      paymentMethodId,
+      sourcePaymentMethodId,
+      transactedAt,
+    }),
+    [type, amount, fee, feeExpanded, description, categoryId, tagId, paymentMethodId, sourcePaymentMethodId, transactedAt]
+  );
+
+  const openPickerSafe = (target: 'category' | 'tag' | 'target' | 'source') => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setPicker(target);
+  };
+
+  const canTransfer = transferReady(paymentMethods);
+  const canRepay = repaymentReady(paymentMethods);
+  const missingTagBlock =
+    (type === 'expense' || type === 'income') &&
+    selectedCategory !== null &&
+    !categoryHasTags(selectedCategory);
+
+  const handleSaveAsTemplate = async () => {
+    const name = templateName.trim() || description.trim() || selectedTag?.name || selectedCategory?.name || '';
+    if (!name) {
+      showToast('error', '请先输入模板名称');
+      return;
+    }
+    setSavingTemplate(true);
+    try {
+      await api.createTemplate({
+        name,
+        type,
+        amount: parsePositiveAmount(amount) ?? 0,
+        fee: type === 'transfer' ? parseFee(fee) ?? 0 : 0,
+        description: description.trim() || name,
+        payment_method_id: paymentMethodId,
+        source_payment_method_id: sourcePaymentMethodId,
+        category_id: type === 'expense' || type === 'income' ? categoryId : null,
+        tag_id: type === 'expense' || type === 'income' ? tagId : null,
+        sort_order: templates.length + 1,
+      });
+      await onTemplatesMutated();
+      setTemplatePromptOpen(false);
+      setTemplateName('');
+      showToast('success', `已存为模板「${name}」`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '保存模板失败');
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (submitLockRef.current) return;
+    const nextErrors: Record<string, string> = {};
+
+    const amtCheck = amountSchema.safeParse(amount);
+    if (!amtCheck.success) {
+      nextErrors.amount = amtCheck.error.issues[0]?.message ?? '请输入有效金额';
+    }
+    if (type === 'transfer') {
+      const feeCheck = feeSchema.safeParse(fee);
+      if (!feeCheck.success) {
+        nextErrors.fee = feeCheck.error.issues[0]?.message ?? '手续费无效';
       }
-      if (!categoryHasTags(selectedCategory) || !selectedTag) {
-        setError('当前分类暂无标签，请先前往设置添加标签');
-        return;
+      if (!sourcePaymentMethodId) nextErrors.source = '请选择转出账户';
+      if (!paymentMethodId) nextErrors.target = '请选择转入账户';
+      if (sourcePaymentMethodId && paymentMethodId && sourcePaymentMethodId === paymentMethodId) {
+        nextErrors.target = '转出与转入账户不能相同';
       }
-      if (!paymentMethodId) {
-        setError(recordType === 'income' ? '请选择存入账户' : '请选择支付账户');
-        return;
-      }
+    } else if (type === 'repayment') {
+      if (!paymentMethodId) nextErrors.target = '请选择还款负债账户';
+    } else {
+      if (!categoryId) nextErrors.category = '请选择分类';
+      if (!tagId) nextErrors.tag = '请选择细分标签';
+      if (!paymentMethodId) nextErrors.target = '请选择支付渠道';
     }
 
-    let finalCategoryId = categoryId ?? 0;
-    let finalTagId = tagId ?? 0;
-    if (recordType === 'transfer') {
-      const sysCat = categories.find((c) => c.name === '账户转账');
-      finalCategoryId = sysCat?.id ?? 0;
-      finalTagId = sysCat?.tags[0]?.id ?? 0;
-    } else if (recordType === 'repayment') {
-      const sysCat = categories.find((c) => c.name === '债务偿还');
-      finalCategoryId = sysCat?.id ?? 0;
-      finalTagId = sysCat?.tags[0]?.id ?? 0;
-    }
-
-    const finalTransactedAt = transactedAt ? fromLocalInputValue(transactedAt) : '';
-    if (transactedAt && !finalTransactedAt) {
-      setError('请输入有效的记账时间');
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      if (nextErrors.amount) amountInputRef.current?.focus();
       return;
     }
 
-    const finalDescription = resolveRecordDescription({
-      type: recordType,
+    const parsedAmount = parsePositiveAmount(amount)!;
+    const parsedFee = type === 'transfer' ? parseFee(fee) ?? 0 : 0;
+    const resolvedDesc = resolveRecordDescription({
+      type,
       rawDescription: description,
       categoryName: selectedCategory?.name,
       tagName: selectedTag?.name,
     });
+    const isoTime = transactedAt ? fromLocalInputValue(transactedAt) : new Date().toISOString();
 
-    const payload = {
-      type: recordType,
-      amount: recordType === 'expense' ? -parsedAmount : parsedAmount,
-      fee: finalFee,
-      description: finalDescription,
-      payment_method_id: paymentMethodId!,
-      source_payment_method_id:
-        recordType === 'transfer'
-          ? sourcePaymentMethodId!
-          : recordType === 'repayment' && sourcePaymentMethodId
-            ? sourcePaymentMethodId
-            : undefined,
-      category_id: finalCategoryId,
-      tag_id: finalTagId,
-      transacted_at: finalTransactedAt || new Date().toISOString(),
-    };
-
-    submittingRef.current = true;
+    submitLockRef.current = true;
     setSubmitting(true);
-    setError(null);
-
     try {
+      const payload = {
+        type,
+        amount: parsedAmount,
+        fee: parsedFee,
+        description: resolvedDesc,
+        payment_method_id: paymentMethodId!,
+        source_payment_method_id:
+          type === 'transfer' || type === 'repayment'
+            ? sourcePaymentMethodId ?? undefined
+            : undefined,
+        category_id: type === 'expense' || type === 'income' ? categoryId! : 0,
+        tag_id: type === 'expense' || type === 'income' ? tagId! : 0,
+        transacted_at: isoTime || undefined,
+      };
+
       if (editingTransaction) {
         await api.updateTransaction(editingTransaction.id, payload);
-        ledger.showToast('success', '账单已更新');
+        showToast('success', '账单已更新');
       } else {
         await api.createTransaction(payload);
-        ledger.showToast('success', '已记录');
+        showToast('success', '已记录');
       }
       clearRecordDraft();
       closeRecordSheet();
-      void ledger.onTransactionMutated();
+      await onTransactionMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败，请检查网络后重试');
+      showToast('error', err instanceof Error ? err.message : '保存失败');
     } finally {
-      submittingRef.current = false;
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const categoryOptions: PickerOption<number>[] = useMemo(
-    () =>
-      visibleCategories.map((cat) => ({
-        value: cat.id,
-        label: cat.name,
-        subtitle:
-          cat.tags.length > 0
-            ? cat.tags
-                .slice(0, 4)
-                .map((t) => t.name)
-                .join(' · ') + (cat.tags.length > 4 ? ` 等 ${cat.tags.length} 项` : '')
-            : '暂无标签',
-      })),
-    [visibleCategories]
-  );
-
-  const tagOptions: PickerOption<number>[] = useMemo(
-    () =>
-      (selectedCategory?.tags ?? []).map((t) => ({
-        value: t.id,
-        label: t.name,
-      })),
-    [selectedCategory]
-  );
-
-  const targetChannelOptions: PickerOption<number>[] = useMemo(
-    () =>
-      availableTargetChannels.map((ch) => ({
-        value: ch.id,
-        label: ch.name,
-        subtitle: ch.type === 'liability' ? '负债账户' : '资产账户',
-        disabled: recordType === 'transfer' && ch.id === sourcePaymentMethodId,
-      })),
-    [availableTargetChannels, recordType, sourcePaymentMethodId]
-  );
-
-  const sourceChannelOptions: PickerOption<number>[] = useMemo(() => {
-    const base: PickerOption<number>[] = availableSourceChannels.map((ch) => ({
-      value: ch.id,
-      label: ch.name,
-      subtitle: '资产账户',
-      disabled: recordType === 'transfer' && ch.id === paymentMethodId,
-    }));
-    if (recordType === 'repayment') {
-      return [
-        {
-          value: EXTERNAL_SOURCE_VALUE,
-          label: '外部 / 未记录资金',
-          subtitle: '不扣减资产渠道余额',
-        },
-        ...base,
-      ];
-    }
-    return base;
-  }, [availableSourceChannels, recordType, paymentMethodId]);
-
-  const descriptionPlaceholder = selectedTag?.name || '备注';
-
-  const tone = tokenForRecordType(recordType);
-  const accentColor = `var(${tone})`;
+  const toneColor =
+    type === 'income'
+      ? 'var(--fin-income)'
+      : type === 'transfer'
+        ? 'var(--fin-transfer)'
+        : type === 'repayment'
+          ? 'var(--fin-repay)'
+          : 'var(--fin-expense)';
 
   return (
     <>
       <SheetDialog
-        open={open}
+        open={recordSheetOpen}
         onClose={closeRecordSheet}
-        title={editingTransaction ? '编辑账单' : '记一笔'}
-        locked={submitting}
+        title={isEdit ? '编辑账单' : '记一笔'}
+        busy={submitting}
+        initialFocus={false}
         footer={
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              variant="secondary"
-              size="lg"
-              disabled={submitting}
-              onClick={closeRecordSheet}
-              className="min-w-[100px]"
-            >
-              取消
-            </Button>
-            <Button
-              type="submit"
-              form="record-sheet-form"
-              variant="accent"
-              size="lg"
-              loading={submitting}
-              disabled={isBlocked || submitting}
-              className="flex-1 min-w-0"
-            >
-              {editingTransaction ? '保存修改' : '保存'}
-            </Button>
+          <div className="flex w-full items-center justify-between gap-2">
+            {!isEdit ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setTemplateName(description.trim() || selectedTag?.name || '');
+                  setTemplatePromptOpen((p) => !p);
+                }}
+                disabled={submitting}
+              >
+                <BookmarkIcon size={14} />
+                存为模板
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" onClick={closeRecordSheet} disabled={submitting}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                loading={submitting}
+                disabled={
+                  missingTagBlock ||
+                  (type === 'transfer' && !canTransfer) ||
+                  (type === 'repayment' && !canRepay)
+                }
+                onClick={() => void handleSubmit()}
+              >
+                {isEdit ? '保存更改' : '保存'}
+              </Button>
+            </div>
           </div>
         }
       >
-        <form
-          id="record-sheet-form"
-          onSubmit={(e) => void handleSubmit(e)}
-          className="px-5 py-4 space-y-4"
-          noValidate
-        >
-          {/* Type segmented switcher */}
-          <SegmentedControl
-            items={TYPE_ITEMS}
-            value={recordType}
-            onChange={(key) => handleSwitchType(key as RecordType)}
-            disabled={Boolean(editingTransaction) || submitting}
-            className="w-full"
-            ariaLabel="交易类型"
+        <div className="flex flex-col gap-4">
+          {/* Type Switcher */}
+          <CapsuleTabs
+            value={type}
+            onChange={handleTypeChange}
+            options={RECORD_TYPE_OPTIONS}
+            ariaLabel="账单类型"
+            fullWidth
+            disabled={isEdit}
           />
 
-          {/* Primary amount block */}
-          <div style={{ backgroundColor: `var(${tone}-wash)` }} className="rounded-2xl px-4 py-3.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--accent)]">
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <label
-                htmlFor="record-amount-input"
-                className="text-[12.5px] font-medium text-[var(--label-secondary)]"
+          {/* Quick Templates Strip (create mode only, when templates exist) */}
+          {!isEdit && templates.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="text-[12px] font-medium text-[var(--ui-text-muted)]">常用模板</div>
+              <div className="flex flex-wrap gap-1.5">
+                {templates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => applyTemplate(tpl)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[var(--ui-radius-pill)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-panel)] px-3 text-[12px] font-medium text-[var(--ui-text-primary)] transition-colors hover:border-[var(--ui-border-strong)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
+                  >
+                    <span>{tpl.name}</span>
+                    {tpl.amount > 0 ? (
+                      <span className="num text-[11px] text-[var(--ui-text-muted)]">
+                        ¥{tpl.amount.toFixed(0)}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Save-as-Template Inline Panel */}
+          {templatePromptOpen ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-subtle)] p-2.5">
+              <input
+                type="text"
+                placeholder="模板名称（如：早高峰地铁）"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                className="warm-input flex-1 min-w-[160px]"
+              />
+              <Button size="sm" variant="primary" loading={savingTemplate} onClick={() => void handleSaveAsTemplate()}>
+                保存模板
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setTemplatePromptOpen(false)}>
+                取消
+              </Button>
+            </div>
+          ) : null}
+
+          {/* Guard banners for transfer / repayment prerequisites */}
+          {type === 'transfer' && !canTransfer ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-status-warning-border)] bg-[var(--ui-status-warning-bg)] px-3.5 py-2.5 text-[13px] text-[var(--ui-status-warning-fg)]">
+              <span>至少需要 2 个资产渠道才可记转账</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => navigateToSettings('channels', { preserveDraft: currentDraft() })}
               >
+                去添加渠道
+              </Button>
+            </div>
+          ) : null}
+
+          {type === 'repayment' && !canRepay ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-status-warning-border)] bg-[var(--ui-status-warning-bg)] px-3.5 py-2.5 text-[13px] text-[var(--ui-status-warning-fg)]">
+              <span>暂无负债账户，请先添加负债渠道（如信用卡）</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => navigateToSettings('channels', { preserveDraft: currentDraft() })}
+              >
+                去添加负债账户
+              </Button>
+            </div>
+          ) : null}
+
+          {/* Amount Card */}
+          <div className="rounded-[var(--ui-radius-card)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-subtle)] px-4 py-3.5">
+            <div className="flex items-center justify-between">
+              <label htmlFor={amountId} className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 金额
               </label>
-              {recordType === 'transfer' && !feeExpanded && (
+              {type === 'transfer' && !feeExpanded ? (
                 <button
                   type="button"
                   onClick={() => setFeeExpanded(true)}
-                  disabled={submitting}
-                  className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent-text)] hover:opacity-80 transition-opacity cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ui-accent-text)] hover:underline cursor-pointer"
                 >
-                  <PlusIcon size={13} />
-                  <span>手续费</span>
+                  <PlusIcon size={12} />
+                  手续费
                 </button>
-              )}
+              ) : null}
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span
-                aria-hidden="true"
-                style={{ color: accentColor }}
-                className="text-[24px] font-semibold select-none"
-              >
+            <div className="mt-1.5 flex items-baseline gap-1.5">
+              <span className="text-[22px] font-semibold" style={{ color: toneColor }}>
                 ¥
               </span>
               <input
                 ref={amountInputRef}
-                id="record-amount-input"
+                id={amountId}
                 type="text"
                 inputMode="decimal"
-                autoComplete="off"
                 placeholder="0.00"
-                value={amountStr}
-                disabled={submitting}
-                onChange={(e) => handleAmountChange(e.target.value)}
-                style={{ color: accentColor }}
-                className="w-full min-w-0 bg-transparent border-0 outline-none focus-visible:outline-none text-[34px] leading-[1.15] font-bold tracking-[-0.02em] tabular-nums placeholder:text-[var(--label-tertiary)]"
+                value={amount}
+                aria-invalid={Boolean(errors.amount)}
+                aria-describedby={errors.amount ? `${amountId}-err` : undefined}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (/^\d*\.?\d{0,2}$/.test(v)) {
+                    setAmount(v);
+                    if (errors.amount) setErrors((prev) => ({ ...prev, amount: '' }));
+                  }
+                }}
+                className="num w-full bg-transparent text-[30px] font-semibold leading-none tracking-[-0.02em] outline-none placeholder:text-[var(--ui-text-muted)]/50"
+                style={{ color: toneColor }}
               />
             </div>
+            {errors.amount ? (
+              <p id={`${amountId}-err`} className="mt-1.5 text-[12px] text-[var(--ui-status-danger-fg)]">
+                {errors.amount}
+              </p>
+            ) : null}
 
-            {recordType === 'transfer' && feeExpanded && (
-              <div className="mt-3 flex items-center gap-2">
-                <label
-                  htmlFor="record-fee-input"
-                  className="text-[13px] font-medium text-[var(--label-secondary)] flex-shrink-0"
-                >
-                  手续费
+            {type === 'transfer' && feeExpanded ? (
+              <div className="mt-3 flex items-center gap-2 border-t border-[var(--ui-border-subtle)] pt-2.5">
+                <label htmlFor={feeId} className="shrink-0 text-[12px] text-[var(--ui-text-muted)]">
+                  手续费 ¥
                 </label>
-                <div className="flex-1 flex items-baseline gap-1 bg-[var(--bg-panel)] rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-[var(--accent)]">
-                  <span className="text-[13px] text-[var(--label-secondary)]">¥</span>
-                  <input
-                    id="record-fee-input"
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    placeholder="0.00"
-                    value={feeStr}
-                    disabled={submitting}
-                    onChange={(e) => handleFeeChange(e.target.value)}
-                    className="w-full bg-transparent border-0 outline-none text-[16px] lg:text-[15px] font-medium text-[var(--label-primary)] tabular-nums placeholder:text-[var(--label-tertiary)]"
-                  />
-                </div>
+                <input
+                  id={feeId}
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={fee}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (/^\d*\.?\d{0,2}$/.test(v)) {
+                      setFee(v);
+                      if (errors.fee) setErrors((prev) => ({ ...prev, fee: '' }));
+                    }
+                  }}
+                  className="num flex-1 bg-transparent text-[14px] font-medium text-[var(--ui-text-primary)] outline-none"
+                />
                 <button
                   type="button"
-                  aria-label="收起手续费"
-                  disabled={submitting}
+                  aria-label="移除手续费"
                   onClick={() => {
-                    setFeeStr('');
+                    setFee('');
                     setFeeExpanded(false);
                   }}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--label-secondary)] hover:bg-[var(--bg-fill)] transition-colors cursor-pointer"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
                 >
-                  <CloseIcon size={15} />
+                  <CloseIcon size={13} />
                 </button>
               </div>
-            )}
+            ) : null}
           </div>
 
-          {/* Prerequisite blockers with direct Settings jump preserving draft */}
-          {missingCategory && (
-            <GuardBanner
-              message={`暂无${recordType === 'income' ? '收入' : '支出'}分类`}
-              actionLabel="前往分类设置"
-              onAction={() => handleJumpToSettings('categories')}
-            />
-          )}
+          {/* Category & Tag selectors (expense / income only) */}
+          {type === 'expense' || type === 'income' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">分类</span>
+                <button
+                  type="button"
+                  aria-label="分类"
+                  onClick={() => openPickerSafe('category')}
+                  className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] cursor-pointer"
+                >
+                  <span className="truncate">{selectedCategory?.name ?? '选择分类'}</span>
+                  <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                </button>
+                {errors.category ? (
+                  <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.category}</p>
+                ) : null}
+              </div>
 
-          {missingTags && selectedCategory && (
-            <GuardBanner
-              message={`「${selectedCategory.name}」下暂无细分标签，无法提交`}
-              actionLabel="前往添加标签"
-              onAction={() => handleJumpToSettings('categories')}
-            />
-          )}
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">细分标签</span>
+                <button
+                  type="button"
+                  aria-label="细分标签"
+                  disabled={!selectedCategory || selectedCategory.tags.length === 0}
+                  onClick={() => openPickerSafe('tag')}
+                  className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] disabled:opacity-50 cursor-pointer"
+                >
+                  <span className="truncate">{selectedTag?.name ?? '选择标签'}</span>
+                  <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                </button>
+                {errors.tag ? (
+                  <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.tag}</p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
-          {missingTransferChannels && (
-            <GuardBanner
-              message="转账需要至少 2 个资产账户"
-              actionLabel="前往账户设置"
-              onAction={() => handleJumpToSettings('channels')}
-            />
-          )}
-
-          {missingLiabilityChannel && (
-            <GuardBanner
-              message="暂无负债账户，无法记录还款"
-              actionLabel="去添加负债账户"
-              onAction={() => handleJumpToSettings('channels')}
-            />
-          )}
-
-          {missingBasicChannel && (
-            <GuardBanner
-              message={recordType === 'income' ? '暂无资产账户' : '暂无可用支付账户'}
-              actionLabel="前往账户设置"
-              onAction={() => handleJumpToSettings('channels')}
-            />
-          )}
-
-          {/* Grouped form fields */}
-          <div className="rounded-2xl bg-[var(--bg-panel)] p-1">
-            {isExpenseOrIncome && (
-              <>
-                <PickerRow
-                  label="分类"
-                  value={selectedCategory?.name ?? '请选择分类'}
-                  placeholder={!selectedCategory}
-                  disabled={submitting || visibleCategories.length === 0}
-                  onClick={() => openPicker('category')}
-                />
-                <PickerRow
-                  label="细分标签"
-                  value={
-                    selectedTag?.name ??
-                    (missingTags ? '暂无标签' : '请选择标签')
-                  }
-                  placeholder={!selectedTag}
-                  disabled={submitting || !selectedCategory || missingTags}
-                  onClick={() => openPicker('tag')}
-                />
-                <PickerRow
-                  label={recordType === 'income' ? '存入账户' : '支付账户'}
-                  value={selectedTargetChannel?.name ?? '请选择账户'}
-                  placeholder={!selectedTargetChannel}
-                  disabled={submitting || availableTargetChannels.length === 0}
-                  onClick={() => openPicker('targetChannel')}
-                />
-              </>
-            )}
-
-            {recordType === 'transfer' && (
-              <>
-                <PickerRow
-                  label="转出账户"
-                  value={selectedSourceChannel?.name ?? '请选择转出账户'}
-                  placeholder={!selectedSourceChannel}
-                  disabled={submitting || missingTransferChannels}
-                  onClick={() => openPicker('sourceChannel')}
-                />
-                <PickerRow
-                  label="转入账户"
-                  value={selectedTargetChannel?.name ?? '请选择转入账户'}
-                  placeholder={!selectedTargetChannel}
-                  disabled={submitting || missingTransferChannels}
-                  onClick={() => openPicker('targetChannel')}
-                />
-              </>
-            )}
-
-            {recordType === 'repayment' && (
-              <>
-                <PickerRow
-                  label="还入负债"
-                  value={selectedTargetChannel?.name ?? '请选择负债账户'}
-                  placeholder={!selectedTargetChannel}
-                  disabled={submitting || missingLiabilityChannel}
-                  onClick={() => openPicker('targetChannel')}
-                />
-                <PickerRow
-                  label="转出资金"
-                  value={selectedSourceChannel?.name ?? '外部 / 未记录资金'}
-                  placeholder={false}
-                  disabled={submitting || missingLiabilityChannel}
-                  onClick={() => openPicker('sourceChannel')}
-                />
-              </>
-            )}
-
-            {/* Description */}
-            <div className="flex items-center gap-3 px-4 min-h-[48px]">
-              <label
-                htmlFor="record-description-input"
-                className="w-[74px] flex-shrink-0 text-[14px] font-medium text-[var(--label-secondary)]"
+          {missingTagBlock ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-status-warning-border)] bg-[var(--ui-status-warning-bg)] px-3.5 py-2.5 text-[13px] text-[var(--ui-status-warning-fg)]">
+              <span>「{selectedCategory?.name}」尚未添加细分标签</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => navigateToSettings('categories', { preserveDraft: currentDraft() })}
               >
+                去添加标签
+              </Button>
+            </div>
+          ) : null}
+
+          {/* Payment Channel Selectors */}
+          <div className={type === 'transfer' || type === 'repayment' ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-1'}>
+            {type === 'transfer' || type === 'repayment' ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                  {type === 'transfer' ? '转出账户' : '付款账户（可选）'}
+                </span>
+                <button
+                  type="button"
+                  aria-label={type === 'transfer' ? '转出账户' : '付款账户'}
+                  onClick={() => openPickerSafe('source')}
+                  className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] cursor-pointer"
+                >
+                  <span className="truncate">
+                    {selectedSource?.name ?? (type === 'repayment' ? '外部资金' : '选择账户')}
+                  </span>
+                  <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                </button>
+                {errors.source ? (
+                  <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.source}</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="flex flex-col gap-1">
+              <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                {type === 'transfer'
+                  ? '转入账户'
+                  : type === 'repayment'
+                    ? '目标负债账户'
+                    : type === 'income'
+                      ? '入账账户'
+                      : '支付渠道'}
+              </span>
+              <button
+                type="button"
+                aria-label={
+                  type === 'transfer'
+                    ? '转入账户'
+                    : type === 'repayment'
+                      ? '目标负债账户'
+                      : type === 'income'
+                        ? '入账账户'
+                        : '支付渠道'
+                }
+                onClick={() => openPickerSafe('target')}
+                className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] cursor-pointer"
+              >
+                <span className="truncate">{selectedTarget?.name ?? '选择渠道'}</span>
+                <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+              </button>
+              {errors.target ? (
+                <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.target}</p>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Description & Time */}
+          <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor={descId} className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 用途说明
               </label>
               <input
-                id="record-description-input"
+                id={descId}
                 type="text"
+                placeholder={selectedTag?.name || '选填'}
                 value={description}
-                disabled={submitting}
-                placeholder={descriptionPlaceholder}
-                onChange={(e) => {
-                  setDescription(e.target.value);
-                  setError(null);
-                }}
-                className="flex-1 min-w-0 bg-transparent border-0 text-[16px] lg:text-[15px] text-[var(--label-primary)] placeholder:text-[var(--label-tertiary)] py-2.5 text-right"
+                onChange={(e) => setDescription(e.target.value)}
+                className="warm-input"
               />
             </div>
 
-            {/* Transacted at */}
-            <div className="flex items-center gap-3 px-4 min-h-[48px]">
-              <label
-                htmlFor="record-time-input"
-                className="w-[74px] flex-shrink-0 text-[14px] font-medium text-[var(--label-secondary)] inline-flex items-center gap-1"
-              >
-                <CalendarIcon size={14} />
-                <span>时间</span>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={timeId} className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                时间
               </label>
-              <div className="flex-1 min-w-0 flex justify-end">
-                <input
-                  id="record-time-input"
-                  type="datetime-local"
-                  value={transactedAt}
-                  disabled={submitting}
-                  onChange={(e) => {
-                    setTransactedAt(e.target.value);
-                    setError(null);
-                  }}
-                  className="w-auto min-w-0 max-w-full bg-transparent border-0 text-[16px] lg:text-[15px] text-[var(--label-primary)] tabular-nums py-2.5 text-right"
-                />
-              </div>
+              <input
+                id={timeId}
+                type="datetime-local"
+                value={transactedAt}
+                onChange={(e) => setTransactedAt(e.target.value)}
+                className="warm-input num text-right min-[600px]:text-left"
+              />
             </div>
           </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl px-3.5 py-2.5 bg-[var(--tone-expense-soft)] text-[var(--tone-expense)] text-[13px] font-medium"
-            >
-              <AlertTriangleIcon size={16} className="flex-shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
-        </form>
+        </div>
       </SheetDialog>
 
-      {/* Sub-pickers registered on top of RecordSheet in OverlayStack */}
-      <PickerSheet<number>
-        open={activePicker === 'category'}
-        onClose={() => setActivePicker(null)}
+      {/* Sub-pickers */}
+      <PickerSheet
+        open={picker === 'category'}
+        onClose={() => setPicker(null)}
         title="选择分类"
-        options={categoryOptions}
         value={categoryId}
-        onSelect={handleSelectCategory}
-        emptyLabel="暂无可用分类"
+        options={availableCategories.map((c) => ({
+          value: c.id,
+          label: c.name,
+          description: c.tags.map((t) => t.name).slice(0, 4).join(' · ') || '暂无标签',
+        }))}
+        onSelect={(id) => {
+          setCategoryId(id);
+          const cat = availableCategories.find((c) => c.id === id);
+          setTagId(cat?.tags[0]?.id ?? null);
+          setErrors((prev) => ({ ...prev, category: '', tag: '' }));
+        }}
       />
 
-      <PickerSheet<number>
-        open={activePicker === 'tag'}
-        onClose={() => setActivePicker(null)}
-        title={selectedCategory ? `选择「${selectedCategory.name}」标签` : '选择标签'}
-        options={tagOptions}
+      <PickerSheet
+        open={picker === 'tag'}
+        onClose={() => setPicker(null)}
+        title="选择细分标签"
         value={tagId}
+        options={(selectedCategory?.tags ?? []).map((t) => ({
+          value: t.id,
+          label: t.name,
+        }))}
         onSelect={(id) => {
           setTagId(id);
-          setError(null);
+          setErrors((prev) => ({ ...prev, tag: '' }));
         }}
-        emptyLabel="该分类暂无标签"
       />
 
-      <PickerSheet<number>
-        open={activePicker === 'targetChannel'}
-        onClose={() => setActivePicker(null)}
-        title={
-          recordType === 'transfer'
-            ? '选择转入账户'
-            : recordType === 'repayment'
-              ? '选择还入负债账户'
-              : recordType === 'income'
-                ? '选择存入账户'
-                : '选择支付账户'
-        }
-        options={targetChannelOptions}
+      <PickerSheet
+        open={picker === 'target'}
+        onClose={() => setPicker(null)}
+        title={type === 'transfer' ? '选择转入账户' : type === 'repayment' ? '选择负债账户' : '选择支付渠道'}
         value={paymentMethodId}
-        onSelect={handleSelectTargetChannel}
-        emptyLabel="暂无可选账户"
+        options={targets.map((pm) => ({
+          value: pm.id,
+          label: pm.name,
+          badge: pm.type === 'liability' ? '负债' : undefined,
+        }))}
+        onSelect={(id) => {
+          setPaymentMethodId(id);
+          if (type === 'transfer' && sourcePaymentMethodId === id) {
+            const alt = sourceChannels('transfer', paymentMethods, id);
+            setSourcePaymentMethodId(alt[0]?.id ?? null);
+          }
+          setErrors((prev) => ({ ...prev, target: '' }));
+        }}
       />
 
-      <PickerSheet<number>
-        open={activePicker === 'sourceChannel'}
-        onClose={() => setActivePicker(null)}
-        title={recordType === 'repayment' ? '选择转出资金' : '选择转出账户'}
-        options={sourceChannelOptions}
-        value={
-          recordType === 'repayment' && sourcePaymentMethodId === null
-            ? EXTERNAL_SOURCE_VALUE
-            : sourcePaymentMethodId
-        }
-        onSelect={handleSelectSourceChannel}
-        emptyLabel="暂无可选资产账户"
+      <PickerSheet
+        open={picker === 'source'}
+        onClose={() => setPicker(null)}
+        title={type === 'transfer' ? '选择转出账户' : '选择付款账户'}
+        value={sourcePaymentMethodId ?? 0}
+        options={[
+          ...(type === 'repayment' ? [{ value: 0, label: '外部资金' }] : []),
+          ...sources.map((pm) => ({
+            value: pm.id,
+            label: pm.name,
+          })),
+        ]}
+        onSelect={(id) => {
+          setSourcePaymentMethodId(id === 0 ? null : id);
+          setErrors((prev) => ({ ...prev, source: '' }));
+        }}
       />
     </>
   );
 };
-
-interface PickerRowProps {
-  label: string;
-  value: string;
-  placeholder?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}
-
-const PickerRow: FC<PickerRowProps> = ({
-  label,
-  value,
-  placeholder = false,
-  disabled = false,
-  onClick,
-}) => (
-  <button
-    type="button"
-    disabled={disabled}
-    onClick={onClick}
-    aria-label={label}
-    className="w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-fill)] active:bg-[var(--bg-fill-hover)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-  >
-    <span className="text-[14px] font-medium text-[var(--label-secondary)] flex-shrink-0">
-      {label}
-    </span>
-    <span className="min-w-0 flex items-center gap-1">
-      <span
-        className={`text-[15px] truncate ${
-          placeholder
-            ? 'text-[var(--label-tertiary)]'
-            : 'font-medium text-[var(--label-primary)]'
-        }`}
-      >
-        {value}
-      </span>
-      <ChevronRightIcon size={16} className="text-[var(--label-tertiary)] flex-shrink-0" />
-    </span>
-  </button>
-);
-
-interface GuardBannerProps {
-  message: string;
-  actionLabel: string;
-  onAction: () => void;
-}
-
-const GuardBanner: FC<GuardBannerProps> = ({ message, actionLabel, onAction }) => (
-  <div
-    role="status"
-    className="flex items-center justify-between gap-3 rounded-2xl px-3.5 py-3 bg-[var(--tone-warning-soft)] border border-[var(--separator)]"
-  >
-    <div className="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--label-primary)]">
-      <AlertTriangleIcon size={16} className="text-[var(--tone-warning)] flex-shrink-0" />
-      <span className="leading-snug">{message}</span>
-    </div>
-    <Button type="button" variant="secondary" size="sm" onClick={onAction} className="flex-shrink-0">
-      {actionLabel}
-    </Button>
-  </div>
-);
