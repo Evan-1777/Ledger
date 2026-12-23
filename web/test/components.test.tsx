@@ -112,7 +112,7 @@ describe('OverlayStack & Sheet/ConfirmDialog', () => {
 });
 
 describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
-  test('CapsuleTabs switches active tab and respects disabled state', () => {
+  test('CapsuleTabs switches active tab and supports arrow keyboard navigation', () => {
     const onChange = vi.fn();
     render(
       <CapsuleTabs
@@ -125,9 +125,25 @@ describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
         ]}
       />
     );
-    expect(screen.getByRole('tab', { name: '支出' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('tab', { name: '收入' }));
+    const expenseTab = screen.getByRole('tab', { name: '支出' });
+    expect(expenseTab).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(expenseTab, { key: 'ArrowRight' });
     expect(onChange).toHaveBeenCalledWith('income');
+    fireEvent.click(screen.getByRole('tab', { name: '收入' }));
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  test('Button renders distinct v0.2.2 solid/danger classes without opacity dimming', () => {
+    render(
+      <div>
+        <Button variant="primary">主操作</Button>
+        <Button variant="danger">删除项</Button>
+      </div>
+    );
+    expect(screen.getByRole('button', { name: '主操作' }).className).toContain('ui-btn-solid');
+    const dangerBtn = screen.getByRole('button', { name: '删除项' });
+    expect(dangerBtn.className).toContain('ui-btn-danger');
+    expect(dangerBtn.className).not.toContain('opacity-90');
   });
 
   test('Button and Badge render without wrap regressions', () => {
@@ -160,6 +176,13 @@ describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '编辑' }));
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    const trigger = screen.getByRole('button', { name: '操作菜单' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
   });
 
   test('ToastViewport renders messages and dismisses on button click', () => {

@@ -3,7 +3,7 @@ import type { FC } from 'react';
 import { z } from 'zod';
 import { api } from '../lib/api';
 import type { TransactionTemplate } from '../lib/api';
-import { fromLocalInputValue, toLocalInputValue } from '../lib/format';
+import { fromLocalInputValue, formatMoney, toLocalInputValue } from '../lib/format';
 import {
   categoryHasTags,
   parseFee,
@@ -520,7 +520,7 @@ export const RecordSheet: FC = () => {
                     <span>{tpl.name}</span>
                     {tpl.amount > 0 ? (
                       <span className="num text-[11px] text-[var(--ui-text-muted)]">
-                        ¥{tpl.amount.toFixed(0)}
+                        ¥{formatMoney(tpl.amount, { sign: 'none', withCurrency: false })}
                       </span>
                     ) : null}
                   </button>
@@ -534,7 +534,7 @@ export const RecordSheet: FC = () => {
             <div className="flex flex-wrap items-center gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-subtle)] p-2.5">
               <input
                 type="text"
-                placeholder="模板名称（如：早高峰地铁）"
+                placeholder="模板名称"
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 className="warm-input flex-1 min-w-[160px]"
@@ -564,19 +564,19 @@ export const RecordSheet: FC = () => {
 
           {type === 'repayment' && !canRepay ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-status-warning-border)] bg-[var(--ui-status-warning-bg)] px-3.5 py-2.5 text-[13px] text-[var(--ui-status-warning-fg)]">
-              <span>暂无负债账户，请先添加负债渠道（如信用卡）</span>
+              <span>暂无负债渠道</span>
               <Button
                 size="sm"
                 variant="secondary"
                 onClick={() => navigateToSettings('channels', { preserveDraft: currentDraft() })}
               >
-                去添加负债账户
+                去添加负债渠道
               </Button>
             </div>
           ) : null}
 
-          {/* Amount Card */}
-          <div className="rounded-[var(--ui-radius-card)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-subtle)] px-4 py-3.5">
+          {/* Amount Card (recessed warm panel, zero redundant inner border) */}
+          <div className="warm-panel px-4 py-3.5">
             <div className="flex items-center justify-between">
               <label htmlFor={amountId} className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 金额
@@ -666,7 +666,7 @@ export const RecordSheet: FC = () => {
                   type="button"
                   aria-label="分类"
                   onClick={() => openPickerSafe('category')}
-                  className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] cursor-pointer"
+                  className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
                 >
                   <span className="truncate">{selectedCategory?.name ?? '选择分类'}</span>
                   <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
@@ -683,7 +683,7 @@ export const RecordSheet: FC = () => {
                   aria-label="细分标签"
                   disabled={!selectedCategory || selectedCategory.tags.length === 0}
                   onClick={() => openPickerSafe('tag')}
-                  className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] disabled:opacity-50 cursor-pointer"
+                  className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] disabled:bg-[var(--ui-surface-subtle)] disabled:text-[var(--ui-text-muted)] disabled:cursor-not-allowed max-[599px]:h-11 cursor-pointer"
                 >
                   <span className="truncate">{selectedTag?.name ?? '选择标签'}</span>
                   <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
@@ -719,7 +719,7 @@ export const RecordSheet: FC = () => {
                   type="button"
                   aria-label={type === 'transfer' ? '转出账户' : '付款账户'}
                   onClick={() => openPickerSafe('source')}
-                  className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] cursor-pointer"
+                  className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
                 >
                   <span className="truncate">
                     {selectedSource?.name ?? (type === 'repayment' ? '外部资金' : '选择账户')}

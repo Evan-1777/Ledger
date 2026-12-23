@@ -376,7 +376,7 @@ describe('Five Workspaces (.ui-design warm)', () => {
   it('SettingsPage shows system category protection, templates section, and exchange rate panel', async () => {
     const user = userEvent.setup();
     renderTab('settings');
-    expect(await screen.findByText('系统内置分类（只读）')).toBeInTheDocument();
+    expect(await screen.findByText('系统内置分类')).toBeInTheDocument();
     expect(screen.getByText('债务偿还')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: '常用模板' }));

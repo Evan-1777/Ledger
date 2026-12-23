@@ -332,13 +332,13 @@ export const StreamPage: FC = () => {
         }
       />
 
-      {/* Current Month Summary Strip */}
+      {/* Current Month Summary Strip (2+1 grid on narrow <360px so 6-digit amounts never clip) */}
       <section className="warm-card p-4 min-[840px]:p-5">
-        <div className="grid grid-cols-3 gap-2 min-[600px]:gap-5">
+        <div className="grid grid-cols-2 gap-3 min-[360px]:grid-cols-3 min-[360px]:gap-2.5 min-[600px]:gap-5">
           <div className="min-w-0">
             <div className="text-[12px] text-[var(--ui-text-muted)]">本月支出</div>
             <div
-              className="num mt-1 truncate text-[15px] font-semibold min-[420px]:text-[16px] min-[600px]:text-[18px] min-[840px]:text-[22px]"
+              className="num mt-1 truncate text-[15px] font-semibold min-[420px]:text-[16px] min-[600px]:text-[19px] min-[840px]:text-[22px]"
               style={{ color: 'var(--fin-expense)' }}
             >
               ¥{formatMoney(monthExpense, { sign: 'none', withCurrency: false })}
@@ -347,15 +347,15 @@ export const StreamPage: FC = () => {
           <div className="min-w-0">
             <div className="text-[12px] text-[var(--ui-text-muted)]">本月收入</div>
             <div
-              className="num mt-1 truncate text-[15px] font-semibold min-[420px]:text-[16px] min-[600px]:text-[18px] min-[840px]:text-[22px]"
+              className="num mt-1 truncate text-[15px] font-semibold min-[420px]:text-[16px] min-[600px]:text-[19px] min-[840px]:text-[22px]"
               style={{ color: 'var(--fin-income)' }}
             >
               ¥{formatMoney(monthIncome, { sign: 'none', withCurrency: false })}
             </div>
           </div>
-          <div className="min-w-0">
+          <div className="col-span-2 min-w-0 border-t border-[var(--ui-border-subtle)]/70 pt-2.5 min-[360px]:col-span-1 min-[360px]:border-t-0 min-[360px]:pt-0">
             <div className="text-[12px] text-[var(--ui-text-muted)]">本月结余</div>
-            <div className="num mt-1 truncate text-[15px] font-semibold text-[var(--ui-text-primary)] min-[420px]:text-[16px] min-[600px]:text-[18px] min-[840px]:text-[22px]">
+            <div className="num mt-1 truncate text-[16px] font-semibold text-[var(--ui-text-primary)] min-[360px]:text-[15px] min-[420px]:text-[16px] min-[600px]:text-[19px] min-[840px]:text-[22px]">
               {formatMoney(monthBalance)}
             </div>
           </div>
@@ -384,10 +384,10 @@ export const StreamPage: FC = () => {
             ref={streamSearchInputRef}
             type="search"
             aria-label="搜索账单"
-            placeholder="搜索备注、分类、标签或渠道"
+            placeholder="搜索备注、分类或渠道"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            className="warm-input pl-10 pr-10"
+            className="warm-input !bg-[var(--ui-surface-subtle)] !border-transparent focus:!bg-[var(--ui-surface-elevated)] focus:!border-[var(--ui-border-focus)] pl-10 pr-10"
           />
           {searchInput ? (
             <button
@@ -429,9 +429,9 @@ export const StreamPage: FC = () => {
 
       {/* Batch Action Bar */}
       {batchMode ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-card)] border border-[var(--ui-accent-solid)] bg-[var(--ui-accent-soft)] px-4 py-2.5">
-          <div className="flex items-center gap-3 text-[13px] font-medium text-[var(--ui-accent-text)]">
-            <span>已选 {selectedIds.size} 笔</span>
+        <div className="sticky top-[52px] z-[90] flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-card)] bg-[var(--ui-accent-soft)] px-3.5 py-2.5 min-[840px]:static min-[840px]:px-4">
+          <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--ui-accent-text)]">
+            <span className="num">已选 {selectedIds.size} 笔</span>
             <button
               type="button"
               onClick={() => {
@@ -443,10 +443,10 @@ export const StreamPage: FC = () => {
               }}
               className="underline cursor-pointer"
             >
-              {selectedIds.size === transactions.length && transactions.length > 0 ? '取消全选' : '全选当前'}
+              {selectedIds.size === transactions.length && transactions.length > 0 ? '取消全选' : '全选'}
             </button>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <Button
               size="sm"
               variant="secondary"
@@ -488,7 +488,6 @@ export const StreamPage: FC = () => {
         <EmptyState
           icon={<ReceiptIcon size={22} />}
           title={unfiltered ? '近 30 天暂无账单' : '没有匹配的账单'}
-          description={unfiltered ? undefined : '调整筛选条件或搜索词后再试'}
           action={
             unfiltered ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -515,7 +514,7 @@ export const StreamPage: FC = () => {
                   setTransactionQuery({ type: 'all' });
                 }}
               >
-                清除全部条件
+                清除条件
               </Button>
             )
           }
@@ -546,7 +545,7 @@ export const StreamPage: FC = () => {
 
               {/* Day items card */}
               <GroupedCard>
-                <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                <ul className="warm-list">
                   {group.items.map((tx) => {
                     const metaParts = buildMetaParts(tx);
                     const refunded = isRefunded(tx);
@@ -635,9 +634,11 @@ export const StreamPage: FC = () => {
                               />
                               <div className="mt-0.5 flex items-center gap-1.5">
                                 <span className="num text-[11px] text-[var(--ui-text-muted)] line-through">
-                                  ¥{Math.abs(tx.amount).toFixed(2)}
+                                  ¥{formatMoney(Math.abs(tx.amount), { sign: 'none', withCurrency: false })}
                                 </span>
-                                <Badge tone="warning">已退 ¥{refundAmt.toFixed(2)}</Badge>
+                                <Badge tone="warning">
+                                  已退 ¥{formatMoney(refundAmt, { sign: 'none', withCurrency: false })}
+                                </Badge>
                               </div>
                             </>
                           ) : (
@@ -863,6 +864,7 @@ export const StreamPage: FC = () => {
                 inputMode="decimal"
                 value={refundInput}
                 aria-invalid={Boolean(refundError)}
+                aria-describedby={refundError ? 'refund-amount-err' : undefined}
                 onChange={(e) => {
                   const v = e.target.value;
                   if (/^\d*\.?\d{0,2}$/.test(v)) {
@@ -873,7 +875,9 @@ export const StreamPage: FC = () => {
                 className="warm-input num"
               />
               {refundError ? (
-                <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{refundError}</p>
+                <p id="refund-amount-err" className="text-[12px] text-[var(--ui-status-danger-fg)]">
+                  {refundError}
+                </p>
               ) : null}
             </div>
             {(() => {

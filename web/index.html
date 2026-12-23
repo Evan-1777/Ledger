@@ -3,10 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f5f1ea" />
+    <meta name="theme-color" content="#f7f2eb" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      />
+    </noscript>
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%239a4e2a'/%3E%3Cpath d='M10 24V8h3.2v13h8.8v3z' fill='%23fcfaf7'/%3E%3Ccircle cx='21' cy='11' r='2' fill='%23fcfaf7' fill-opacity='.78'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2395441d'/%3E%3Cpath d='M10 24V8h3.2v13h8.8v3z' fill='%23fcfaf7'/%3E%3Ccircle cx='21' cy='11' r='2' fill='%23fcfaf7' fill-opacity='.78'/%3E%3C/svg%3E"
     />
     <title>Ledger</title>
     <script>
@@ -14,13 +28,18 @@
         try {
           var mode = localStorage.getItem('ledger_theme') || 'system';
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var resolved = mode === 'dark' || (mode !== 'light' && prefersDark) ? 'dark' : 'light';
           var root = document.documentElement;
           root.dataset.theme = 'warm';
-          root.dataset.appearance = resolved;
-          root.classList.toggle('dark', resolved === 'dark');
+          var resolved = mode === 'dark' || (mode !== 'light' && prefersDark) ? 'dark' : 'light';
+          if (mode === 'light' || mode === 'dark') {
+            root.dataset.appearance = mode;
+            root.classList.toggle('dark', mode === 'dark');
+          } else {
+            delete root.dataset.appearance;
+            root.classList.remove('dark');
+          }
           root.style.colorScheme = resolved;
-          var bg = resolved === 'dark' ? '#1c1815' : '#f5f1ea';
+          var bg = resolved === 'dark' ? '#0d0906' : '#f7f2eb';
           root.style.backgroundColor = bg;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', bg);

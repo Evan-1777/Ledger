@@ -50,9 +50,9 @@ export const DonutChart: FC<DonutChartProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-1 items-center gap-5 min-[600px]:grid-cols-[190px_minmax(0,1fr)]">
-        <div className="relative mx-auto h-[184px] w-[184px] shrink-0">
-          <ResponsiveContainer width="100%" height="100%" minWidth={160} minHeight={160}>
+      <div className="grid grid-cols-1 items-center gap-4 min-[600px]:grid-cols-[148px_minmax(0,1fr)]">
+        <div className="relative mx-auto h-[148px] w-[148px] shrink-0">
+          <ResponsiveContainer width="100%" height="100%" minWidth={140} minHeight={140}>
             <PieChart>
               <Pie
                 data={data}
@@ -60,8 +60,8 @@ export const DonutChart: FC<DonutChartProps> = ({
                 nameKey="name"
                 cx="50%"
                 cy="50%"
-                innerRadius={58}
-                outerRadius={82}
+                innerRadius={45}
+                outerRadius={67}
                 paddingAngle={2}
                 stroke="none"
                 isAnimationActive={false}
@@ -86,11 +86,11 @@ export const DonutChart: FC<DonutChartProps> = ({
               </Pie>
             </PieChart>
           </ResponsiveContainer>
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
-            <span className="max-w-[96px] truncate text-[11px] text-[var(--ui-text-muted)]">
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
+            <span className="max-w-[82px] truncate text-[11px] text-[var(--ui-text-muted)]">
               {selectedCategory ? selectedCategory.name : mode === 'income' ? '总收入' : '总支出'}
             </span>
-            <span className="num mt-0.5 text-[15px] font-semibold text-[var(--ui-text-primary)]">
+            <span className="num mt-0.5 text-[13px] font-semibold text-[var(--ui-text-primary)]">
               {formatMoney(selectedCategory ? selectedCategory.amount : total, {
                 sign: 'none',
                 withCurrency: false,
@@ -112,7 +112,7 @@ export const DonutChart: FC<DonutChartProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedId((prev) => (prev === cat.id ? null : cat.id))}
-                  className={`flex w-full items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] px-2 py-1.5 text-left transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--ui-accent-soft)]'
                       : 'hover:bg-[var(--ui-surface-interactive-hover)]'
@@ -121,20 +121,26 @@ export const DonutChart: FC<DonutChartProps> = ({
                   <div className="flex min-w-0 items-center gap-2">
                     <span
                       aria-hidden="true"
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      className="h-2 w-2 shrink-0 rounded-full"
                       style={{ backgroundColor: donutColor(idx, mode) }}
                     />
                     <span className="truncate text-[13px] font-medium text-[var(--ui-text-primary)]">
                       {cat.name}
                     </span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
-                    <span className="num text-[13px] font-medium text-[var(--ui-text-primary)]">
-                      {formatMoney(cat.amount, { sign: 'none', withCurrency: false })}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="num text-[12.5px] font-medium text-[var(--ui-text-primary)]">
+                      ¥{formatMoney(cat.amount, { sign: 'none', withCurrency: false })}
                     </span>
-                    <span className="num w-[46px] text-right text-[12px] text-[var(--ui-text-muted)]">
+                    <span className="num w-[40px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
                       {formatPercent(cat.percentage)}
                     </span>
+                    <ChevronRightIcon
+                      size={12}
+                      className={`shrink-0 transition-opacity ${
+                        active ? 'text-[var(--ui-accent-text)] opacity-100' : 'text-[var(--ui-text-muted)] opacity-45'
+                      }`}
+                    />
                   </div>
                 </button>
               </li>
@@ -245,7 +251,12 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               tick={{ fill: 'var(--ui-text-muted)', fontSize: 11 }}
               axisLine={false}
               tickLine={false}
-              tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : String(v))}
+              tickCount={4}
+              allowDecimals={false}
+              width={42}
+              tickFormatter={(v: number) =>
+                v >= 1000 ? `${Number((v / 1000).toFixed(v % 1000 === 0 ? 0 : 1))}k` : String(Math.round(v))
+              }
             />
             <RechartsTooltip
               content={({ active, payload, label }) => {
@@ -278,7 +289,8 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               stroke="var(--fin-income)"
               strokeWidth={2}
               fill="var(--fin-income)"
-              fillOpacity={0.12}
+              fillOpacity={0.09}
+              activeDot={{ r: 4, strokeWidth: 0, fill: 'var(--fin-income)' }}
               isAnimationActive={false}
             />
             <Area
@@ -288,7 +300,8 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               stroke="var(--fin-expense)"
               strokeWidth={2}
               fill="var(--fin-expense)"
-              fillOpacity={0.14}
+              fillOpacity={0.11}
+              activeDot={{ r: 4, strokeWidth: 0, fill: 'var(--fin-expense)' }}
               isAnimationActive={false}
             />
           </AreaChart>
@@ -336,13 +349,15 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
             tick={masked ? false : { fill: 'var(--ui-text-muted)', fontSize: 11 }}
             axisLine={false}
             tickLine={false}
+            tickCount={4}
+            allowDecimals={false}
             width={masked ? 12 : 48}
             tickFormatter={(v: number) => {
               const abs = Math.abs(v);
-              const sign = v < 0 ? '-' : '';
+              const sign = v < 0 ? '−' : '';
               return abs >= 1000
-                ? `${sign}${(abs / 1000).toFixed(abs % 1000 === 0 ? 0 : 1)}k`
-                : `${sign}${abs}`;
+                ? `${sign}${Number((abs / 1000).toFixed(abs % 1000 === 0 ? 0 : 1))}k`
+                : `${sign}${Math.round(abs)}`;
             }}
           />
           <RechartsTooltip
@@ -386,9 +401,10 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
             dataKey="net_assets"
             name="净资产"
             stroke="var(--ui-accent-solid)"
-            strokeWidth={2.2}
+            strokeWidth={2}
             fill="var(--ui-accent-solid)"
-            fillOpacity={0.14}
+            fillOpacity={0.11}
+            activeDot={{ r: 4, strokeWidth: 0, fill: 'var(--ui-accent-solid)' }}
             isAnimationActive={false}
           />
         </AreaChart>

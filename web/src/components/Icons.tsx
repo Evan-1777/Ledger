@@ -22,6 +22,7 @@ import {
   EyeOff,
   FolderPlus,
   GripVertical,
+  Info,
   Landmark,
   List,
   Lock,
@@ -202,6 +203,10 @@ export const RepayIcon: FC<IconProps> = ({ size = 16, className }) => (
 
 export const CreditCardIcon: FC<IconProps> = ({ size = 16, className }) => (
   <CreditCard size={size} strokeWidth={STROKE} className={className} aria-hidden="true" />
+);
+
+export const InfoIcon: FC<IconProps> = ({ size = 16, className }) => (
+  <Info size={size} strokeWidth={STROKE} className={className} aria-hidden="true" />
 );
 
 export const BankIcon: FC<IconProps> = ({ size = 16, className }) => (

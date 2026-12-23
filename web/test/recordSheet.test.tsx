@@ -272,10 +272,10 @@ describe('RecordSheet', () => {
     const dialog = await screen.findByRole('dialog', { name: '记一笔' });
 
     await user.click(within(dialog).getByRole('tab', { name: '还款' }));
-    expect(within(dialog).getByText(/暂无负债账户/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/暂无负债渠道/)).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: '保存' })).toBeDisabled();
 
-    await user.click(within(dialog).getByRole('button', { name: '去添加负债账户' }));
+    await user.click(within(dialog).getByRole('button', { name: '去添加负债渠道' }));
     expect(screen.getByTestId('tab-state')).toHaveTextContent('settings:channels');
   });
 

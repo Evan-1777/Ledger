@@ -9,7 +9,7 @@ import { AuthGate } from './components/AuthGate';
 import { AppShell } from './components/AppShell';
 import type { NavTab } from './components/AppShell';
 import { RecordSheet } from './components/RecordSheet';
-import { Skeleton } from './components/primitives';
+import { Skeleton, TooltipReadyProvider } from './components/primitives';
 import { StreamPage } from './pages/StreamPage';
 
 const StatsPage = lazy(() =>
@@ -77,16 +77,18 @@ const ThemedRoot: FC = () => {
       panelBackground="solid"
       data-theme="warm"
     >
-      <SessionProvider>
-        <AuthGate>
-          <LedgerProvider>
-            <AppShell
-              renderPage={renderTabPage}
-              renderRecordHost={() => <RecordSheet />}
-            />
-          </LedgerProvider>
-        </AuthGate>
-      </SessionProvider>
+      <TooltipReadyProvider>
+        <SessionProvider>
+          <AuthGate>
+            <LedgerProvider>
+              <AppShell
+                renderPage={renderTabPage}
+                renderRecordHost={() => <RecordSheet />}
+              />
+            </LedgerProvider>
+          </AuthGate>
+        </SessionProvider>
+      </TooltipReadyProvider>
     </Theme>
   );
 };

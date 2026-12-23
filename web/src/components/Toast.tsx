@@ -1,6 +1,6 @@
 import type { FC } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertIcon, CheckCircleIcon, CloseIcon } from './Icons';
+import { AlertIcon, CheckCircleIcon, CloseIcon, InfoIcon } from './Icons';
 
 export interface ToastMessage {
   id: string;
@@ -20,7 +20,10 @@ export const ToastViewport: FC<ToastViewportProps> = ({ toasts, onDismiss }) => 
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--safe-bottom)+136px)] z-[450] flex flex-col items-center gap-2 min-[840px]:inset-x-auto min-[840px]:right-6 min-[840px]:bottom-6 min-[840px]:items-end"
+      style={{
+        bottom: 'calc(var(--mobile-bar-height, 56px) + var(--safe-bottom) + 84px)',
+      }}
+      className="pointer-events-none fixed inset-x-4 z-[450] flex flex-col items-center gap-2 min-[840px]:inset-x-auto min-[840px]:right-6 min-[840px]:!bottom-6 min-[840px]:items-end"
     >
       {toasts.map((toast) => {
         const isError = toast.type === 'error';
@@ -38,7 +41,7 @@ export const ToastViewport: FC<ToastViewportProps> = ({ toasts, onDismiss }) => 
                 backgroundColor: 'var(--ui-surface-elevated)',
               }
             : {
-                color: 'var(--ui-text-primary)',
+                color: 'var(--ui-status-info-fg)',
                 borderColor: 'var(--ui-border-default)',
                 backgroundColor: 'var(--ui-surface-elevated)',
               };
@@ -47,19 +50,21 @@ export const ToastViewport: FC<ToastViewportProps> = ({ toasts, onDismiss }) => 
           <div
             key={toast.id}
             style={accentStyle}
-            className="pointer-events-auto flex max-w-[380px] items-center gap-2.5 rounded-[var(--ui-radius-card)] border px-3.5 py-2.5 text-[13px] font-medium shadow-[var(--ui-shadow-float)]"
+            className="warm-sheet-enter pointer-events-auto flex max-w-[380px] items-center gap-2.5 rounded-[var(--ui-radius-card)] border px-3.5 py-2.5 text-[13px] font-medium shadow-[var(--ui-shadow-float)]"
           >
             {isError ? (
               <AlertIcon size={16} className="shrink-0" />
             ) : isSuccess ? (
               <CheckCircleIcon size={16} className="shrink-0" />
-            ) : null}
+            ) : (
+              <InfoIcon size={16} className="shrink-0" />
+            )}
             <span className="leading-snug text-[var(--ui-text-primary)]">{toast.message}</span>
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="关闭通知"
-              className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ui-text-muted)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]"
+              className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ui-text-muted)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] cursor-pointer"
             >
               <CloseIcon size={13} />
             </button>

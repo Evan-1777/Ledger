@@ -31,6 +31,7 @@ import {
   ErrorState,
   GroupedCard,
   HeroBand,
+  IconButton,
   OverflowMenu,
   PageHeader,
   SheetDialog,
@@ -298,7 +299,7 @@ export const SubscriptionsPage: FC = () => {
       setRecordTarget(null);
       showToast(
         'success',
-        `已入账 ¥${Math.abs(res.transaction.amount).toFixed(2)} 到流水`
+        `已入账 ¥${formatMoney(Math.abs(res.transaction.amount), { sign: 'none', withCurrency: false })} 到流水`
       );
       await Promise.all([onSubscriptionsMutated(), onTransactionMutated()]);
     } catch (err) {
@@ -409,16 +410,27 @@ export const SubscriptionsPage: FC = () => {
       <PageHeader
         title="订阅开支"
         trailing={
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => openGroupSheet()}>
-              <FolderPlusIcon size={15} />
-              新建分组
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => openCreateSub()}>
-              <PlusIcon size={15} />
-              添加订阅
-            </Button>
-          </div>
+          <>
+            <div className="flex items-center gap-1.5 min-[840px]:hidden">
+              <IconButton label="新建分组" showTooltip onClick={() => openGroupSheet()}>
+                <FolderPlusIcon size={17} />
+              </IconButton>
+              <Button variant="primary" size="sm" onClick={() => openCreateSub()}>
+                <PlusIcon size={15} />
+                添加
+              </Button>
+            </div>
+            <div className="hidden items-center gap-2 min-[840px]:flex">
+              <Button variant="secondary" size="sm" onClick={() => openGroupSheet()}>
+                <FolderPlusIcon size={15} />
+                新建分组
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => openCreateSub()}>
+                <PlusIcon size={15} />
+                添加订阅
+              </Button>
+            </div>
+          </>
         }
       />
 
@@ -443,7 +455,7 @@ export const SubscriptionsPage: FC = () => {
             primaryNote={
               summary.hasActiveUsd ? (
                 <span className="num text-[12px] text-[var(--ui-text-muted)]">
-                  含美元订阅 · 按 1 USD = ¥{exchangeRate.usd_cny.toFixed(4)} 折算
+                  1 USD = ¥{exchangeRate.usd_cny.toFixed(4)}
                 </span>
               ) : null
             }
@@ -505,7 +517,7 @@ export const SubscriptionsPage: FC = () => {
                 subscriptions.length === 0 ? (
                   <Button variant="primary" onClick={() => openCreateSub()}>
                     <PlusIcon size={15} />
-                    添加第一个订阅
+                    添加订阅
                   </Button>
                 ) : (
                   <Button variant="secondary" onClick={() => setFilter('all')}>
@@ -568,7 +580,7 @@ export const SubscriptionsPage: FC = () => {
                             size={30}
                             items={[
                               {
-                                label: '在此组添加订阅',
+                                label: '添加订阅',
                                 icon: <PlusIcon size={14} />,
                                 onSelect: () => openCreateSub(section.group!.id),
                               },
@@ -614,7 +626,7 @@ export const SubscriptionsPage: FC = () => {
                         </Button>
                       </div>
                     ) : (
-                      <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                      <ul className="warm-list">
                         {section.items.map((sub, itemIdx) => {
                           const cycle = sub.billing_cycle ?? 'monthly';
                           const nextDate = nextRenewalDate(
@@ -696,27 +708,28 @@ export const SubscriptionsPage: FC = () => {
                                 </span>
                                 {cnyVal !== null ? (
                                   <span className="num text-[11px] text-[var(--ui-text-muted)] whitespace-nowrap">
-                                    ≈ ¥{cnyVal.toFixed(2)}
+                                    ≈ ¥{formatMoney(cnyVal, { sign: 'none', withCurrency: false })}
                                   </span>
                                 ) : null}
                               </div>
 
                               <div className="flex shrink-0 items-center gap-1">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => openRecordSheet(sub)}
-                                  className="hidden min-[600px]:inline-flex"
-                                >
-                                  <ReceiptIcon size={14} />
-                                  入账
-                                </Button>
+                                <span className="hidden min-[600px]:inline-flex">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => openRecordSheet(sub)}
+                                  >
+                                    <ReceiptIcon size={14} />
+                                    入账
+                                  </Button>
+                                </span>
                                 <OverflowMenu
                                   label={`操作：${sub.name}`}
                                   size={32}
                                   items={[
                                     {
-                                      label: '一键入账到流水',
+                                      label: '入账到流水',
                                       icon: <ReceiptIcon size={14} />,
                                       onSelect: () => openRecordSheet(sub),
                                     },
@@ -847,7 +860,7 @@ export const SubscriptionsPage: FC = () => {
                 <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{subErrors.amount}</p>
               ) : subPreviewCny !== null ? (
                 <p className="num text-[11px] text-[var(--ui-text-muted)]">
-                  ≈ ¥{subPreviewCny.toFixed(2)}（1 USD = ¥{exchangeRate.usd_cny.toFixed(4)}）
+                  ≈ ¥{formatMoney(subPreviewCny, { sign: 'none', withCurrency: false })}（1 USD = ¥{exchangeRate.usd_cny.toFixed(4)}）
                 </p>
               ) : null}
             </div>
@@ -1031,9 +1044,10 @@ export const SubscriptionsPage: FC = () => {
                 currency: recordTarget.currency,
               })}${
                 recordTarget.currency === 'USD'
-                  ? `（约 ¥${(
-                      toCnyCents(recordTarget.amount_cents, 'USD', exchangeRate.usd_cny) / 100
-                    ).toFixed(2)}）`
+                  ? `（约 ¥${formatMoney(
+                      toCnyCents(recordTarget.amount_cents, 'USD', exchangeRate.usd_cny) / 100,
+                      { sign: 'none', withCurrency: false }
+                    )}）`
                   : ''
               }`
             : undefined

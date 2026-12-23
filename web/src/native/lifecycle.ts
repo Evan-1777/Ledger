@@ -96,7 +96,7 @@ export const lifecycle = {
     try {
       await StatusBar.setStyle({ style: theme === 'dark' ? Style.Dark : Style.Light });
       await StatusBar.setBackgroundColor({
-        color: theme === 'dark' ? '#1c1815' : '#f5f1ea',
+        color: theme === 'dark' ? '#0d0906' : '#f7f2eb',
       });
     } catch {
       // Ignore on unsupported platforms

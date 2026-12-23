@@ -77,13 +77,13 @@
   --ui-surface-subtle: oklch(94.4% 0.012 74);
   --ui-surface-interactive-hover: oklch(89.4% 0.016 71);
   --ui-surface-interactive-active: oklch(85.8% 0.018 69);
-  --ui-glass-surface: oklch(97.8% 0.009 76 / 0.88);
-  --ui-glass-border: oklch(84.2% 0.015 71 / 0.72);
-  --ui-glass-blur: 16px;
+  --ui-glass-surface: oklch(97.8% 0.009 76 / 0.84);
+  --ui-glass-border: oklch(84.2% 0.015 71 / 0.56);
+  --ui-glass-blur: 20px;
   --ui-glass-fallback-surface: oklch(98.8% 0.007 78);
   --ui-border-subtle: oklch(88.0% 0.014 72);
   --ui-border-default: oklch(84.2% 0.015 71);
-  --ui-border-strong: oklch(72.5% 0.018 68);
+  --ui-border-strong: oklch(55% 0.018 68);
   --ui-border-focus: oklch(48.5% 0.120 44);
   --ui-shadow-none: none;
   --ui-shadow-float: 0 4px 16px oklch(22% 0.016 55 / 0.07);
@@ -98,8 +98,8 @@
   --ui-accent-contrast: var(--ui-override-accent-contrast, oklch(98.5% 0.005 75));
   --ui-control-track: oklch(84.5% 0.016 71);
   --ui-control-fill: oklch(48.5% 0.120 44);
-  --ui-control-detent: oklch(60.0% 0.016 66);
-  --ui-control-focus-ring: oklch(48.5% 0.120 44 / 0.30);
+  --ui-control-detent: oklch(51% 0.016 66);
+  --ui-control-focus-ring: oklch(48.5% 0.120 44);
   --ui-status-success-fg: oklch(44.0% 0.095 148);
   --ui-status-success-bg: oklch(92.0% 0.026 145);
   --ui-status-success-border: oklch(81.0% 0.050 146);
@@ -115,8 +115,8 @@
   color-scheme: light;
 }
 
-.dark [data-theme="warm"],
-.dark[data-theme="warm"],
+.dark [data-theme="warm"]:not([data-appearance="light"]),
+.dark[data-theme="warm"]:not([data-appearance="light"]),
 [data-theme="warm"][data-appearance="dark"] {
   --ui-surface-canvas: oklch(14.2% 0.010 56);
   --ui-surface-panel: oklch(18.4% 0.012 58);
@@ -124,13 +124,13 @@
   --ui-surface-subtle: oklch(16.4% 0.011 57);
   --ui-surface-interactive-hover: oklch(26.5% 0.014 60);
   --ui-surface-interactive-active: oklch(30.0% 0.015 61);
-  --ui-glass-surface: oklch(19.5% 0.012 58 / 0.88);
-  --ui-glass-border: oklch(32.0% 0.014 60 / 0.72);
-  --ui-glass-blur: 16px;
+  --ui-glass-surface: oklch(19.5% 0.012 58 / 0.84);
+  --ui-glass-border: oklch(32.0% 0.014 60 / 0.68);
+  --ui-glass-blur: 20px;
   --ui-glass-fallback-surface: oklch(22.8% 0.013 60);
   --ui-border-subtle: oklch(24.0% 0.012 59);
   --ui-border-default: oklch(28.5% 0.014 60);
-  --ui-border-strong: oklch(39.5% 0.017 62);
+  --ui-border-strong: oklch(58% 0.017 62);
   --ui-border-focus: oklch(71.0% 0.115 50);
   --ui-shadow-none: none;
   --ui-shadow-float: none;
@@ -145,8 +145,8 @@
   --ui-accent-contrast: var(--ui-override-accent-contrast, oklch(16.0% 0.014 52));
   --ui-control-track: oklch(26.5% 0.014 60);
   --ui-control-fill: oklch(71.0% 0.115 50);
-  --ui-control-detent: oklch(54.0% 0.015 62);
-  --ui-control-focus-ring: oklch(71.0% 0.115 50 / 0.34);
+  --ui-control-detent: oklch(60% 0.015 62);
+  --ui-control-focus-ring: oklch(71.0% 0.115 50);
   --ui-status-success-fg: oklch(74.0% 0.095 148);
   --ui-status-success-bg: oklch(25.0% 0.030 148);
   --ui-status-success-border: oklch(35.0% 0.050 148);
@@ -170,13 +170,13 @@
     --ui-surface-subtle: oklch(16.4% 0.011 57);
     --ui-surface-interactive-hover: oklch(26.5% 0.014 60);
     --ui-surface-interactive-active: oklch(30.0% 0.015 61);
-    --ui-glass-surface: oklch(19.5% 0.012 58 / 0.88);
-    --ui-glass-border: oklch(32.0% 0.014 60 / 0.72);
-    --ui-glass-blur: 16px;
+    --ui-glass-surface: oklch(19.5% 0.012 58 / 0.84);
+    --ui-glass-border: oklch(32.0% 0.014 60 / 0.68);
+    --ui-glass-blur: 20px;
     --ui-glass-fallback-surface: oklch(22.8% 0.013 60);
     --ui-border-subtle: oklch(24.0% 0.012 59);
     --ui-border-default: oklch(28.5% 0.014 60);
-    --ui-border-strong: oklch(39.5% 0.017 62);
+    --ui-border-strong: oklch(58% 0.017 62);
     --ui-border-focus: oklch(71.0% 0.115 50);
     --ui-shadow-none: none;
     --ui-shadow-float: none;
@@ -191,8 +191,8 @@
     --ui-accent-contrast: var(--ui-override-accent-contrast, oklch(16.0% 0.014 52));
     --ui-control-track: oklch(26.5% 0.014 60);
     --ui-control-fill: oklch(71.0% 0.115 50);
-    --ui-control-detent: oklch(54.0% 0.015 62);
-    --ui-control-focus-ring: oklch(71.0% 0.115 50 / 0.34);
+    --ui-control-detent: oklch(60% 0.015 62);
+    --ui-control-focus-ring: oklch(71.0% 0.115 50);
     --ui-status-success-fg: oklch(74.0% 0.095 148);
     --ui-status-success-bg: oklch(25.0% 0.030 148);
     --ui-status-success-border: oklch(35.0% 0.050 148);
@@ -229,14 +229,28 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  [data-theme="warm"] {
+  :root,
+  [data-theme="warm"],
+  [data-theme="warm"][data-appearance="light"],
+  .dark [data-theme="warm"]:not([data-appearance="light"]),
+  .dark[data-theme="warm"]:not([data-appearance="light"]),
+  [data-theme="warm"][data-appearance="dark"],
+  [data-theme="warm"]:not([data-appearance="light"]) {
     --ui-glass-surface: var(--ui-glass-fallback-surface);
+    --ui-glass-blur: 0px;
   }
 }
 
 @supports not (backdrop-filter: blur(1px)) {
-  [data-theme="warm"] {
+  :root,
+  [data-theme="warm"],
+  [data-theme="warm"][data-appearance="light"],
+  .dark [data-theme="warm"]:not([data-appearance="light"]),
+  .dark[data-theme="warm"]:not([data-appearance="light"]),
+  [data-theme="warm"][data-appearance="dark"],
+  [data-theme="warm"]:not([data-appearance="light"]) {
     --ui-glass-surface: var(--ui-glass-fallback-surface);
+    --ui-glass-blur: 0px;
   }
 }
 

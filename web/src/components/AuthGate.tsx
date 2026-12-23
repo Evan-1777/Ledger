@@ -18,6 +18,8 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
   const passwordId = useId();
   const serverId = useId();
 
+  const errorId = useId();
+
   useEffect(() => {
     if (serverUrl) setRawServerUrl(serverUrl);
   }, [serverUrl]);
@@ -151,13 +153,14 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
                 }}
                 disabled={busy}
                 aria-invalid={Boolean(displayError)}
+                aria-describedby={displayError ? errorId : undefined}
                 className="warm-input pr-11"
               />
               <button
                 type="button"
                 aria-label={showPassword ? '隐藏密码' : '显示密码'}
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-1.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-[var(--ui-text-muted)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] cursor-pointer"
+                className="touch-target absolute right-1.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-[var(--ui-text-muted)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] cursor-pointer"
               >
                 {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
               </button>
@@ -166,6 +169,7 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
 
           {displayError ? (
             <p
+              id={errorId}
               role="alert"
               className="rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-status-danger-border)] bg-[var(--ui-status-danger-bg)] px-3 py-2 text-[13px] text-[var(--ui-status-danger-fg)]"
             >

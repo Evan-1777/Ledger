@@ -1,6 +1,8 @@
 import {
+  createContext,
   forwardRef,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,12 +11,30 @@ import {
 } from 'react';
 import type { ButtonHTMLAttributes, FC, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button as RadixButton } from '@radix-ui/themes';
+import { Button as RadixButton, Tooltip as RadixTooltip } from '@radix-ui/themes';
 import { formatAmount, resolveTone } from '../lib/format';
 import type { AmountTone } from '../lib/format';
 import { lifecycle } from '../native/lifecycle';
 import { AlertIcon, CheckIcon, CloseIcon, MoreIcon } from './Icons';
 import { useOverlayRegistration } from './OverlayStack';
+
+/* ── Tooltip Provider readiness flag (avoids crashing unit tests without <Theme>) ── */
+
+const TooltipReadyContext = createContext(false);
+
+export const TooltipReadyProvider: FC<{ children: ReactNode }> = ({ children }) => (
+  <TooltipReadyContext.Provider value={true}>{children}</TooltipReadyContext.Provider>
+);
+
+/* ── Optional Mobile Header Slot (populated by AppShell on < 840px) ── */
+
+export interface MobileHeaderSlotAPI {
+  isMobile: boolean;
+  setTitle: (title: string) => void;
+  trailingEl: HTMLDivElement | null;
+}
+
+export const MobileHeaderSlotContext = createContext<MobileHeaderSlotAPI | null>(null);
 
 /* ── Shared focus & scroll helpers ─────────────────────────── */
 
@@ -61,7 +81,7 @@ function getToneColor(tone: AmountTone): string {
   }
 }
 
-/* ── PageHeader ────────────────────────────────────────────── */
+/* ── PageHeader (desktop inline, mobile single-title collapsing top bar) ── */
 
 export interface PageHeaderProps {
   title: string;
@@ -69,19 +89,40 @@ export interface PageHeaderProps {
   trailing?: ReactNode;
 }
 
-export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle, trailing }) => (
-  <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-    <div className="min-w-0">
-      <h1 className="truncate text-[22px] font-semibold leading-[1.2] tracking-[-0.02em] text-[var(--ui-text-primary)] min-[840px]:text-[26px]">
-        {title}
-      </h1>
-      {subtitle ? (
-        <p className="mt-1 text-[13px] text-[var(--ui-text-muted)]">{subtitle}</p>
-      ) : null}
-    </div>
-    {trailing ? <div className="flex shrink-0 items-center gap-2">{trailing}</div> : null}
-  </header>
-);
+export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle, trailing }) => {
+  const mobileSlot = useContext(MobileHeaderSlotContext);
+  const useMobileSlot = Boolean(mobileSlot?.isMobile);
+
+  useLayoutEffect(() => {
+    if (!mobileSlot?.isMobile) return;
+    mobileSlot.setTitle(title);
+  }, [mobileSlot, title]);
+
+  if (useMobileSlot && mobileSlot) {
+    return (
+      <>
+        {trailing && mobileSlot.trailingEl ? createPortal(trailing, mobileSlot.trailingEl) : null}
+        {subtitle ? (
+          <p className="-mt-1 text-[13px] leading-snug text-[var(--ui-text-muted)]">{subtitle}</p>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <header className="mb-1 flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0">
+        <h1 className="truncate text-[24px] font-semibold leading-[1.2] tracking-[-0.022em] text-[var(--ui-text-primary)] min-[840px]:text-[26px]">
+          {title}
+        </h1>
+        {subtitle ? (
+          <p className="mt-1 text-[13px] text-[var(--ui-text-muted)]">{subtitle}</p>
+        ) : null}
+      </div>
+      {trailing ? <div className="flex shrink-0 items-center gap-2">{trailing}</div> : null}
+    </header>
+  );
+};
 
 /* ── HeroBand ──────────────────────────────────────────────── */
 
@@ -125,7 +166,7 @@ export const HeroBand: FC<HeroBandProps> = ({
 
     {metrics && metrics.length > 0 ? (
       <div
-        className="mt-5 grid gap-2.5 border-t border-[var(--ui-border-subtle)] pt-4 min-[600px]:gap-4"
+        className="mt-5 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 border-t border-[var(--ui-border-subtle)]/70 pt-4 min-[600px]:grid min-[600px]:gap-5"
         style={{
           gridTemplateColumns: `repeat(${Math.min(metrics.length, 3)}, minmax(0, 1fr))`,
         }}
@@ -134,7 +175,7 @@ export const HeroBand: FC<HeroBandProps> = ({
           <div key={idx} className="min-w-0">
             <div className="text-[12px] text-[var(--ui-text-muted)]">{m.label}</div>
             <div
-              className="num mt-1 truncate text-[14px] font-semibold leading-snug min-[420px]:text-[15px] min-[600px]:text-[16px] min-[840px]:text-[18px]"
+              className="num mt-1 whitespace-nowrap text-[14.5px] font-semibold leading-snug min-[600px]:truncate min-[600px]:text-[16px] min-[840px]:text-[18px]"
               style={{
                 color:
                   m.tone === 'expense'
@@ -160,7 +201,7 @@ export const HeroBand: FC<HeroBandProps> = ({
   </section>
 );
 
-/* ── GroupedCard ───────────────────────────────────────────── */
+/* ── GroupedCard (low-border tonal container) ──────────────── */
 
 export interface GroupedCardProps {
   title?: ReactNode;
@@ -179,20 +220,18 @@ export const GroupedCard: FC<GroupedCardProps> = ({
   padded = false,
   subtle = false,
 }) => (
-  <section
-    className={`${subtle ? 'warm-panel' : 'warm-card'} ${className}`}
-  >
+  <section className={`${subtle ? 'warm-panel' : 'warm-card'} ${className}`}>
     {title || trailing ? (
-      <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--ui-border-subtle)]">
+      <div className="flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5">
         <div className="min-w-0 text-[13px] font-semibold text-[var(--ui-text-primary)]">{title}</div>
         {trailing ? <div className="flex shrink-0 items-center gap-2">{trailing}</div> : null}
       </div>
     ) : null}
-    <div className={padded ? 'p-4' : ''}>{children}</div>
+    <div className={padded ? (title || trailing ? 'px-4 pb-4 pt-1' : 'p-4') : ''}>{children}</div>
   </section>
 );
 
-/* ── Button (built on Radix Themes + .ui-design warm tokens) ─ */
+/* ── Button (built on Radix Themes + .ui-design v0.2.2 03 §1) ─ */
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'accent' | 'secondary' | 'ghost' | 'danger';
@@ -216,24 +255,22 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({
     ? 'solid'
     : variant === 'ghost'
       ? 'ghost'
-      : isDanger
-        ? 'soft'
-        : 'soft';
+      : 'soft';
 
   const sizeClasses =
     size === 'sm'
-      ? '!h-8 !px-3.5 text-[13px]'
+      ? '!h-8 !px-3 text-[13px]'
       : size === 'lg'
         ? '!h-11 !px-5 text-[14px]'
-        : '!h-9 !px-4 text-[13px]';
+        : '!h-8 !px-3.5 text-[14px] max-[599px]:!h-10';
 
   const variantClasses = isSolidAccent
-    ? '!bg-[var(--ui-accent-solid)] !text-[var(--ui-accent-contrast)] hover:!bg-[var(--ui-accent-hover)]'
+    ? 'ui-btn-solid'
     : isDanger
-      ? '!bg-[var(--ui-status-danger-bg)] !text-[var(--ui-status-danger-fg)] border border-[var(--ui-status-danger-border)] hover:!opacity-90'
+      ? 'ui-btn-danger'
       : variant === 'ghost'
-        ? '!m-0 !bg-transparent !text-[var(--ui-text-secondary)] hover:!bg-[var(--ui-surface-interactive-hover)] hover:!text-[var(--ui-text-primary)]'
-        : '!bg-[var(--ui-surface-panel)] !text-[var(--ui-text-primary)] border border-[var(--ui-border-default)] hover:!bg-[var(--ui-surface-interactive-hover)]';
+        ? 'ui-btn-ghost !m-0'
+        : 'ui-btn-secondary';
 
   return (
     <RadixButton
@@ -241,13 +278,14 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({
       type={type}
       variant={radixVariant}
       disabled={disabled || loading}
-      className={`!inline-flex !items-center !justify-center !gap-1.5 !rounded-[var(--ui-radius-ctrl)] !font-medium !whitespace-nowrap !cursor-pointer !transition-colors !shadow-none disabled:!opacity-45 disabled:!cursor-not-allowed ${sizeClasses} ${variantClasses} ${className}`}
+      aria-busy={loading || undefined}
+      className={`!inline-flex !items-center !justify-center !gap-2 !rounded-[var(--ui-radius-ctrl)] !font-medium !whitespace-nowrap !cursor-pointer !transition-colors !duration-150 !shadow-none ${sizeClasses} ${variantClasses} ${loading ? 'ui-btn-loading' : ''} ${className}`}
       {...(rest as Record<string, unknown>)}
     >
       {loading ? (
         <span
           aria-hidden="true"
-          className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+          className="inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
         />
       ) : null}
       {children}
@@ -256,7 +294,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({
 });
 Button.displayName = 'Button';
 
-/* ── IconButton (icon-first + 44px touch target + optional tooltip) ── */
+/* ── IconButton (icon-first + 44px touch target + Radix Tooltip 350ms) ── */
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
@@ -268,7 +306,7 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(({
   label,
-  size = 34,
+  size = 32,
   active = false,
   tone = 'default',
   showTooltip = false,
@@ -277,30 +315,40 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(({
   type = 'button',
   ...rest
 }, ref) => {
+  const tooltipReady = useContext(TooltipReadyContext);
   const toneClass =
     tone === 'danger'
-      ? 'text-[var(--ui-status-danger-fg)] hover:bg-[var(--ui-status-danger-bg)]'
+      ? 'text-[var(--ui-status-danger-fg)] hover:bg-[var(--ui-status-danger-bg)] active:shadow-[inset_0_0_0_1px_var(--ui-status-danger-fg)]'
       : tone === 'accent' || active
         ? 'text-[var(--ui-accent-text)] bg-[var(--ui-accent-soft)]'
-        : 'text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]';
+        : 'text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] active:bg-[var(--ui-surface-interactive-active)]';
 
-  return (
+  const buttonNode = (
     <button
       ref={ref}
       type={type}
       aria-label={label}
-      title={showTooltip ? label : undefined}
+      title={showTooltip && !tooltipReady ? label : undefined}
       style={{ width: size, height: size }}
-      className={`touch-target inline-flex shrink-0 items-center justify-center rounded-[var(--ui-radius-ctrl)] transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${toneClass} ${className}`}
+      className={`touch-target inline-flex shrink-0 items-center justify-center rounded-[var(--ui-radius-ctrl)] transition-colors duration-150 cursor-pointer disabled:bg-transparent disabled:text-[var(--ui-text-muted)] disabled:cursor-not-allowed ${toneClass} ${className}`}
       {...rest}
     >
       {children}
     </button>
   );
+
+  if (showTooltip && tooltipReady && !rest.disabled) {
+    return (
+      <RadixTooltip content={label} delayDuration={350}>
+        {buttonNode}
+      </RadixTooltip>
+    );
+  }
+  return buttonNode;
 });
 IconButton.displayName = 'IconButton';
 
-/* ── CapsuleTabs / SegmentedControl (.ui-design §7 sliding capsule) ── */
+/* ── CapsuleTabs / SegmentedControl (.ui-design 01 §7) ──────── */
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -351,11 +399,44 @@ export function CapsuleTabs<T extends string>({
     return () => ro.disconnect();
   }, [measure]);
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    const enabledIndices = options
+      .map((opt, idx) => (opt.disabled ? -1 : idx))
+      .filter((idx) => idx >= 0);
+    if (enabledIndices.length === 0) return;
+
+    const currentIdx = options.findIndex((o) => o.value === value);
+    const pos = enabledIndices.indexOf(currentIdx);
+    let nextIdx: number | null = null;
+
+    if (e.key === 'ArrowRight') {
+      nextIdx = enabledIndices[(pos + 1) % enabledIndices.length];
+    } else if (e.key === 'ArrowLeft') {
+      nextIdx = enabledIndices[(pos - 1 + enabledIndices.length) % enabledIndices.length];
+    } else if (e.key === 'Home') {
+      nextIdx = enabledIndices[0];
+    } else if (e.key === 'End') {
+      nextIdx = enabledIndices[enabledIndices.length - 1];
+    }
+
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const target = options[nextIdx];
+      itemRefs.current[nextIdx]?.focus();
+      if (target && target.value !== value) {
+        void lifecycle.impactLight();
+        onChange(target.value);
+      }
+    }
+  };
+
   return (
     <div
       ref={railRef}
       role="tablist"
       aria-label={ariaLabel}
+      onKeyDown={handleKeyDown}
       className={`capsule-rail ${fullWidth ? 'flex w-full' : 'inline-flex'} ${className}`}
     >
       {indicator && indicator.width > 0 ? (
@@ -380,6 +461,7 @@ export function CapsuleTabs<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
             data-active={active ? 'true' : 'false'}
             disabled={isDisabled}
             onClick={() => {
@@ -437,7 +519,7 @@ export function PillTabs<T extends string>({
             className={`inline-flex h-8 items-center gap-1.5 rounded-[var(--ui-radius-pill)] px-3 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               active
                 ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-semibold'
-                : 'bg-[var(--ui-surface-panel)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+                : 'bg-[var(--ui-surface-subtle)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
             }`}
           >
             <span>{opt.label}</span>
@@ -493,10 +575,10 @@ export const FilterChip: FC<FilterChipProps> = ({
   className = '',
 }) => (
   <span
-    className={`inline-flex h-8 items-center gap-1 rounded-[var(--ui-radius-pill)] border px-3 text-[12px] font-medium whitespace-nowrap transition-colors ${
+    className={`inline-flex h-8 items-center gap-1 rounded-[var(--ui-radius-pill)] px-3 text-[12px] font-medium whitespace-nowrap transition-colors ${
       active
-        ? 'border-[var(--ui-accent-solid)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
-        : 'border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)]'
+        ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] shadow-[inset_0_0_0_1px_var(--ui-accent-solid)]'
+        : 'bg-[var(--ui-surface-subtle)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
     } ${className}`}
   >
     {onClick ? (
@@ -548,7 +630,7 @@ export const AmountText: FC<AmountTextProps> = ({
   );
 };
 
-/* ── ProgressRail ──────────────────────────────────────────── */
+/* ── ProgressRail (read-only indicator, no drag handle) ────── */
 
 export interface ProgressRailProps {
   ratio: number; // 0..100
@@ -640,7 +722,7 @@ export const ErrorState: FC<ErrorStateProps> = ({ message, onRetry }) => (
   </div>
 );
 
-/* ── SheetDialog (Portal + LIFO OverlayStack + Android keyboard safe) ── */
+/* ── SheetDialog (12px top radius, 16px mobile padding, LIFO stack) ── */
 
 export interface SheetDialogProps {
   open: boolean;
@@ -749,7 +831,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         aria-hidden="true"
         onClick={safeClose}
         style={{ backgroundColor: 'var(--scrim)' }}
-        className="fixed inset-0"
+        className="warm-scrim-enter fixed inset-0"
       />
       <div
         ref={panelRef}
@@ -759,11 +841,11 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         tabIndex={-1}
         className={`sheet-surface relative z-10 flex w-full flex-col overflow-hidden outline-none ${
           isDrawer
-            ? 'max-h-[90%] rounded-t-[16px] min-[840px]:h-full min-[840px]:max-h-full min-[840px]:w-[400px] min-[840px]:rounded-none min-[840px]:rounded-l-[16px]'
-            : `max-h-[92%] rounded-t-[16px] min-[840px]:max-h-[86%] min-[840px]:rounded-[var(--ui-radius-card)] ${maxWidthClass}`
+            ? 'warm-sheet-enter warm-drawer-enter max-h-[90%] rounded-t-[var(--ui-radius-card)] min-[840px]:h-full min-[840px]:max-h-full min-[840px]:w-[400px] min-[840px]:rounded-none min-[840px]:rounded-l-[var(--ui-radius-card)]'
+            : `warm-sheet-enter warm-dialog-enter max-h-[92%] rounded-t-[var(--ui-radius-card)] min-[840px]:max-h-[86%] min-[840px]:rounded-[var(--ui-radius-card)] ${maxWidthClass}`
         }`}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--ui-border-subtle)] px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--ui-border-subtle)]/80 px-4 py-3.5 min-[840px]:px-5 min-[840px]:py-4">
           <div className="min-w-0">
             <h2 id={titleId} className="truncate text-[16px] font-semibold text-[var(--ui-text-primary)]">
               {title}
@@ -777,14 +859,14 @@ export const SheetDialog: FC<SheetDialogProps> = ({
           </IconButton>
         </div>
 
-        <div ref={bodyRef} className="flex-1 overflow-y-auto px-5 py-4">
+        <div ref={bodyRef} className="flex-1 overflow-y-auto px-4 py-4 min-[840px]:px-5">
           {children}
         </div>
 
         {footer ? (
           <div
             style={{ paddingBottom: 'var(--sheet-safe-bottom, 16px)' }}
-            className="flex items-center justify-end gap-2.5 border-t border-[var(--ui-border-subtle)] bg-[var(--ui-surface-elevated)] px-5 pt-3.5"
+            className="flex items-center justify-end gap-2 border-t border-[var(--ui-border-subtle)]/80 bg-[var(--ui-surface-elevated)] px-4 pt-3 min-[840px]:px-5 min-[840px]:pt-3.5"
           >
             {footer}
           </div>
@@ -799,7 +881,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
   return createPortal(content, document.body);
 };
 
-/* ── ConfirmDialog ─────────────────────────────────────────── */
+/* ── ConfirmDialog (400px / 24px desktop, 16px mobile inset per 01 §8) ── */
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -833,6 +915,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
   const titleId = useId();
   const descId = useId();
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const safeCancel = useCallback(() => {
     if (!effectiveBusy) onCancel();
@@ -847,40 +930,44 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const unlock = lockBodyScroll();
     const timer = setTimeout(() => cancelRef.current?.focus({ preventScroll: true }), 20);
     return () => {
       clearTimeout(timer);
       unlock();
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus({ preventScroll: true });
+      }
     };
   }, [open]);
 
   if (!open) return null;
 
   const content = (
-    <div className="fixed inset-0 z-[400] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[400] flex items-center justify-center px-4">
       <div
         aria-hidden="true"
         onClick={safeCancel}
         style={{ backgroundColor: 'var(--scrim)' }}
-        className="fixed inset-0"
+        className="warm-scrim-enter fixed inset-0"
       />
       <div
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyText ? descId : undefined}
-        className="sheet-surface relative z-10 w-full max-w-[380px] rounded-[var(--ui-radius-card)] p-5"
+        className="sheet-surface warm-dialog-enter relative z-10 w-full max-w-[400px] rounded-[var(--ui-radius-card)] p-4 min-[840px]:p-6"
       >
         <h2 id={titleId} className="text-[16px] font-semibold text-[var(--ui-text-primary)]">
           {title}
         </h2>
         {bodyText ? (
-          <p id={descId} className="mt-2 text-[13px] leading-relaxed text-[var(--ui-text-secondary)]">
+          <p id={descId} className="mt-2 text-[14px] leading-relaxed text-[var(--ui-text-secondary)]">
             {bodyText}
           </p>
         ) : null}
-        <div className="mt-5 flex items-center justify-end gap-2.5">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
           <Button ref={cancelRef} variant="secondary" onClick={safeCancel} disabled={effectiveBusy}>
             {cancelLabel}
           </Button>
@@ -900,7 +987,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
   return createPortal(content, document.body);
 };
 
-/* ── OverflowMenu ──────────────────────────────────────────── */
+/* ── OverflowMenu (01 §8: p-1 container, 32px desktop / 44px touch rows, shared icon column) ── */
 
 export interface OverflowMenuItem {
   label: string;
@@ -919,15 +1006,20 @@ export interface OverflowMenuProps {
 export const OverflowMenu: FC<OverflowMenuProps> = ({
   label = '更多操作',
   items,
-  size = 34,
+  size = 32,
 }) => {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
+  const hasAnyIcon = items.some((item) => Boolean(item.icon));
+
   const menuId = useId();
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback(() => {
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  }, []);
   useOverlayRegistration({
     id: `menu-${menuId}`,
     active: open,
@@ -938,7 +1030,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
       const menuWidth = 176;
-      const estimatedHeight = items.length * 38 + 12;
+      const estimatedHeight = items.length * 36 + 8;
       const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
       const spaceBelow = window.innerHeight - rect.bottom;
       const top =
@@ -1017,9 +1109,9 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
               style={{
                 top: pos?.top ?? 64,
                 left: pos?.left ?? 16,
-                minWidth: 172,
+                minWidth: 168,
               }}
-              className="warm-float fixed z-[400] rounded-[var(--ui-radius-card)] p-1.5"
+              className="warm-float warm-dialog-enter fixed z-[400] rounded-[var(--ui-radius-card)] p-1"
             >
               {items.map((item, idx) => (
                 <button
@@ -1032,13 +1124,17 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
                     setOpen(false);
                     item.onSelect();
                   }}
-                  className={`flex w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-left text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  className={`flex min-h-[32px] w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2 text-left text-[13px] font-medium transition-colors cursor-pointer max-[599px]:min-h-[44px] max-[599px]:px-4 disabled:text-[var(--ui-text-muted)] disabled:cursor-not-allowed ${
                     item.danger
                       ? 'text-[var(--ui-status-danger-fg)] hover:bg-[var(--ui-status-danger-bg)]'
                       : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-surface-interactive-hover)]'
                   }`}
                 >
-                  {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
+                  {hasAnyIcon ? (
+                    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                      {item.icon}
+                    </span>
+                  ) : null}
                   <span className="truncate">{item.label}</span>
                 </button>
               ))}

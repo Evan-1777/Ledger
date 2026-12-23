@@ -85,19 +85,25 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
 
-  // Sync .ui-design/ warm theme attributes, .dark class, theme-color, and Capacitor status bar
+  // Sync .ui-design/ v0.2.2 warm theme attributes:
+  // explicit mode sets data-appearance & .dark; system mode removes both so CSS media query drives tokens.
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = 'warm';
-    root.dataset.appearance = resolvedTheme;
-    root.classList.toggle('dark', resolvedTheme === 'dark');
+    if (themeMode === 'light' || themeMode === 'dark') {
+      root.dataset.appearance = themeMode;
+      root.classList.toggle('dark', themeMode === 'dark');
+    } else {
+      delete root.dataset.appearance;
+      root.classList.remove('dark');
+    }
     root.style.colorScheme = resolvedTheme;
-    const bg = resolvedTheme === 'dark' ? '#1c1815' : '#f5f1ea';
+    const bg = resolvedTheme === 'dark' ? '#0d0906' : '#f7f2eb';
     root.style.backgroundColor = bg;
     const meta = document.querySelector('meta[name="theme-color"]');
     meta?.setAttribute('content', bg);
     void lifecycle.syncStatusBar(resolvedTheme);
-  }, [resolvedTheme]);
+  }, [themeMode, resolvedTheme]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     setThemeModeState(mode);

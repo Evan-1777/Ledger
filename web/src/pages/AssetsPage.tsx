@@ -120,7 +120,10 @@ export const AssetsPage: FC = () => {
       setCalibrateTarget(null);
       showToast(
         'success',
-        `${calibrateTarget.name}已校准（${res.delta >= 0 ? '+' : ''}¥${res.delta.toFixed(2)}）`
+        `${calibrateTarget.name}已校准（${res.delta >= 0 ? '+' : '−'}¥${formatMoney(
+          Math.abs(res.delta),
+          { sign: 'none', withCurrency: false }
+        )}）`
       );
       await Promise.all([
         onConfigMutated(),
@@ -160,12 +163,15 @@ export const AssetsPage: FC = () => {
           <HeroBand
             eyebrow="净资产"
             primary={
-              <span>
-                {!assetsHidden ? (
+              assetsHidden ? (
+                MASK
+              ) : (
+                <span>
+                  {derived.netAssets < 0 ? '−' : ''}
                   <span className="mr-0.5 text-[22px] font-medium text-[var(--ui-text-muted)]">¥</span>
-                ) : null}
-                {renderMoney(derived.netAssets, { sign: 'auto', withCurrency: false })}
-              </span>
+                  {formatMoney(Math.abs(derived.netAssets), { sign: 'none', withCurrency: false })}
+                </span>
+              )
             }
             action={
               <IconButton
@@ -272,7 +278,7 @@ export const AssetsPage: FC = () => {
                     暂无资产渠道
                   </p>
                 ) : (
-                  <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                  <ul className="warm-list">
                     {derived.assets.map((ch, idx) => {
                       const canHighlight = ch.share > 0;
                       const isOverdrawn = ch.remaining_balance < 0;
@@ -317,14 +323,24 @@ export const AssetsPage: FC = () => {
                                   : 'var(--ui-text-primary)',
                               }}
                             >
-                              {assetsHidden
-                                ? MASK
-                                : `${isOverdrawn ? '−' : ''}${renderMoney(ch.remaining_balance)}`}
+                              {assetsHidden ? (
+                                MASK
+                              ) : (
+                                <>
+                                  {isOverdrawn ? '−' : ''}
+                                  <span className="mr-0.5 text-[12px] font-medium text-[var(--ui-text-muted)]">¥</span>
+                                  {formatMoney(Math.abs(ch.remaining_balance), {
+                                    sign: 'none',
+                                    withCurrency: false,
+                                  })}
+                                </>
+                              )}
                             </span>
                             <IconButton
                               label={`校准余额：${ch.name}`}
                               size={30}
                               showTooltip
+                              className="text-[var(--ui-text-muted)]"
                               onClick={() =>
                                 openCalibrate({
                                   id: ch.id,
@@ -363,7 +379,7 @@ export const AssetsPage: FC = () => {
                     暂无负债渠道
                   </p>
                 ) : (
-                  <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                  <ul className="warm-list">
                     {derived.liabilities.map((ch) => {
                       const highUsage = ch.credit_limit > 0 && ch.usage_rate >= 80;
                       return (
@@ -390,12 +406,23 @@ export const AssetsPage: FC = () => {
                                       : 'var(--ui-text-primary)',
                                 }}
                               >
-                                {assetsHidden ? MASK : renderMoney(ch.current_debt)}
+                                {assetsHidden ? (
+                                  MASK
+                                ) : (
+                                  <>
+                                    <span className="mr-0.5 text-[12px] font-medium opacity-70">¥</span>
+                                    {formatMoney(ch.current_debt, {
+                                      sign: 'none',
+                                      withCurrency: false,
+                                    })}
+                                  </>
+                                )}
                               </span>
                               <IconButton
                                 label={`校准欠款：${ch.name}`}
                                 size={30}
                                 showTooltip
+                                className="text-[var(--ui-text-muted)]"
                                 onClick={() =>
                                   openCalibrate({
                                     id: ch.id,
@@ -497,6 +524,8 @@ export const AssetsPage: FC = () => {
                 type="text"
                 inputMode="decimal"
                 value={calibrateInput}
+                aria-invalid={Boolean(calibrateError)}
+                aria-describedby={calibrateError ? 'calibrate-amount-err' : undefined}
                 onChange={(e) => {
                   const re =
                     calibrateTarget.type === 'liability'
@@ -513,7 +542,7 @@ export const AssetsPage: FC = () => {
 
             {previewDelta !== null && Math.abs(previewDelta) >= 0.005 ? (
               <div className="flex items-center justify-between text-[12px] text-[var(--ui-text-secondary)]">
-                <span>校准差额（不影响收支统计）</span>
+                <span>校准差额 · 不计收支</span>
                 <span
                   className="num font-semibold"
                   style={{
@@ -534,7 +563,9 @@ export const AssetsPage: FC = () => {
             ) : null}
 
             {calibrateError ? (
-              <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{calibrateError}</p>
+              <p id="calibrate-amount-err" className="text-[12px] text-[var(--ui-status-danger-fg)]">
+                {calibrateError}
+              </p>
             ) : null}
           </div>
         ) : null}

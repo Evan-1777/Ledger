@@ -506,11 +506,9 @@ export const SettingsPage: FC = () => {
       </form>
 
       {cat.tags.length === 0 ? (
-        <p className="py-6 text-center text-[13px] text-[var(--ui-text-muted)]">
-          暂无细分标签，请至少添加 1 个以便记账
-        </p>
+        <p className="py-6 text-center text-[13px] text-[var(--ui-text-muted)]">暂无细分标签</p>
       ) : (
-        <ul className="divide-y divide-[var(--ui-border-subtle)] rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-subtle)]">
+        <ul className="warm-list rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)]">
           {cat.tags.map((tag) => (
             <li key={tag.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
               {renamingTagId === tag.id ? (
@@ -649,18 +647,24 @@ export const SettingsPage: FC = () => {
             </form>
 
             <GroupedCard>
-              <ul className="divide-y divide-[var(--ui-border-subtle)]">
+              <ul className="warm-list">
                 {userCategories.map((cat, idx) => {
                   const selected = activeCategoryId === cat.id;
                   return (
                     <li
                       key={cat.id}
-                      className={`flex items-center justify-between gap-2 px-4 py-3 transition-colors ${
+                      className={`relative flex items-center justify-between gap-2 px-4 py-3 transition-colors ${
                         selected
                           ? 'bg-[var(--ui-accent-soft)]/70'
                           : 'hover:bg-[var(--ui-surface-interactive-hover)]/45'
                       }`}
                     >
+                      {selected ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-[var(--ui-accent-solid)]"
+                        />
+                      ) : null}
                       {renamingCatId === cat.id ? (
                         <form
                           onSubmit={(e) => {
@@ -761,12 +765,12 @@ export const SettingsPage: FC = () => {
                 title={
                   <span className="inline-flex items-center gap-1.5 text-[var(--ui-text-muted)]">
                     <LockIcon size={13} />
-                    系统内置分类（只读）
+                    系统内置分类
                   </span>
                 }
                 subtle
               >
-                <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                <ul className="warm-list">
                   {systemCategories.map((cat) => (
                     <li key={cat.id} className="flex items-center justify-between px-4 py-2.5 text-[13px]">
                       <span className="text-[var(--ui-text-secondary)]">{cat.name}</span>
@@ -789,9 +793,7 @@ export const SettingsPage: FC = () => {
               {activeCategory ? (
                 renderTagManagerBody(activeCategory)
               ) : (
-                <p className="py-10 text-center text-[13px] text-[var(--ui-text-muted)]">
-                  选择左侧分类以管理其细分标签
-                </p>
+                <p className="py-10 text-center text-[13px] text-[var(--ui-text-muted)]">选择分类</p>
               )}
             </GroupedCard>
           ) : null}
@@ -812,7 +814,7 @@ export const SettingsPage: FC = () => {
                 暂无资产渠道
               </p>
             ) : (
-              <ul className="divide-y divide-[var(--ui-border-subtle)]">
+              <ul className="warm-list">
                 {assetChannels.map((ch) => (
                   <li key={ch.id} className="flex items-center justify-between gap-2 px-4 py-3">
                     <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
@@ -856,7 +858,7 @@ export const SettingsPage: FC = () => {
                 暂无负债渠道
               </p>
             ) : (
-              <ul className="divide-y divide-[var(--ui-border-subtle)]">
+              <ul className="warm-list">
                 {liabilityChannels.map((ch) => (
                   <li key={ch.id} className="flex items-center justify-between gap-2 px-4 py-3">
                     <div className="min-w-0">
@@ -897,7 +899,7 @@ export const SettingsPage: FC = () => {
         <GroupedCard
           title="常用记账模板"
           trailing={
-            <Button variant="primary" size="sm" onClick={() => openTemplateDialog()}>
+            <Button variant="secondary" size="sm" onClick={() => openTemplateDialog()}>
               <PlusIcon size={14} />
               新建模板
             </Button>
@@ -908,11 +910,11 @@ export const SettingsPage: FC = () => {
               <BookmarkIcon size={22} className="text-[var(--ui-text-muted)]" />
               <p className="text-[14px] font-medium text-[var(--ui-text-primary)]">暂无常用模板</p>
               <Button variant="secondary" size="sm" onClick={() => openTemplateDialog()}>
-                创建第一个模板
+                创建模板
               </Button>
             </div>
           ) : (
-            <ul className="divide-y divide-[var(--ui-border-subtle)]">
+            <ul className="warm-list">
               {templates.map((tpl) => (
                 <li key={tpl.id} className="flex items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0 flex-1">
@@ -937,7 +939,9 @@ export const SettingsPage: FC = () => {
                     </div>
                   </div>
                   <span className="num shrink-0 text-[14px] font-semibold text-[var(--ui-text-primary)]">
-                    {tpl.amount > 0 ? `¥${tpl.amount.toFixed(2)}` : '不限额'}
+                    {tpl.amount > 0
+                      ? `¥${formatMoney(tpl.amount, { sign: 'none', withCurrency: false })}`
+                      : '不限额'}
                   </span>
                   <OverflowMenu
                     label={`模板操作：${tpl.name}`}
@@ -979,7 +983,7 @@ export const SettingsPage: FC = () => {
                   className="warm-input num w-36"
                 />
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   size="sm"
                   loading={exchangeRateSaving}
                   onClick={() => {
@@ -1395,7 +1399,7 @@ export const SettingsPage: FC = () => {
           <div className="flex flex-col gap-3.5">
             <div className="grid grid-cols-3 gap-2.5 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-3 text-center">
               <div>
-                <div className="text-[11px] text-[var(--ui-text-muted)]">解析总行数</div>
+                <div className="text-[11px] text-[var(--ui-text-muted)]">总行数</div>
                 <div className="num mt-0.5 text-[16px] font-semibold text-[var(--ui-text-primary)]">
                   {importPreview.total_rows}
                 </div>
@@ -1451,7 +1455,7 @@ export const SettingsPage: FC = () => {
                 <div className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-surface-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--ui-text-muted)]">
                   前 {importPreview.preview.length} 笔样例预览
                 </div>
-                <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                <ul className="warm-list">
                   {importPreview.preview.map((row) => (
                     <li key={row.row} className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
                       <div className="min-w-0 flex-1">

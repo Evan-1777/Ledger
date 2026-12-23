@@ -215,25 +215,35 @@ export const StatsPage: FC = () => {
         }
       />
 
-      {/* Quick Preset Strip + Perspective Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PRESET_OPTIONS.filter((p) => p.value !== 'custom').map((opt) => (
+      {/* Quick Preset Strip + Perspective Switcher (CapsuleTabs per 01 §7) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
+          <CapsuleTabs<StatsRangePreset>
+            value={preset === 'custom' ? 'month' : preset}
+            onChange={(next) => {
+              const r = resolveStatsRange(next);
+              setPreset(next);
+              setStatsQuery({
+                ...statsQuery,
+                start: r.start,
+                end: r.end,
+              });
+            }}
+            ariaLabel="统计周期"
+            options={PRESET_OPTIONS.filter((p) => p.value !== 'custom')}
+            className={preset === 'custom' ? 'opacity-65' : ''}
+          />
+          {preset === 'custom' ? (
             <FilterChip
-              key={opt.value}
-              label={opt.label}
-              active={preset === opt.value}
-              onClick={() => {
-                const r = resolveStatsRange(opt.value);
-                setPreset(opt.value);
-                setStatsQuery({
-                  ...statsQuery,
-                  start: r.start,
-                  end: r.end,
-                });
+              label="自定义区间"
+              active
+              onRemove={() => {
+                const r = resolveStatsRange('month');
+                setPreset('month');
+                setStatsQuery({ ...statsQuery, start: r.start, end: r.end });
               }}
             />
-          ))}
+          ) : null}
         </div>
 
         <CapsuleTabs
@@ -264,8 +274,9 @@ export const StatsPage: FC = () => {
             eyebrow={`${statsRangeLabel(preset, activeRange)}结余`}
             primary={
               <span>
+                {rangeStats.balance > 0 ? '+' : rangeStats.balance < 0 ? '−' : ''}
                 <span className="mr-0.5 text-[22px] font-medium text-[var(--ui-text-muted)]">¥</span>
-                {formatMoney(rangeStats.balance, { sign: 'auto', withCurrency: false })}
+                {formatMoney(Math.abs(rangeStats.balance), { sign: 'none', withCurrency: false })}
               </span>
             }
             primaryNote={
@@ -311,13 +322,7 @@ export const StatsPage: FC = () => {
 
           {/* 6:6 Equal-Height Charts Grid (Recharts) */}
           <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
-            <GroupedCard
-              title={mode === 'income' ? '收入构成' : '支出构成'}
-              trailing={
-                <span className="text-[12px] text-[var(--ui-text-muted)]">点击分类可下钻标签</span>
-              }
-              padded
-            >
+            <GroupedCard title={mode === 'income' ? '收入构成' : '支出构成'} padded>
               <DonutChart
                 data={categoryDist}
                 total={currentTotal}
@@ -345,7 +350,7 @@ export const StatsPage: FC = () => {
             >
               {budgets.length === 0 ? (
                 <p className="py-2 text-[13px] text-[var(--ui-text-muted)]">
-                  尚未配置月度总预算或分类预算
+                  暂未设置月度预算
                 </p>
               ) : (
                 <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
@@ -632,7 +637,7 @@ export const StatsPage: FC = () => {
                   id="budget-amount"
                   type="text"
                   inputMode="decimal"
-                  placeholder="如：3000"
+                  placeholder="3000"
                   value={budgetAmountInput}
                   onChange={(e) => {
                     if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setBudgetAmountInput(e.target.value);
@@ -647,9 +652,9 @@ export const StatsPage: FC = () => {
           </div>
 
           {budgets.length > 0 ? (
-            <div className="border-t border-[var(--ui-border-subtle)] pt-3">
+            <div className="border-t border-[var(--ui-border-subtle)]/70 pt-3">
               <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">已设预算</div>
-              <ul className="divide-y divide-[var(--ui-border-subtle)] rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-subtle)]">
+              <ul className="warm-list rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)]">
                 {budgets.map((item) => (
                   <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2">
                     <div className="min-w-0 flex-1">
