@@ -51,6 +51,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/payment-methods", s.requireAuth(s.handleListPaymentMethods))
 	s.mux.HandleFunc("POST /api/payment-methods", s.requireAuth(s.handleCreatePaymentMethod))
 	s.mux.HandleFunc("PUT /api/payment-methods/{id}", s.requireAuth(s.handleUpdatePaymentMethod))
+	s.mux.HandleFunc("POST /api/payment-methods/{id}/calibrate", s.requireAuth(s.handleCalibratePaymentMethod))
 	s.mux.HandleFunc("DELETE /api/payment-methods/{id}", s.requireAuth(s.handleDeletePaymentMethod))
 
 	// Categories routes
@@ -103,6 +104,7 @@ func (s *Server) routes() {
 	// Stats routes
 	s.mux.HandleFunc("GET /api/stats/summary", s.requireAuth(s.handleStatsSummary))
 	s.mux.HandleFunc("GET /api/stats/range", s.requireAuth(s.handleStatsRange))
+	s.mux.HandleFunc("GET /api/stats/net-worth-trend", s.requireAuth(s.handleNetWorthTrend))
 
 	// Budget routes
 	s.mux.HandleFunc("GET /api/budgets", s.requireAuth(s.handleListBudgets))

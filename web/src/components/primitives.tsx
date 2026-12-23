@@ -125,7 +125,7 @@ export const HeroBand: FC<HeroBandProps> = ({
 
     {metrics && metrics.length > 0 ? (
       <div
-        className="mt-5 grid gap-4 border-t border-[var(--ui-border-subtle)] pt-4"
+        className="mt-5 grid gap-2.5 border-t border-[var(--ui-border-subtle)] pt-4 min-[600px]:gap-4"
         style={{
           gridTemplateColumns: `repeat(${Math.min(metrics.length, 3)}, minmax(0, 1fr))`,
         }}
@@ -134,7 +134,7 @@ export const HeroBand: FC<HeroBandProps> = ({
           <div key={idx} className="min-w-0">
             <div className="text-[12px] text-[var(--ui-text-muted)]">{m.label}</div>
             <div
-              className="num mt-1 truncate text-[16px] font-semibold leading-snug min-[840px]:text-[18px]"
+              className="num mt-1 truncate text-[14px] font-semibold leading-snug min-[420px]:text-[15px] min-[600px]:text-[16px] min-[840px]:text-[18px]"
               style={{
                 color:
                   m.tone === 'expense'
@@ -688,7 +688,12 @@ export const SheetDialog: FC<SheetDialogProps> = ({
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const unlock = lockBodyScroll();
     const timer = initialFocus
-      ? setTimeout(() => focusFirstElement(panelRef.current), 40)
+      ? setTimeout(() => {
+          const panel = panelRef.current;
+          if (!panel) return;
+          if (document.activeElement && panel.contains(document.activeElement)) return;
+          focusFirstElement(panel);
+        }, 40)
       : null;
 
     return () => {

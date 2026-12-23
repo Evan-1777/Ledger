@@ -500,6 +500,87 @@ func TestMonthlyAndCategoryBudgets(t *testing.T) {
 	}
 }
 
+func TestAssetCalibrationAndNetWorthTrend(t *testing.T) {
+	_, _, doReq := setupEnhancedTestServer(t)
+
+	var cats []Category
+	doReq(http.MethodGet, "/api/categories", nil, http.StatusOK, &cats)
+	var expCat, incCat Category
+	for _, c := range cats {
+		if c.Type == "expense" && !c.ExcludeFromStats && len(c.Tags) > 0 && expCat.ID == 0 {
+			expCat = c
+		}
+		if c.Type == "income" && len(c.Tags) > 0 && incCat.ID == 0 {
+			incCat = c
+		}
+	}
+
+	var bank, card PaymentMethod
+	doReq(http.MethodPost, "/api/payment-methods", map[string]any{
+		"name":            "校准测试储蓄卡",
+		"type":            "asset",
+		"initial_balance": 1000.0,
+	}, http.StatusCreated, &bank)
+	doReq(http.MethodPost, "/api/payment-methods", map[string]any{
+		"name":            "校准测试信用卡",
+		"type":            "liability",
+		"initial_balance": 500.0,
+		"credit_limit":    5000.0,
+	}, http.StatusCreated, &card)
+
+	// Current month: +2000 income on bank, -300 expense on card -> net worth +1700 this month
+	now := time.Now().UTC().Format(time.RFC3339)
+	doReq(http.MethodPost, "/api/transactions", map[string]any{
+		"type": "income", "amount": 2000.0, "description": "工资",
+		"payment_method_id": bank.ID, "category_id": incCat.ID, "tag_id": incCat.Tags[0].ID,
+		"transacted_at": now,
+	}, http.StatusCreated, nil)
+	doReq(http.MethodPost, "/api/transactions", map[string]any{
+		"type": "expense", "amount": 300.0, "description": "刷卡购物",
+		"payment_method_id": card.ID, "category_id": expCat.ID, "tag_id": expCat.Tags[0].ID,
+		"transacted_at": now,
+	}, http.StatusCreated, nil)
+
+	// Calibrate bank from 3000 -> 3500 (+500 initial_balance) and card debt from 800 -> 700 (-100 initial_balance)
+	var calBank calibrateResponse
+	doReq(http.MethodPost, "/api/payment-methods/"+strconvI(bank.ID)+"/calibrate", map[string]any{
+		"target_balance": 3500.0,
+	}, http.StatusOK, &calBank)
+	if math.Abs(calBank.Delta-500.0) > 0.001 || math.Abs(calBank.CurrentValue-3500.0) > 0.001 {
+		t.Fatalf("unexpected bank calibration: %+v", calBank)
+	}
+
+	var calCard calibrateResponse
+	doReq(http.MethodPost, "/api/payment-methods/"+strconvI(card.ID)+"/calibrate", map[string]any{
+		"target_balance": 700.0,
+	}, http.StatusOK, &calCard)
+	if math.Abs(calCard.Delta-(-100.0)) > 0.001 || math.Abs(calCard.CurrentValue-700.0) > 0.001 {
+		t.Fatalf("unexpected card calibration: %+v", calCard)
+	}
+
+	// Verify calibration did NOT pollute monthly stats
+	var summary StatsSummaryResponse
+	doReq(http.MethodGet, "/api/stats/summary", nil, http.StatusOK, &summary)
+	if math.Abs(summary.MonthExpense-300.0) > 0.001 || math.Abs(summary.MonthIncome-2000.0) > 0.001 {
+		t.Fatalf("calibration polluted stats: exp=%.2f inc=%.2f", summary.MonthExpense, summary.MonthIncome)
+	}
+
+	// Verify 6-month net worth trend: current month = 2800 (3500-700), previous month = 2800 - 1700 = 1100
+	var trend []NetWorthPoint
+	doReq(http.MethodGet, "/api/stats/net-worth-trend", nil, http.StatusOK, &trend)
+	if len(trend) != 6 {
+		t.Fatalf("expected 6 net worth points, got %d", len(trend))
+	}
+	cur := trend[5]
+	prev := trend[4]
+	if math.Abs(cur.NetAssets-2800.0) > 0.001 {
+		t.Fatalf("expected current net assets 2800, got %+v", cur)
+	}
+	if math.Abs(prev.NetAssets-1100.0) > 0.001 {
+		t.Fatalf("expected previous month net assets 1100, got %+v", prev)
+	}
+}
+
 func strconvI(v int64) string {
 	return json.Number(bytes.TrimSpace([]byte(func() string {
 		b, _ := json.Marshal(v)

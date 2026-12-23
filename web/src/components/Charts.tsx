@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { CategoryStat, MonthlyTrend } from '../lib/api';
+import type { CategoryStat, MonthlyTrend, NetWorthPoint } from '../lib/api';
 import { formatMoney, formatPercent } from '../lib/format';
 import { trendLabel } from '../pages/statsUtils';
 import { donutColor } from '../lib/palette';
@@ -294,6 +294,105 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
           </AreaChart>
         </ResponsiveContainer>
       </div>
+    </div>
+  );
+};
+
+export interface NetWorthTrendChartProps {
+  data: NetWorthPoint[];
+  masked?: boolean;
+}
+
+export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked = false }) => {
+  const chartData = useMemo(
+    () =>
+      data.map((item) => ({
+        ...item,
+        label: trendLabel(item.month),
+      })),
+    [data]
+  );
+
+  if (!data || data.length === 0) {
+    return (
+      <div className="flex h-[200px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
+        暂无净资产趋势数据
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-[208px] w-full">
+      <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
+        <AreaChart data={chartData} margin={{ top: 8, right: 10, left: -8, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--ui-border-subtle)" vertical={false} />
+          <XAxis
+            dataKey="label"
+            tick={{ fill: 'var(--ui-text-muted)', fontSize: 12 }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            tick={masked ? false : { fill: 'var(--ui-text-muted)', fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+            width={masked ? 12 : 48}
+            tickFormatter={(v: number) => {
+              const abs = Math.abs(v);
+              const sign = v < 0 ? '-' : '';
+              return abs >= 1000
+                ? `${sign}${(abs / 1000).toFixed(abs % 1000 === 0 ? 0 : 1)}k`
+                : `${sign}${abs}`;
+            }}
+          />
+          <RechartsTooltip
+            content={({ active, payload, label }) => {
+              if (!active || !payload || payload.length === 0) return null;
+              const point = payload[0]?.payload as NetWorthPoint | undefined;
+              if (!point) return null;
+              return (
+                <div className="warm-float rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
+                  <div className="mb-1 font-semibold text-[var(--ui-text-primary)]">{label}</div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[var(--ui-text-muted)]">净资产</span>
+                    <span className="num font-semibold text-[var(--ui-text-primary)]">
+                      {masked
+                        ? '••••'
+                        : `¥${formatMoney(point.net_assets, { sign: 'auto', withCurrency: false })}`}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between gap-4">
+                    <span className="text-[var(--ui-text-muted)]">资产</span>
+                    <span className="num" style={{ color: 'var(--fin-income)' }}>
+                      {masked
+                        ? '••••'
+                        : `¥${formatMoney(point.total_assets, { sign: 'none', withCurrency: false })}`}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between gap-4">
+                    <span className="text-[var(--ui-text-muted)]">负债</span>
+                    <span className="num" style={{ color: 'var(--fin-expense)' }}>
+                      {masked
+                        ? '••••'
+                        : `¥${formatMoney(point.total_liabilities, { sign: 'none', withCurrency: false })}`}
+                    </span>
+                  </div>
+                </div>
+              );
+            }}
+          />
+          <Area
+            type="monotone"
+            dataKey="net_assets"
+            name="净资产"
+            stroke="var(--ui-accent-solid)"
+            strokeWidth={2.2}
+            fill="var(--ui-accent-solid)"
+            fillOpacity={0.14}
+            isAnimationActive={false}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
     </div>
   );
 };

@@ -234,6 +234,10 @@ function mockBaseApi() {
       status: 'warning',
     },
   ]);
+  vi.spyOn(api, 'getNetWorthTrend').mockResolvedValue([
+    { month: '2026-11', total_assets: 5000, total_liabilities: 8500, net_assets: -3500 },
+    { month: '2026-12', total_assets: 6200, total_liabilities: 8500, net_assets: -2300 },
+  ]);
 }
 
 function renderTab(initial: NavTab) {
@@ -340,11 +344,29 @@ describe('Five Workspaces (.ui-design warm)', () => {
     await waitFor(() => expect(recordSpy).toHaveBeenCalledTimes(1));
   });
 
-  it('AssetsPage persists privacy mask and renders >=80% credit usage alert', async () => {
+  it('AssetsPage persists privacy mask, renders >=80% credit usage alert, trend, and calibration', async () => {
     const user = userEvent.setup();
+    const calSpy = vi.spyOn(api, 'calibratePaymentMethod').mockResolvedValue({
+      id: 1,
+      type: 'asset',
+      previous_value: 5000,
+      current_value: 5600,
+      delta: 600,
+      initial_balance: 5600,
+    });
     renderTab('assets');
     expect(await screen.findByText('招行信用卡')).toBeInTheDocument();
     expect(screen.getByText('高使用率')).toBeInTheDocument();
+    expect(await screen.findByText('近 6 个月净资产趋势')).toBeInTheDocument();
+
+    // Open calibration dialog on asset channel
+    await user.click(screen.getByRole('button', { name: '校准余额：招行储蓄卡' }));
+    const calDialog = await screen.findByRole('dialog', { name: '招行储蓄卡 · 余额校准' });
+    const calInput = within(calDialog).getByLabelText('实际当前余额（元）');
+    await user.clear(calInput);
+    await user.type(calInput, '5600');
+    await user.click(within(calDialog).getByRole('button', { name: '确认校准' }));
+    await waitFor(() => expect(calSpy).toHaveBeenCalledWith(1, 5600));
 
     await user.click(screen.getByRole('button', { name: '隐藏金额' }));
     expect(localStorage.getItem('ledger_assets_hidden')).toBe('1');

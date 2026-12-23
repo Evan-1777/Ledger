@@ -20,7 +20,7 @@ export const ToastViewport: FC<ToastViewportProps> = ({ toasts, onDismiss }) => 
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--safe-bottom)+76px)] z-[450] flex flex-col items-center gap-2 min-[840px]:inset-x-auto min-[840px]:right-6 min-[840px]:bottom-6 min-[840px]:items-end"
+      className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--safe-bottom)+136px)] z-[450] flex flex-col items-center gap-2 min-[840px]:inset-x-auto min-[840px]:right-6 min-[840px]:bottom-6 min-[840px]:items-end"
     >
       {toasts.map((toast) => {
         const isError = toast.type === 'error';

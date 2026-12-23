@@ -690,6 +690,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
       queryClient.invalidateQueries({ queryKey: statsSummaryKey }),
       queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'rangeStats'] }),
       queryClient.invalidateQueries({ queryKey: ['ledger', 'budgets'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', 'netWorthTrend'] }),
     ]);
   }, [queryClient, serverKey, statsSummaryKey]);
 
@@ -701,6 +702,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
       queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'rangeStats'] }),
       queryClient.invalidateQueries({ queryKey: templatesKey }),
       queryClient.invalidateQueries({ queryKey: ['ledger', 'budgets'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', 'netWorthTrend'] }),
     ]);
   }, [queryClient, configQueryKey, serverKey, statsSummaryKey, templatesKey]);
 

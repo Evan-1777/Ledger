@@ -271,6 +271,22 @@ export interface BudgetProgress {
   status: 'normal' | 'warning' | 'exceeded';
 }
 
+export interface NetWorthPoint {
+  month: string;
+  total_assets: number;
+  total_liabilities: number;
+  net_assets: number;
+}
+
+export interface CalibrateResult {
+  id: number;
+  type: 'asset' | 'liability';
+  previous_value: number;
+  current_value: number;
+  delta: number;
+  initial_balance: number;
+}
+
 type AuthCallback = (authenticated: boolean) => void;
 let legacyAuthUnsub: (() => void) | null = null;
 
@@ -668,6 +684,18 @@ export const api = {
     return httpRequest<{ success: boolean }>(`/api/budgets/${id}`, {
       method: 'DELETE',
     });
+  },
+
+  // Asset calibration & Net worth trend
+  calibratePaymentMethod(id: number, targetBalance: number): Promise<CalibrateResult> {
+    return httpRequest<CalibrateResult>(`/api/payment-methods/${id}/calibrate`, {
+      method: 'POST',
+      body: { target_balance: targetBalance },
+    });
+  },
+
+  getNetWorthTrend(): Promise<NetWorthPoint[]> {
+    return httpRequest<NetWorthPoint[]>('/api/stats/net-worth-trend');
   },
 
   async downloadExport(kind: 'csv' | 'json' | 'db'): Promise<string> {
