@@ -11,7 +11,7 @@ import {
 } from 'react';
 import type { ButtonHTMLAttributes, FC, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button as RadixButton, Tooltip as RadixTooltip } from '@radix-ui/themes';
+import { Button as RadixButton, Select as RadixSelect, Tooltip as RadixTooltip } from '@radix-ui/themes';
 import { formatAmount, resolveTone } from '../lib/format';
 import type { AmountTone } from '../lib/format';
 import { lifecycle } from '../native/lifecycle';
@@ -44,6 +44,36 @@ function focusFirstElement(container: HTMLElement | null) {
     'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])'
   );
   (focusable ?? container).focus({ preventScroll: true });
+}
+
+function trapFocusKeyDown(e: React.KeyboardEvent<HTMLElement>, container: HTMLElement | null) {
+  if (e.key !== 'Tab' || !container) return;
+  const items = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => {
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+    const cs = window.getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden';
+  });
+  if (items.length === 0) {
+    e.preventDefault();
+    container.focus({ preventScroll: true });
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey) {
+    if (!active || active === first || active === container || !container.contains(active)) {
+      e.preventDefault();
+      last.focus({ preventScroll: true });
+    }
+  } else if (!active || active === last || !container.contains(active)) {
+    e.preventDefault();
+    first.focus({ preventScroll: true });
+  }
 }
 
 let activeScrollLocks = 0;
@@ -839,6 +869,7 @@ export const SheetDialog: FC<SheetDialogProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
+        onKeyDown={(e) => trapFocusKeyDown(e, panelRef.current)}
         className={`sheet-surface relative z-10 flex w-full flex-col overflow-hidden outline-none ${
           isDrawer
             ? 'warm-sheet-enter warm-drawer-enter max-h-[90%] rounded-t-[var(--ui-radius-card)] min-[840px]:h-full min-[840px]:max-h-full min-[840px]:w-[400px] min-[840px]:rounded-none min-[840px]:rounded-l-[var(--ui-radius-card)]'
@@ -914,6 +945,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
   const bodyText = message ?? description ?? '';
   const titleId = useId();
   const descId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -953,10 +985,13 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
         className="warm-scrim-enter fixed inset-0"
       />
       <div
+        ref={dialogRef}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyText ? descId : undefined}
+        tabIndex={-1}
+        onKeyDown={(e) => trapFocusKeyDown(e, dialogRef.current)}
         className="sheet-surface warm-dialog-enter relative z-10 w-full max-w-[400px] rounded-[var(--ui-radius-card)] p-4 min-[840px]:p-6"
       >
         <h2 id={titleId} className="text-[16px] font-semibold text-[var(--ui-text-primary)]">
@@ -1044,6 +1079,12 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      const first = menuRef.current?.querySelector<HTMLButtonElement>(
+        '[role="menuitem"]:not([disabled])'
+      );
+      first?.focus({ preventScroll: true });
+    });
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (
@@ -1058,6 +1099,7 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
     document.addEventListener('mousedown', onPointerDown);
     window.addEventListener('scroll', onScroll, true);
     return () => {
+      window.cancelAnimationFrame(raf);
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('scroll', onScroll, true);
     };
@@ -1219,3 +1261,97 @@ export function PickerSheet<T extends string | number>({
     </SheetDialog>
   );
 }
+
+/* ── SelectField (Radix Select styled to warm tokens; native fallback when outside <Theme>) ── */
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface SelectFieldProps {
+  id?: string;
+  ariaLabel?: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  placeholder?: string;
+  disabled?: boolean;
+  className?: string;
+}
+
+const EMPTY_SENTINEL = '__ui_empty__';
+
+export const SelectField: FC<SelectFieldProps> = ({
+  id,
+  ariaLabel,
+  value,
+  onChange,
+  options,
+  placeholder,
+  disabled = false,
+  className = '',
+}) => {
+  const themeReady = useContext(TooltipReadyContext);
+  const [open, setOpen] = useState(false);
+  const selectId = useId();
+  const close = useCallback(() => setOpen(false), []);
+
+  useOverlayRegistration({
+    id: `select-${selectId}`,
+    active: themeReady && open,
+    onDismiss: close,
+  });
+
+  if (!themeReady) {
+    return (
+      <select
+        id={id}
+        aria-label={ariaLabel}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className={`warm-input ${className}`}
+      >
+        {options.map((opt) => (
+          <option key={opt.value} value={opt.value} disabled={opt.disabled}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  const mappedValue = value === '' ? EMPTY_SENTINEL : value;
+  const hasEmptyOption = options.some((opt) => opt.value === '');
+
+  return (
+    <RadixSelect.Root
+      open={open}
+      onOpenChange={setOpen}
+      value={hasEmptyOption || value !== '' ? mappedValue : undefined}
+      onValueChange={(next) => onChange(next === EMPTY_SENTINEL ? '' : next)}
+      disabled={disabled}
+    >
+      <RadixSelect.Trigger
+        id={id}
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        className={`warm-select-trigger ${className}`}
+      />
+      <RadixSelect.Content position="popper" sideOffset={4} className="warm-select-content">
+        {options.map((opt) => (
+          <RadixSelect.Item
+            key={opt.value === '' ? EMPTY_SENTINEL : opt.value}
+            value={opt.value === '' ? EMPTY_SENTINEL : opt.value}
+            disabled={opt.disabled}
+            className="warm-select-item"
+          >
+            {opt.label}
+          </RadixSelect.Item>
+        ))}
+      </RadixSelect.Content>
+    </RadixSelect.Root>
+  );
+};

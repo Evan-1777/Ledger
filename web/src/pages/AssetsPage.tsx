@@ -108,10 +108,12 @@ export const AssetsPage: FC = () => {
     if (!calibrateTarget) return;
     if (parsedTarget === null) {
       setCalibrateError('请输入有效金额');
+      document.getElementById('calibrate-amount')?.focus();
       return;
     }
     if (calibrateTarget.type === 'liability' && parsedTarget < 0) {
       setCalibrateError('负债欠款不能为负数');
+      document.getElementById('calibrate-amount')?.focus();
       return;
     }
     setCalibrating(true);

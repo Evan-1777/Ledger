@@ -35,6 +35,7 @@ import {
   GroupedCard,
   OverflowMenu,
   PageHeader,
+  SelectField,
   SheetDialog,
   Skeleton,
 } from '../components/primitives';
@@ -91,6 +92,7 @@ export const SettingsPage: FC = () => {
   // Category state
   const [catFilter, setCatFilter] = useState<'expense' | 'income'>('expense');
   const [activeCategoryId, setActiveCategoryId] = useState<number | null>(null);
+  const [mobileTagDrawerOpen, setMobileTagDrawerOpen] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [creatingCat, setCreatingCat] = useState(false);
   const [renamingCatId, setRenamingCatId] = useState<number | null>(null);
@@ -215,16 +217,17 @@ export const SettingsPage: FC = () => {
     [categories, activeCategoryId]
   );
 
-  // Desktop master-detail auto-selection so the right tag pane is populated immediately
+  // Desktop master-detail auto-selection (never auto-opens mobile drawer on resize)
   useEffect(() => {
-    if (typeof window === 'undefined' || window.innerWidth < 840) return;
-    if (section !== 'categories') return;
-    if (userCategories.length === 0) return;
+    if (isExpanded) {
+      setMobileTagDrawerOpen(false);
+    }
+    if (!isExpanded || section !== 'categories' || userCategories.length === 0) return;
     const stillVisible = userCategories.some((c) => c.id === activeCategoryId);
     if (!stillVisible) {
       setActiveCategoryId(userCategories[0].id);
     }
-  }, [section, userCategories, activeCategoryId]);
+  }, [isExpanded, section, userCategories, activeCategoryId]);
 
   const assetChannels = useMemo(
     () =>
@@ -364,16 +367,19 @@ export const SettingsPage: FC = () => {
     const trimmed = channelName.trim();
     if (!trimmed) {
       setChannelError('请输入渠道名称');
+      document.getElementById('ch-name')?.focus();
       return;
     }
     const initVal = Number(channelInitial || '0');
     const limitVal = Number(channelLimit || '0');
     if (!Number.isFinite(initVal) || initVal < 0) {
       setChannelError('初始金额不能为负数');
+      document.getElementById('ch-init')?.focus();
       return;
     }
     if (channelType === 'liability' && (!Number.isFinite(limitVal) || limitVal < 0)) {
       setChannelError('信用额度不能为负数');
+      document.getElementById('ch-limit')?.focus();
       return;
     }
 
@@ -691,7 +697,10 @@ export const SettingsPage: FC = () => {
                         <>
                           <button
                             type="button"
-                            onClick={() => setActiveCategoryId(cat.id)}
+                            onClick={() => {
+                              setActiveCategoryId(cat.id);
+                              if (!isExpanded) setMobileTagDrawerOpen(true);
+                            }}
                             className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer"
                           >
                             <div className="min-w-0">
@@ -717,7 +726,10 @@ export const SettingsPage: FC = () => {
                               {
                                 label: '管理标签',
                                 icon: <TagIcon size={14} />,
-                                onSelect: () => setActiveCategoryId(cat.id),
+                                onSelect: () => {
+                                  setActiveCategoryId(cat.id);
+                                  if (!isExpanded) setMobileTagDrawerOpen(true);
+                                },
                               },
                               {
                                 label: '重命名',
@@ -799,7 +811,7 @@ export const SettingsPage: FC = () => {
           ) : null}
         </div>
       ) : section === 'channels' ? (
-        <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-5 min-[840px]:grid-cols-2">
           <GroupedCard
             title="资产渠道"
             trailing={
@@ -1014,58 +1026,82 @@ export const SettingsPage: FC = () => {
             </div>
           </GroupedCard>
 
-          {/* Data Export, Import & Backup */}
-          <GroupedCard title="数据导入、导出与备份" padded>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={csvFileInputRef}
-                type="file"
-                accept=".csv,text/csv"
-                aria-label="选择 CSV 账单文件"
-                className="hidden"
-                onChange={(e) => void handleSelectImportCSV(e.target.files?.[0] ?? null)}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={importBusy}
-                disabled={exportingKind !== null}
-                onClick={() => csvFileInputRef.current?.click()}
-              >
-                <UploadIcon size={14} />
-                导入 CSV 账单
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={exportingKind === 'csv'}
-                disabled={exportingKind !== null && exportingKind !== 'csv'}
-                onClick={() => void handleExport('csv')}
-              >
-                <DownloadIcon size={14} />
-                导出 CSV 账单
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={exportingKind === 'json'}
-                disabled={exportingKind !== null && exportingKind !== 'json'}
-                onClick={() => void handleExport('json')}
-              >
-                <DownloadIcon size={14} />
-                导出 JSON 快照
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={exportingKind === 'db'}
-                disabled={exportingKind !== null && exportingKind !== 'db'}
-                onClick={() => void handleExport('db')}
-              >
-                <DownloadIcon size={14} />
-                下载 SQLite 数据库
-              </Button>
-            </div>
+          {/* Data Export, Import & Backup (aligned setting rows per 02 §3) */}
+          <GroupedCard title="数据导入、导出与备份">
+            <input
+              ref={csvFileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              aria-label="选择 CSV 账单文件"
+              className="hidden"
+              onChange={(e) => void handleSelectImportCSV(e.target.files?.[0] ?? null)}
+            />
+            <ul className="warm-list">
+              <li className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">导入 CSV 账单</div>
+                  <div className="text-[12px] text-[var(--ui-text-muted)]">预览校验后批量入库</div>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={importBusy}
+                  disabled={exportingKind !== null}
+                  onClick={() => csvFileInputRef.current?.click()}
+                >
+                  <UploadIcon size={14} />
+                  选择文件
+                </Button>
+              </li>
+              <li className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">导出 CSV 账单</div>
+                  <div className="text-[12px] text-[var(--ui-text-muted)]">UTF-8 表格，支持往返导入</div>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={exportingKind === 'csv'}
+                  disabled={exportingKind !== null && exportingKind !== 'csv'}
+                  onClick={() => void handleExport('csv')}
+                >
+                  <DownloadIcon size={14} />
+                  导出
+                </Button>
+              </li>
+              <li className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">导出 JSON 快照</div>
+                  <div className="text-[12px] text-[var(--ui-text-muted)]">完整结构化数据备份</div>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={exportingKind === 'json'}
+                  disabled={exportingKind !== null && exportingKind !== 'json'}
+                  onClick={() => void handleExport('json')}
+                >
+                  <DownloadIcon size={14} />
+                  导出
+                </Button>
+              </li>
+              <li className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">备份 SQLite 数据库</div>
+                  <div className="text-[12px] text-[var(--ui-text-muted)]">一致性单文件副本</div>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={exportingKind === 'db'}
+                  disabled={exportingKind !== null && exportingKind !== 'db'}
+                  onClick={() => void handleExport('db')}
+                >
+                  <DownloadIcon size={14} />
+                  下载
+                </Button>
+              </li>
+            </ul>
           </GroupedCard>
 
           {/* Appearance & Session */}
@@ -1143,11 +1179,11 @@ export const SettingsPage: FC = () => {
         </div>
       )}
 
-      {/* Mobile Tag Drawer (mutually exclusive with desktop inline panel) */}
+      {/* Mobile Tag Drawer (only opens on explicit tap, never on resize) */}
       {!isExpanded ? (
         <SheetDialog
-          open={Boolean(activeCategory)}
-          onClose={() => setActiveCategoryId(null)}
+          open={mobileTagDrawerOpen && Boolean(activeCategory)}
+          onClose={() => setMobileTagDrawerOpen(false)}
           title={activeCategory ? `${activeCategory.name} · 细分标签` : '细分标签'}
         >
           {activeCategory ? renderTagManagerBody(activeCategory) : null}
@@ -1302,53 +1338,49 @@ export const SettingsPage: FC = () => {
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <select
-              aria-label="模板分类"
+            <SelectField
+              ariaLabel="模板分类"
               value={tplCatId}
-              onChange={(e) => {
-                const id = e.target.value;
+              onChange={(id) => {
                 setTplCatId(id);
                 const cat = tplCategories.find((c) => String(c.id) === id);
                 setTplTagId(cat?.tags[0] ? String(cat.tags[0].id) : '');
               }}
-              className="warm-input"
-            >
-              <option value="">分类（可选）</option>
-              {tplCategories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="模板标签"
+              options={[
+                { value: '', label: '分类（可选）' },
+                ...tplCategories.map((c) => ({
+                  value: String(c.id),
+                  label: c.name,
+                })),
+              ]}
+            />
+            <SelectField
+              ariaLabel="模板标签"
               disabled={!tplCatId}
               value={tplTagId}
-              onChange={(e) => setTplTagId(e.target.value)}
-              className="warm-input"
-            >
-              <option value="">细分标签</option>
-              {(tplCategories.find((c) => String(c.id) === tplCatId)?.tags ?? []).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+              onChange={setTplTagId}
+              options={[
+                { value: '', label: '细分标签' },
+                ...(tplCategories.find((c) => String(c.id) === tplCatId)?.tags ?? []).map((t) => ({
+                  value: String(t.id),
+                  label: t.name,
+                })),
+              ]}
+            />
           </div>
 
-          <select
-            aria-label="模板渠道"
+          <SelectField
+            ariaLabel="模板渠道"
             value={tplPmId}
-            onChange={(e) => setTplPmId(e.target.value)}
-            className="warm-input"
-          >
-            <option value="">支付渠道（可选）</option>
-            {paymentMethods.map((pm) => (
-              <option key={pm.id} value={pm.id}>
-                {pm.name}
-              </option>
-            ))}
-          </select>
+            onChange={setTplPmId}
+            options={[
+              { value: '', label: '支付渠道（可选）' },
+              ...paymentMethods.map((pm) => ({
+                value: String(pm.id),
+                label: pm.name,
+              })),
+            ]}
+          />
 
           <input
             type="text"

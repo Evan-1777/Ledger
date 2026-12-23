@@ -109,6 +109,29 @@ describe('OverlayStack & Sheet/ConfirmDialog', () => {
     expect(stackRef.current?.dismissTop()).toBe(true);
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
   });
+
+  test('SheetDialog traps Tab focus inside modal panel', () => {
+    render(
+      <OverlayStackProvider>
+        <SheetDialog
+          open
+          onClose={vi.fn()}
+          title="焦点陷阱测试"
+          footer={<button type="button">确定按钮</button>}
+        >
+          <input aria-label="输入项" />
+        </SheetDialog>
+      </OverlayStackProvider>
+    );
+    const dialog = screen.getByRole('dialog', { name: '焦点陷阱测试' });
+    const confirmBtn = screen.getByRole('button', { name: '确定按钮' });
+    const closeBtn = screen.getByRole('button', { name: '关闭' });
+    confirmBtn.focus();
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(confirmBtn);
+  });
 });
 
 describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {

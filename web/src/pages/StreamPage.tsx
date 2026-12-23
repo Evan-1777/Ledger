@@ -28,6 +28,7 @@ import {
   OverflowMenu,
   PageHeader,
   ProgressRail,
+  SelectField,
   SheetDialog,
   Skeleton,
 } from '../components/primitives';
@@ -607,9 +608,10 @@ export const StreamPage: FC = () => {
                           />
                         ) : null}
 
-                        <div
-                          className="min-w-0 flex-1 cursor-pointer"
+                        <button
+                          type="button"
                           onClick={() => (batchMode ? toggleSelect(tx.id) : openEditRecord(tx))}
+                          className="min-w-0 flex-1 rounded-[6px] text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ui-border-focus)]"
                         >
                           <div className="flex items-center gap-2">
                             <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
@@ -622,7 +624,7 @@ export const StreamPage: FC = () => {
                           <div className="mt-0.5 truncate text-[12px] text-[var(--ui-text-muted)]">
                             {metaParts.join(' · ')}
                           </div>
-                        </div>
+                        </button>
 
                         <div className="flex shrink-0 flex-col items-end">
                           {partialRefund ? (
@@ -923,43 +925,41 @@ export const StreamPage: FC = () => {
                 <label htmlFor="batch-cat" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                   修改分类（可选）
                 </label>
-                <select
+                <SelectField
                   id="batch-cat"
-                  value={batchCatId}
-                  onChange={(e) => {
-                    const id = e.target.value ? Number(e.target.value) : '';
+                  value={batchCatId === '' ? '' : String(batchCatId)}
+                  onChange={(v) => {
+                    const id = v ? Number(v) : '';
                     setBatchCatId(id);
                     const cat = batchEditableCategories.find((c) => c.id === id);
                     setBatchTagId(cat?.tags[0]?.id ?? '');
                   }}
-                  className="warm-input"
-                >
-                  <option value="">不修改</option>
-                  {batchEditableCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: '不修改' },
+                    ...batchEditableCategories.map((c) => ({
+                      value: String(c.id),
+                      label: c.name,
+                    })),
+                  ]}
+                />
               </div>
               <div className="flex flex-col gap-1">
                 <label htmlFor="batch-tag" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                   细分标签
                 </label>
-                <select
+                <SelectField
                   id="batch-tag"
                   disabled={batchCatId === ''}
-                  value={batchTagId}
-                  onChange={(e) => setBatchTagId(e.target.value ? Number(e.target.value) : '')}
-                  className="warm-input"
-                >
-                  <option value="">{batchCatId === '' ? '先选分类' : '选择标签'}</option>
-                  {(batchEditableCategories.find((c) => c.id === batchCatId)?.tags ?? []).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+                  value={batchTagId === '' ? '' : String(batchTagId)}
+                  onChange={(v) => setBatchTagId(v ? Number(v) : '')}
+                  options={[
+                    { value: '', label: batchCatId === '' ? '先选分类' : '选择标签' },
+                    ...(batchEditableCategories.find((c) => c.id === batchCatId)?.tags ?? []).map((t) => ({
+                      value: String(t.id),
+                      label: t.name,
+                    })),
+                  ]}
+                />
               </div>
             </div>
           ) : (
@@ -972,19 +972,18 @@ export const StreamPage: FC = () => {
             <label htmlFor="batch-pm" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
               修改支付渠道（可选）
             </label>
-            <select
+            <SelectField
               id="batch-pm"
-              value={batchPmId}
-              onChange={(e) => setBatchPmId(e.target.value ? Number(e.target.value) : '')}
-              className="warm-input"
-            >
-              <option value="">不修改</option>
-              {paymentMethods.map((pm) => (
-                <option key={pm.id} value={pm.id}>
-                  {pm.name}
-                </option>
-              ))}
-            </select>
+              value={batchPmId === '' ? '' : String(batchPmId)}
+              onChange={(v) => setBatchPmId(v ? Number(v) : '')}
+              options={[
+                { value: '', label: '不修改' },
+                ...paymentMethods.map((pm) => ({
+                  value: String(pm.id),
+                  label: pm.name,
+                })),
+              ]}
+            />
           </div>
         </div>
       </SheetDialog>

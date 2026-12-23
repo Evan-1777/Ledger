@@ -263,6 +263,85 @@
     cursor: pointer;
   }
 
+  /* Warm Radix Select trigger & popover (.ui-design 01 §8) */
+  .warm-select-trigger {
+    width: 100% !important;
+    height: 32px !important;
+    padding: 0 10px 0 12px !important;
+    border-radius: var(--ui-radius-ctrl) !important;
+    border: 1px solid var(--ui-border-default) !important;
+    background-color: var(--ui-surface-elevated) !important;
+    color: var(--ui-text-primary) !important;
+    font-size: var(--ui-font-size-md) !important;
+    font-weight: var(--ui-font-weight-regular) !important;
+    box-shadow: none !important;
+    cursor: pointer !important;
+    transition: border-color var(--ui-motion-duration-fast) var(--ui-motion-easing-standard),
+      background-color var(--ui-motion-duration-fast) var(--ui-motion-easing-standard),
+      box-shadow var(--ui-motion-duration-fast) var(--ui-motion-easing-standard);
+  }
+
+  .warm-select-trigger:hover:not(:disabled) {
+    border-color: var(--ui-border-strong) !important;
+  }
+
+  .warm-select-trigger:focus-visible,
+  .warm-select-trigger[data-state="open"] {
+    outline: none !important;
+    border-color: var(--ui-border-focus) !important;
+    box-shadow: 0 0 0 3px var(--focus-ring-soft) !important;
+  }
+
+  .warm-select-trigger:disabled {
+    background-color: var(--ui-surface-subtle) !important;
+    color: var(--ui-text-muted) !important;
+    cursor: not-allowed !important;
+  }
+
+  @media (max-width: 599px), (pointer: coarse) and (max-width: 839px) {
+    .warm-select-trigger {
+      height: 44px !important;
+      font-size: 16px !important;
+    }
+  }
+
+  .warm-select-content {
+    z-index: 500 !important;
+    min-width: var(--radix-select-trigger-width) !important;
+    max-height: min(300px, var(--radix-select-content-available-height, 300px)) !important;
+    padding: 4px !important;
+    border-radius: var(--ui-radius-card) !important;
+    border: 1px solid var(--ui-border-default) !important;
+    background-color: var(--ui-surface-elevated) !important;
+    box-shadow: var(--ui-shadow-float) !important;
+  }
+
+  .warm-select-item {
+    min-height: 32px !important;
+    border-radius: var(--ui-radius-ctrl) !important;
+    color: var(--ui-text-primary) !important;
+    font-size: var(--ui-font-size-sm) !important;
+    cursor: pointer !important;
+  }
+
+  .warm-select-item[data-highlighted] {
+    background-color: var(--ui-surface-interactive-hover) !important;
+    color: var(--ui-text-primary) !important;
+  }
+
+  .warm-select-item[data-state="checked"] {
+    background-color: var(--ui-accent-soft) !important;
+    color: var(--ui-accent-text) !important;
+    font-weight: var(--ui-font-weight-medium) !important;
+  }
+
+  @media (max-width: 599px), (pointer: coarse) and (max-width: 839px) {
+    .warm-select-item {
+      min-height: 44px !important;
+      font-size: var(--ui-font-size-md) !important;
+    }
+  }
+
   @media (max-width: 599px), (pointer: coarse) and (max-width: 839px) {
     .warm-input {
       height: 44px;
@@ -636,8 +715,8 @@
   }
 }
 
-/* Override Radix Theme container background so warm canvas stays seamless */
-.radix-themes {
+/* Scope full-viewport height ONLY to root Radix Theme, never to portaled Select/Tooltip popups */
+#root > .radix-themes {
   min-height: 100dvh;
   background-color: var(--ui-surface-canvas);
   color: var(--ui-text-primary);

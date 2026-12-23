@@ -34,6 +34,7 @@ import {
   IconButton,
   OverflowMenu,
   PageHeader,
+  SelectField,
   SheetDialog,
   Skeleton,
 } from '../components/primitives';
@@ -204,6 +205,16 @@ export const SubscriptionsPage: FC = () => {
 
     if (Object.keys(errs).length > 0) {
       setSubErrors(errs);
+      const firstKey = Object.keys(errs)[0];
+      const fieldId =
+        firstKey === 'name'
+          ? 'sub-name'
+          : firstKey === 'amount'
+            ? 'sub-amount'
+            : firstKey === 'billingDay'
+              ? 'sub-day'
+              : 'sub-month';
+      document.getElementById(fieldId)?.focus();
       return;
     }
 
@@ -672,9 +683,10 @@ export const SubscriptionsPage: FC = () => {
                                 </span>
                               ) : null}
 
-                              <div
-                                className="min-w-0 flex-1 cursor-pointer"
+                              <button
+                                type="button"
                                 onClick={() => openEditSub(sub)}
+                                className="min-w-0 flex-1 rounded-[6px] text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ui-border-focus)]"
                               >
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
@@ -697,7 +709,7 @@ export const SubscriptionsPage: FC = () => {
                                     </>
                                   ) : null}
                                 </div>
-                              </div>
+                              </button>
 
                               <div className="flex shrink-0 flex-col items-end">
                                 <span className="num text-[15px] font-semibold text-[var(--ui-text-primary)] whitespace-nowrap">
@@ -822,7 +834,7 @@ export const SubscriptionsPage: FC = () => {
             <input
               id="sub-name"
               type="text"
-              placeholder="如：iCloud+、Spotify"
+              placeholder="iCloud+、Spotify"
               value={subName}
               aria-invalid={Boolean(subErrors.name)}
               onChange={(e) => {
@@ -905,21 +917,18 @@ export const SubscriptionsPage: FC = () => {
                 <label htmlFor="sub-month" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                   {subCycle === 'yearly' ? '扣款月份' : '季度内第几月'}
                 </label>
-                <select
+                <SelectField
                   id="sub-month"
                   value={subBillingMonth}
-                  onChange={(e) => setSubBillingMonth(e.target.value)}
-                  className="warm-input"
-                >
-                  {(subCycle === 'yearly'
+                  onChange={setSubBillingMonth}
+                  options={(subCycle === 'yearly'
                     ? Array.from({ length: 12 }, (_, i) => i + 1)
                     : [1, 2, 3]
-                  ).map((m) => (
-                    <option key={m} value={m}>
-                      {subCycle === 'yearly' ? `${m} 月` : `第 ${m} 个月`}
-                    </option>
-                  ))}
-                </select>
+                  ).map((m) => ({
+                    value: String(m),
+                    label: subCycle === 'yearly' ? `${m} 月` : `第 ${m} 个月`,
+                  }))}
+                />
               </div>
             ) : null}
 
@@ -928,18 +937,15 @@ export const SubscriptionsPage: FC = () => {
                 {subCycle === 'weekly' ? '扣款星期' : '扣款日'}
               </label>
               {subCycle === 'weekly' ? (
-                <select
+                <SelectField
                   id="sub-day"
                   value={subBillingDay}
-                  onChange={(e) => setSubBillingDay(e.target.value)}
-                  className="warm-input"
-                >
-                  {WEEKDAY_OPTIONS.map((w) => (
-                    <option key={w.value} value={w.value}>
-                      {w.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSubBillingDay}
+                  options={WEEKDAY_OPTIONS.map((w) => ({
+                    value: String(w.value),
+                    label: w.label,
+                  }))}
+                />
               ) : (
                 <input
                   id="sub-day"
@@ -960,19 +966,18 @@ export const SubscriptionsPage: FC = () => {
               <label htmlFor="sub-group" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 所属分组
               </label>
-              <select
+              <SelectField
                 id="sub-group"
                 value={subGroupId}
-                onChange={(e) => setSubGroupId(e.target.value)}
-                className="warm-input"
-              >
-                <option value="">未分组</option>
-                {subscriptionGroups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setSubGroupId}
+                options={[
+                  { value: '', label: '未分组' },
+                  ...subscriptionGroups.map((g) => ({
+                    value: String(g.id),
+                    label: g.name,
+                  })),
+                ]}
+              />
             </div>
           </div>
 
@@ -982,51 +987,47 @@ export const SubscriptionsPage: FC = () => {
               默认入账归属（可选）
             </div>
             <div className="grid grid-cols-1 gap-2.5 min-[600px]:grid-cols-3">
-              <select
-                aria-label="默认分类"
+              <SelectField
+                ariaLabel="默认分类"
                 value={subCatId}
-                onChange={(e) => {
-                  const id = e.target.value;
+                onChange={(id) => {
                   setSubCatId(id);
                   const cat = expenseCategories.find((c) => String(c.id) === id);
                   setSubTagId(cat?.tags[0] ? String(cat.tags[0].id) : '');
                 }}
-                className="warm-input"
-              >
-                <option value="">分类（不预设）</option>
-                {expenseCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="默认标签"
+                options={[
+                  { value: '', label: '分类（不预设）' },
+                  ...expenseCategories.map((c) => ({
+                    value: String(c.id),
+                    label: c.name,
+                  })),
+                ]}
+              />
+              <SelectField
+                ariaLabel="默认标签"
                 disabled={!subCatId}
                 value={subTagId}
-                onChange={(e) => setSubTagId(e.target.value)}
-                className="warm-input"
-              >
-                <option value="">细分标签</option>
-                {(expenseCategories.find((c) => String(c.id) === subCatId)?.tags ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="默认支付渠道"
+                onChange={setSubTagId}
+                options={[
+                  { value: '', label: '细分标签' },
+                  ...(expenseCategories.find((c) => String(c.id) === subCatId)?.tags ?? []).map((t) => ({
+                    value: String(t.id),
+                    label: t.name,
+                  })),
+                ]}
+              />
+              <SelectField
+                ariaLabel="默认支付渠道"
                 value={subPmId}
-                onChange={(e) => setSubPmId(e.target.value)}
-                className="warm-input"
-              >
-                <option value="">渠道（不预设）</option>
-                {paymentMethods.map((pm) => (
-                  <option key={pm.id} value={pm.id}>
-                    {pm.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setSubPmId}
+                options={[
+                  { value: '', label: '渠道（不预设）' },
+                  ...paymentMethods.map((pm) => ({
+                    value: String(pm.id),
+                    label: pm.name,
+                  })),
+                ]}
+              />
             </div>
           </div>
         </div>
@@ -1071,40 +1072,33 @@ export const SubscriptionsPage: FC = () => {
               <label htmlFor="rec-cat" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 支出分类
               </label>
-              <select
+              <SelectField
                 id="rec-cat"
                 value={recCatId}
-                onChange={(e) => {
-                  const id = e.target.value;
+                onChange={(id) => {
                   setRecCatId(id);
                   const cat = expenseCategories.find((c) => String(c.id) === id);
                   setRecTagId(cat?.tags[0] ? String(cat.tags[0].id) : '');
                 }}
-                className="warm-input"
-              >
-                {expenseCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                options={expenseCategories.map((c) => ({
+                  value: String(c.id),
+                  label: c.name,
+                }))}
+              />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="rec-tag" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 细分标签
               </label>
-              <select
+              <SelectField
                 id="rec-tag"
                 value={recTagId}
-                onChange={(e) => setRecTagId(e.target.value)}
-                className="warm-input"
-              >
-                {(expenseCategories.find((c) => String(c.id) === recCatId)?.tags ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setRecTagId}
+                options={(expenseCategories.find((c) => String(c.id) === recCatId)?.tags ?? []).map((t) => ({
+                  value: String(t.id),
+                  label: t.name,
+                }))}
+              />
             </div>
           </div>
 
@@ -1112,18 +1106,15 @@ export const SubscriptionsPage: FC = () => {
             <label htmlFor="rec-pm" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
               支付渠道
             </label>
-            <select
+            <SelectField
               id="rec-pm"
               value={recPmId}
-              onChange={(e) => setRecPmId(e.target.value)}
-              className="warm-input"
-            >
-              {paymentMethods.map((pm) => (
-                <option key={pm.id} value={pm.id}>
-                  {pm.name}
-                </option>
-              ))}
-            </select>
+              onChange={setRecPmId}
+              options={paymentMethods.map((pm) => ({
+                value: String(pm.id),
+                label: pm.name,
+              }))}
+            />
           </div>
 
           <div className="flex flex-col gap-1">

@@ -18,6 +18,7 @@ import {
   IconButton,
   PageHeader,
   ProgressRail,
+  SelectField,
   SheetDialog,
   Skeleton,
 } from '../components/primitives';
@@ -353,7 +354,7 @@ export const StatsPage: FC = () => {
                   暂未设置月度预算
                 </p>
               ) : (
-                <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-4 min-[600px]:grid-cols-2">
                   {budgets.map((item) => {
                     const barColor =
                       item.status === 'exceeded'
@@ -606,26 +607,24 @@ export const StatsPage: FC = () => {
               <label htmlFor="budget-target" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 预算范围
               </label>
-              <select
+              <SelectField
                 id="budget-target"
                 value={budgetTargetKey}
-                onChange={(e) => {
-                  const key = e.target.value;
+                onChange={(key) => {
                   setBudgetTargetKey(key);
                   const found = budgets.find((b) =>
                     key === 'total' ? b.category_id === null : String(b.category_id) === key
                   );
                   setBudgetAmountInput(found ? found.amount.toFixed(2) : '');
                 }}
-                className="warm-input"
-              >
-                <option value="total">月度总预算</option>
-                {expenseCategories.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 'total', label: '月度总预算' },
+                  ...expenseCategories.map((c) => ({
+                    value: String(c.id),
+                    label: c.name,
+                  })),
+                ]}
+              />
             </div>
 
             <div className="flex items-end gap-2">

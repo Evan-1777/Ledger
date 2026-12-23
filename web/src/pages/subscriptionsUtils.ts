@@ -39,11 +39,11 @@ export function formatBillingSchedule(sub: Pick<Subscription, 'billing_cycle' | 
   }
   if (cycle === 'yearly') {
     const m = sub.billing_month ?? 1;
-    return `每年 ${m}月${sub.billing_day}日`;
+    return `每年 ${m} 月 ${sub.billing_day} 日`;
   }
   if (cycle === 'quarterly') {
     const qm = sub.billing_month ?? 1;
-    return `每季第${qm}月 ${sub.billing_day}日`;
+    return `每季第 ${qm} 月 ${sub.billing_day} 日`;
   }
   return `每月 ${sub.billing_day} 日`;
 }
