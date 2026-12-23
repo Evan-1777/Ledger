@@ -1124,8 +1124,10 @@ export const OverflowMenu: FC<OverflowMenuProps> = ({
         ref={triggerRef}
         label={label}
         size={size}
+        active={open}
         aria-haspopup="menu"
         aria-expanded={open}
+        className={open ? '' : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)]'}
         onClick={(e) => {
           e.stopPropagation();
           openMenu();

@@ -506,7 +506,13 @@ export const SettingsPage: FC = () => {
           onChange={(e) => setNewTagName(e.target.value)}
           className="warm-input flex-1"
         />
-        <Button type="submit" variant="primary" size="sm" disabled={!newTagName.trim()}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          disabled={!newTagName.trim()}
+          className="max-[599px]:!h-11"
+        >
           添加
         </Button>
       </form>
@@ -514,7 +520,7 @@ export const SettingsPage: FC = () => {
       {cat.tags.length === 0 ? (
         <p className="py-6 text-center text-[13px] text-[var(--ui-text-muted)]">暂无细分标签</p>
       ) : (
-        <ul className="warm-list border-t border-[var(--ui-border-subtle)]/70">
+        <ul className="divide-y divide-[var(--ui-border-subtle)]/70 border-t border-[var(--ui-border-subtle)]/70">
           {cat.tags.map((tag) => (
             <li
               key={tag.id}
@@ -649,8 +655,8 @@ export const SettingsPage: FC = () => {
                 size="sm"
                 loading={creatingCat}
                 disabled={!newCatName.trim()}
+                className="max-[599px]:!h-11"
               >
-                <PlusIcon size={14} />
                 添加
               </Button>
             </form>
@@ -986,7 +992,7 @@ export const SettingsPage: FC = () => {
           {/* Shared USD/CNY Exchange Rate */}
           <GroupedCard title="共享美元汇率（USD / CNY）" padded>
             <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-col gap-2 min-[600px]:flex-row min-[600px]:items-center">
                 <input
                   type="text"
                   inputMode="decimal"
@@ -995,32 +1001,36 @@ export const SettingsPage: FC = () => {
                   onChange={(e) => {
                     if (/^\d*\.?\d{0,4}$/.test(e.target.value)) setRateInput(e.target.value);
                   }}
-                  className="warm-input num w-36"
+                  className="warm-input num w-full min-[600px]:w-36"
                 />
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={exchangeRateSaving}
-                  onClick={() => {
-                    const n = Number(rateInput);
-                    if (!Number.isFinite(n) || n < 1 || n > 100) {
-                      showToast('error', '汇率需在 1 至 100 之间');
-                      return;
-                    }
-                    void updateExchangeRate(n);
-                  }}
-                >
-                  保存汇率
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={exchangeRateSaving}
-                  onClick={() => void syncExchangeRate()}
-                >
-                  <RefreshIcon size={14} />
-                  同步最新汇率
-                </Button>
+                <div className="grid grid-cols-2 gap-2 min-[600px]:flex min-[600px]:items-center">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={exchangeRateSaving}
+                    className="max-[599px]:!h-11"
+                    onClick={() => {
+                      const n = Number(rateInput);
+                      if (!Number.isFinite(n) || n < 1 || n > 100) {
+                        showToast('error', '汇率需在 1 至 100 之间');
+                        return;
+                      }
+                      void updateExchangeRate(n);
+                    }}
+                  >
+                    保存汇率
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={exchangeRateSaving}
+                    className="max-[599px]:!h-11"
+                    onClick={() => void syncExchangeRate()}
+                  >
+                    <RefreshIcon size={14} />
+                    同步最新汇率
+                  </Button>
+                </div>
               </div>
               <p className="text-[12px] text-[var(--ui-text-muted)]">
                 来源：{exchangeRate.source === 'sync' ? '在线同步' : exchangeRate.source === 'manual' ? '手动设置' : '默认值'}

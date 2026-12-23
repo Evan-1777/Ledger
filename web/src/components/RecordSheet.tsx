@@ -754,7 +754,7 @@ export const RecordSheet: FC = () => {
                         : '支付渠道'
                 }
                 onClick={() => openPickerSafe('target')}
-                className="flex min-h-[40px] items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-canvas)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] cursor-pointer"
+                className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
               >
                 <span className="truncate">{selectedTarget?.name ?? '选择渠道'}</span>
                 <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />

@@ -36,6 +36,7 @@ import {
   buildMetaParts,
   buildQuerySummary,
   formatEarlierDate,
+  formatTime,
   getNetEffectiveAmount,
   getRefundAmount,
   groupTransactionsByDay,
@@ -622,7 +623,8 @@ export const StreamPage: FC = () => {
               {/* Continuous canvas list rows with vanishing hover dividers */}
               <ul className="stream-list">
                   {group.items.map((tx) => {
-                    const metaParts = buildMetaParts(tx);
+                    const txTime = tx.transacted_at ? formatTime(tx.transacted_at) : '';
+                    const metaWithoutTime = buildMetaParts({ ...tx, transacted_at: null });
                     const refunded = isRefunded(tx);
                     const fullRefund = isFullyRefunded(tx);
                     const partialRefund = isPartiallyRefunded(tx);
@@ -695,8 +697,13 @@ export const StreamPage: FC = () => {
                               <Badge tone="neutral">不计统计</Badge>
                             ) : null}
                           </div>
-                          <div className="mt-0.5 truncate text-[12px] text-[var(--ui-text-muted)]">
-                            {metaParts.join(' · ')}
+                          <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] text-[var(--ui-text-muted)]">
+                            <span className="min-w-0 truncate">{metaWithoutTime.join(' · ')}</span>
+                            {txTime ? (
+                              <span className="num shrink-0 whitespace-nowrap">
+                                {metaWithoutTime.length > 0 ? `· ${txTime}` : txTime}
+                              </span>
+                            ) : null}
                           </div>
                         </button>
 
