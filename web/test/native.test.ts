@@ -561,11 +561,11 @@ describe('native/lifecycle haptics & status bar sync', () => {
 
     await lifecycle.syncStatusBar('dark');
     expect(StatusBar.setStyle).toHaveBeenCalledWith({ style: 'DARK' });
-    expect(StatusBar.setBackgroundColor).toHaveBeenCalledWith({ color: '#0B0D14' });
+    expect(StatusBar.setBackgroundColor).toHaveBeenCalledWith({ color: '#1c1815' });
 
     await lifecycle.syncStatusBar('light');
     expect(StatusBar.setStyle).toHaveBeenCalledWith({ style: 'LIGHT' });
-    expect(StatusBar.setBackgroundColor).toHaveBeenCalledWith({ color: '#F8F6F2' });
+    expect(StatusBar.setBackgroundColor).toHaveBeenCalledWith({ color: '#f5f1ea' });
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
   });
 });
