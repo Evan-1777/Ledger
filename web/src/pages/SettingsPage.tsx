@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
 import { api } from '../lib/api';
-import type { Category, PaymentMethod, Tag, TransactionTemplate } from '../lib/api';
+import type { Category, CSVImportResult, PaymentMethod, Tag, TransactionTemplate } from '../lib/api';
+import { formatMoney } from '../lib/format';
 import { isNativePlatform } from '../native/platform';
 import { validateServerUrlPolicy } from '../native/serverUrl';
 import { useAppShell } from '../components/AppShell';
@@ -23,6 +24,7 @@ import {
   SunIcon,
   TagIcon,
   TrashIcon,
+  UploadIcon,
 } from '../components/Icons';
 import {
   Badge,
@@ -135,6 +137,11 @@ export const SettingsPage: FC = () => {
   }, [serverUrl]);
   const [serverBusy, setServerBusy] = useState(false);
   const [exportingKind, setExportingKind] = useState<'csv' | 'json' | 'db' | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importCsvText, setImportCsvText] = useState<string>('');
+  const [importFileName, setImportFileName] = useState<string>('');
+  const [importPreview, setImportPreview] = useState<CSVImportResult | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   const handleExport = async (kind: 'csv' | 'json' | 'db') => {
     setExportingKind(kind);
@@ -145,6 +152,39 @@ export const SettingsPage: FC = () => {
       showToast('error', err instanceof Error ? err.message : '导出失败');
     } finally {
       setExportingKind(null);
+    }
+  };
+
+  const handleSelectImportCSV = async (file: File | null) => {
+    if (!file) return;
+    setImportBusy(true);
+    try {
+      const text = await file.text();
+      const preview = await api.importTransactionsCSV(text, { dryRun: true });
+      setImportCsvText(text);
+      setImportFileName(file.name);
+      setImportPreview(preview);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '解析 CSV 失败');
+    } finally {
+      setImportBusy(false);
+      if (csvFileInputRef.current) csvFileInputRef.current.value = '';
+    }
+  };
+
+  const handleConfirmImportCSV = async () => {
+    if (!importCsvText) return;
+    setImportBusy(true);
+    try {
+      const res = await api.importTransactionsCSV(importCsvText, { dryRun: false });
+      setImportPreview(null);
+      setImportCsvText('');
+      showToast('success', `已导入 ${res.imported} 笔账单`);
+      await onConfigMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '导入失败');
+    } finally {
+      setImportBusy(false);
     }
   };
 
@@ -970,9 +1010,27 @@ export const SettingsPage: FC = () => {
             </div>
           </GroupedCard>
 
-          {/* Data Export & Backup */}
-          <GroupedCard title="数据导出与备份" padded>
+          {/* Data Export, Import & Backup */}
+          <GroupedCard title="数据导入、导出与备份" padded>
             <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={csvFileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                aria-label="选择 CSV 账单文件"
+                className="hidden"
+                onChange={(e) => void handleSelectImportCSV(e.target.files?.[0] ?? null)}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={importBusy}
+                disabled={exportingKind !== null}
+                onClick={() => csvFileInputRef.current?.click()}
+              >
+                <UploadIcon size={14} />
+                导入 CSV 账单
+              </Button>
               <Button
                 variant="secondary"
                 size="sm"
@@ -1297,6 +1355,129 @@ export const SettingsPage: FC = () => {
             className="warm-input"
           />
         </div>
+      </SheetDialog>
+
+      {/* CSV Import Preview Dialog */}
+      <SheetDialog
+        open={Boolean(importPreview)}
+        onClose={() => {
+          setImportPreview(null);
+          setImportCsvText('');
+        }}
+        title="CSV 账单导入预览"
+        subtitle={importFileName || undefined}
+        maxWidthClass="min-[840px]:max-w-[540px]"
+        busy={importBusy}
+        footer={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              disabled={importBusy}
+              onClick={() => {
+                setImportPreview(null);
+                setImportCsvText('');
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              loading={importBusy}
+              disabled={!importPreview || importPreview.valid_rows === 0}
+              onClick={() => void handleConfirmImportCSV()}
+            >
+              确认导入 {importPreview?.valid_rows ?? 0} 笔
+            </Button>
+          </div>
+        }
+      >
+        {importPreview ? (
+          <div className="flex flex-col gap-3.5">
+            <div className="grid grid-cols-3 gap-2.5 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-3 text-center">
+              <div>
+                <div className="text-[11px] text-[var(--ui-text-muted)]">解析总行数</div>
+                <div className="num mt-0.5 text-[16px] font-semibold text-[var(--ui-text-primary)]">
+                  {importPreview.total_rows}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--ui-text-muted)]">可导入</div>
+                <div className="num mt-0.5 text-[16px] font-semibold" style={{ color: 'var(--fin-income)' }}>
+                  {importPreview.valid_rows}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--ui-text-muted)]">跳过异常</div>
+                <div
+                  className="num mt-0.5 text-[16px] font-semibold"
+                  style={{
+                    color:
+                      importPreview.skipped_rows > 0
+                        ? 'var(--ui-status-danger-fg)'
+                        : 'var(--ui-text-secondary)',
+                  }}
+                >
+                  {importPreview.skipped_rows}
+                </div>
+              </div>
+            </div>
+
+            {importPreview.created_categories.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ui-text-secondary)]">
+                <span className="text-[var(--ui-text-muted)]">将自动创建分类：</span>
+                {importPreview.created_categories.map((name) => (
+                  <Badge key={name} tone="accent">
+                    {name}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+
+            {importPreview.errors.length > 0 ? (
+              <div className="rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-status-danger-border)] bg-[var(--ui-status-danger-bg)] p-2.5 text-[12px] text-[var(--ui-status-danger-fg)]">
+                {importPreview.errors.slice(0, 5).map((err) => (
+                  <div key={`${err.row}-${err.reason}`}>
+                    第 {err.row} 行：{err.reason}
+                  </div>
+                ))}
+                {importPreview.errors.length > 5 ? (
+                  <div className="mt-1 opacity-80">另有 {importPreview.errors.length - 5} 处异常行已跳过</div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {importPreview.preview.length > 0 ? (
+              <div className="rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-subtle)]">
+                <div className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-surface-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--ui-text-muted)]">
+                  前 {importPreview.preview.length} 笔样例预览
+                </div>
+                <ul className="divide-y divide-[var(--ui-border-subtle)]">
+                  {importPreview.preview.map((row) => (
+                    <li key={row.row} className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-[var(--ui-text-primary)]">
+                          {row.description}
+                        </div>
+                        <div className="truncate text-[11px] text-[var(--ui-text-muted)]">
+                          {row.category} · {row.tag} · {row.payment_method}
+                        </div>
+                      </div>
+                      <span
+                        className="num shrink-0 font-semibold"
+                        style={{
+                          color: row.amount < 0 ? 'var(--fin-expense)' : 'var(--fin-income)',
+                        }}
+                      >
+                        {row.amount >= 0 ? '+' : '−'}¥
+                        {formatMoney(Math.abs(row.amount), { sign: 'none', withCurrency: false })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </SheetDialog>
 
       {/* Delete Confirm */}

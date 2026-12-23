@@ -581,6 +581,57 @@ func TestAssetCalibrationAndNetWorthTrend(t *testing.T) {
 	}
 }
 
+func TestImportTransactionsCSVRoundTripAndValidation(t *testing.T) {
+	srv, token, doReq := setupEnhancedTestServer(t)
+
+	// Prepare CSV with UTF-8 BOM, valid expense + partial refund, new category/tag, and one invalid row
+	csvContent := "\xEF\xBB\xBF交易时间,类型,金额(元),退款金额(元),手续费(元),分类,细分标签,支付渠道,来源渠道,备注\n" +
+		"2026-12-20 12:30:00,支出,-88.50,18.50,0,旅行度假,景区门票,微信支付,,植物园门票\n" +
+		"2026-12-21,收入,500.00,0,0,工资薪酬,奖金,招商银行卡,,项目奖金\n" +
+		"2026-12-22,支出,abc,0,0,餐饮美食,午餐,微信支付,,坏数据行\n"
+
+	// 1. Dry-run preview does not write to DB
+	reqDry := httptest.NewRequest(http.MethodPost, "/api/import/transactions.csv?dry_run=1", strings.NewReader(csvContent))
+	reqDry.Header.Set("Authorization", "Bearer "+token)
+	reqDry.Header.Set("Content-Type", "text/csv; charset=utf-8")
+	recDry := httptest.NewRecorder()
+	srv.ServeHTTP(recDry, reqDry)
+	if recDry.Code != http.StatusOK {
+		t.Fatalf("dry run status %d: %s", recDry.Code, recDry.Body.String())
+	}
+	var dryRes CSVImportResponse
+	if err := json.Unmarshal(recDry.Body.Bytes(), &dryRes); err != nil {
+		t.Fatalf("unmarshal dry run: %v", err)
+	}
+	if !dryRes.DryRun || dryRes.ValidRows != 2 || dryRes.SkippedRows != 1 || dryRes.Imported != 0 {
+		t.Fatalf("unexpected dry run result: %+v", dryRes)
+	}
+
+	// 2. Commit import
+	reqImp := httptest.NewRequest(http.MethodPost, "/api/import/transactions.csv", strings.NewReader(csvContent))
+	reqImp.Header.Set("Authorization", "Bearer "+token)
+	reqImp.Header.Set("Content-Type", "text/csv; charset=utf-8")
+	recImp := httptest.NewRecorder()
+	srv.ServeHTTP(recImp, reqImp)
+	if recImp.Code != http.StatusOK {
+		t.Fatalf("import status %d: %s", recImp.Code, recImp.Body.String())
+	}
+	var impRes CSVImportResponse
+	if err := json.Unmarshal(recImp.Body.Bytes(), &impRes); err != nil {
+		t.Fatalf("unmarshal import: %v", err)
+	}
+	if impRes.Imported != 2 {
+		t.Fatalf("expected 2 imported rows, got %+v", impRes)
+	}
+
+	// 3. Verify FTS5 search finds imported item & partial refund preserved
+	var found []Transaction
+	doReq(http.MethodGet, "/api/transactions?all=1&q=植物园门票", nil, http.StatusOK, &found)
+	if len(found) != 1 || found[0].AmountCents != -8850 || found[0].RefundAmountCents != 1850 || found[0].CategoryName != "旅行度假" {
+		t.Fatalf("unexpected imported transaction: %+v", found)
+	}
+}
+
 func strconvI(v int64) string {
 	return json.Number(bytes.TrimSpace([]byte(func() string {
 		b, _ := json.Marshal(v)

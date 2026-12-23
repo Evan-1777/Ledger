@@ -287,6 +287,37 @@ export interface CalibrateResult {
   initial_balance: number;
 }
 
+export interface CSVImportError {
+  row: number;
+  reason: string;
+}
+
+export interface CSVImportPreviewRow {
+  row: number;
+  transacted_at: string;
+  type: 'expense' | 'income' | 'transfer' | 'repayment';
+  amount: number;
+  refund_amount: number;
+  fee: number;
+  category: string;
+  tag: string;
+  payment_method: string;
+  source_method?: string;
+  description: string;
+}
+
+export interface CSVImportResult {
+  dry_run: boolean;
+  total_rows: number;
+  valid_rows: number;
+  imported: number;
+  skipped_rows: number;
+  created_categories: string[];
+  created_tags: string[];
+  errors: CSVImportError[];
+  preview: CSVImportPreviewRow[];
+}
+
 type AuthCallback = (authenticated: boolean) => void;
 let legacyAuthUnsub: (() => void) | null = null;
 
@@ -731,5 +762,27 @@ export const api = {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     return filename;
+  },
+
+  async importTransactionsCSV(csvText: string, opts?: { dryRun?: boolean }): Promise<CSVImportResult> {
+    const token = await tokenStorage.getToken();
+    const base = (await serverUrlStorage.getServerUrl())?.replace(/\/+$/, '') ?? '';
+    const qs = opts?.dryRun ? '?dry_run=1' : '';
+    const res = await fetch(`${base}/api/import/transactions.csv${qs}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: csvText,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new ApiError({
+        status: res.status,
+        message: (data && typeof data.error === 'string' && data.error) || '导入失败，请检查 CSV 格式',
+      });
+    }
+    return data as CSVImportResult;
   },
 };

@@ -111,10 +111,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/budgets", s.requireAuth(s.handleUpsertBudget))
 	s.mux.HandleFunc("DELETE /api/budgets/{id}", s.requireAuth(s.handleDeleteBudget))
 
-	// Export & backup routes
+	// Export, import & backup routes
 	s.mux.HandleFunc("GET /api/export/transactions.csv", s.requireAuth(s.handleExportTransactionsCSV))
 	s.mux.HandleFunc("GET /api/export/backup.json", s.requireAuth(s.handleExportBackupJSON))
 	s.mux.HandleFunc("GET /api/export/backup.db", s.requireAuth(s.handleExportBackupDB))
+	s.mux.HandleFunc("POST /api/import/transactions.csv", s.requireAuth(s.handleImportTransactionsCSV))
 
 	// Static & SPA fallback
 	if s.staticFS != nil {

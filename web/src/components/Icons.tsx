@@ -48,6 +48,7 @@ import {
   Sun,
   Tag,
   Trash2,
+  Upload,
   Wallet,
   X,
 } from 'lucide-react';
@@ -165,6 +166,10 @@ export const RefreshIcon: FC<IconProps> = ({ size = 16, className }) => (
 
 export const DownloadIcon: FC<IconProps> = ({ size = 16, className }) => (
   <Download size={size} strokeWidth={STROKE} className={className} aria-hidden="true" />
+);
+
+export const UploadIcon: FC<IconProps> = ({ size = 16, className }) => (
+  <Upload size={size} strokeWidth={STROKE} className={className} aria-hidden="true" />
 );
 
 export const EditIcon: FC<IconProps> = ({ size = 15, className }) => (
