@@ -207,18 +207,11 @@ export const StatsPage: FC = () => {
       <PageHeader
         title="收支统计"
         subtitle={`${statsRangeLabel(preset, activeRange)} · ${dimensionLabel}`}
-        trailing={
-          <Button variant="secondary" size="sm" onClick={openFilter}>
-            <FilterIcon size={15} />
-            <span>口径与筛选</span>
-            {hasDimensionFilter ? <Badge tone="accent">已筛</Badge> : null}
-          </Button>
-        }
       />
 
-      {/* Quick Preset Strip + Perspective Switcher (CapsuleTabs per 01 §7) */}
+      {/* Unified Workspace Control Bar: Period + Filter + Perspective (zero top-bar buttons) */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
+        <div className="no-scrollbar flex flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
           <CapsuleTabs<StatsRangePreset>
             value={preset === 'custom' ? 'month' : preset}
             onChange={(next) => {
@@ -247,15 +240,22 @@ export const StatsPage: FC = () => {
           ) : null}
         </div>
 
-        <CapsuleTabs
-          value={mode}
-          onChange={setMode}
-          ariaLabel="统计视角"
-          options={[
-            { value: 'expense', label: '支出' },
-            { value: 'income', label: '收入' },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={openFilter}>
+            <FilterIcon size={14} />
+            <span>口径与筛选</span>
+            {hasDimensionFilter ? <Badge tone="accent">已筛</Badge> : null}
+          </Button>
+          <CapsuleTabs
+            value={mode}
+            onChange={setMode}
+            ariaLabel="统计视角"
+            options={[
+              { value: 'expense', label: '支出' },
+              { value: 'income', label: '收入' },
+            ]}
+          />
+        </div>
       </div>
 
       {rangeError && !rangeLoaded ? (
@@ -274,11 +274,15 @@ export const StatsPage: FC = () => {
           <HeroBand
             eyebrow={`${statsRangeLabel(preset, activeRange)}结余`}
             primary={
-              <span>
-                {rangeStats.balance > 0 ? '+' : rangeStats.balance < 0 ? '−' : ''}
-                <span className="mr-0.5 text-[22px] font-medium text-[var(--ui-text-muted)]">¥</span>
-                {formatMoney(Math.abs(rangeStats.balance), { sign: 'none', withCurrency: false })}
-              </span>
+              <>
+                {rangeStats.balance > 0 ? (
+                  <span className="hero-amount-sign">+</span>
+                ) : rangeStats.balance < 0 ? (
+                  <span className="hero-amount-sign">−</span>
+                ) : null}
+                <span className="hero-amount-currency">¥</span>
+                <span>{formatMoney(Math.abs(rangeStats.balance), { sign: 'none', withCurrency: false })}</span>
+              </>
             }
             primaryNote={
               hasDimensionFilter ? (

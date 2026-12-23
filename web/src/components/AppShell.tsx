@@ -81,6 +81,16 @@ export interface AppShellContextValue {
 
   // Stream search focus ref for desktop '/' shortcut
   streamSearchInputRef: RefObject<HTMLInputElement | null>;
+
+  // Context-aware mobile dock primary action & temporary hide (e.g. batch select)
+  isMobile: boolean;
+  setMobilePrimaryAction: (action: MobilePrimaryAction | null) => void;
+  setMobileDockHidden: (hidden: boolean) => void;
+}
+
+export interface MobilePrimaryAction {
+  label: string;
+  onPress: () => void;
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
@@ -151,11 +161,12 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
-  // Mobile single-title dynamic collapsing top bar state (title string only to avoid loops)
+  // Mobile single-title dynamic collapsing top bar state (pure title, zero buttons)
   const [mobileTitle, setMobileTitle] = useState('');
-  const [mobileTrailingEl, setMobileTrailingEl] = useState<HTMLDivElement | null>(null);
+  const [mobilePrimaryAction, setMobilePrimaryAction] = useState<MobilePrimaryAction | null>(null);
+  const [mobileDockHidden, setMobileDockHidden] = useState(false);
   const mobileBarRef = useRef<HTMLDivElement | null>(null);
-  const mobileNavRef = useRef<HTMLElement | null>(null);
+  const mobileDockRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   // Unified record sheet & draft state
@@ -168,9 +179,10 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const activeTabRef = useRef<NavTab>(activeTab);
   activeTabRef.current = activeTab;
 
-  // Reset scroll and mobile top bar title on tab change
+  // Reset scroll, mobile top bar title, and contextual dock state on tab change
   useEffect(() => {
     setMobileTitle('');
+    setMobileDockHidden(false);
     try {
       window.scrollTo(0, 0);
     } catch {
@@ -211,13 +223,13 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     };
   }, [isMobile, activeTab]);
 
-  // Measure real floating bottom bar outer height for exact content/FAB/Toast clearance (02 §6)
+  // Measure real floating bottom dock outer height for exact content/Toast clearance (02 §6)
   useLayoutEffect(() => {
-    const navEl = mobileNavRef.current;
+    const dockEl = mobileDockRef.current;
     const rootEl = rootRef.current;
-    if (!navEl || !rootEl) return;
+    if (!dockEl || !rootEl) return;
     const update = () => {
-      const h = Math.round(navEl.getBoundingClientRect().height);
+      const h = Math.round(dockEl.getBoundingClientRect().height);
       if (h > 0) {
         document.documentElement.style.setProperty('--mobile-bar-height', `${h}px`);
       }
@@ -225,9 +237,9 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     update();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(update);
-    ro.observe(navEl);
+    ro.observe(dockEl);
     return () => ro.disconnect();
-  }, [isMobile]);
+  }, [isMobile, mobileDockHidden]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -384,6 +396,9 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
       clearRecordDraft,
       resumeRecordFromSettings,
       streamSearchInputRef,
+      isMobile,
+      setMobilePrimaryAction,
+      setMobileDockHidden,
     }),
     [
       activeTab,
@@ -401,6 +416,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
       saveRecordDraft,
       clearRecordDraft,
       resumeRecordFromSettings,
+      isMobile,
     ]
   );
 
@@ -408,12 +424,17 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     () => ({
       isMobile,
       setTitle: setMobileTitle,
-      trailingEl: mobileTrailingEl,
     }),
-    [isMobile, mobileTrailingEl]
+    [isMobile]
   );
 
-  const showMobileFab = activeTab !== 'subscriptions' && activeTab !== 'settings';
+  const showMobilePrimaryAction = activeTab !== 'settings';
+  const effectiveMobileAction: MobilePrimaryAction =
+    activeTab === 'subscriptions' && mobilePrimaryAction
+      ? mobilePrimaryAction
+      : { label: '记一笔', onPress: () => openNewRecord() };
+  const primaryNavItems = NAV_ITEMS.filter((i) => i.key !== 'settings');
+  const settingsNavItem = NAV_ITEMS.find((i) => i.key === 'settings')!;
   const activeNavLabel = NAV_ITEMS.find((i) => i.key === activeTab)?.label ?? '流水';
 
   return (
@@ -452,7 +473,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               </IconButton>
             </div>
 
-            {/* Single focal solid CTA per main workspace */}
+            {/* Single focal solid CTA per main workspace with desktop shortcut hint */}
             <div className="px-2.5 pb-3 pt-1">
               {sidebarCollapsed ? (
                 <IconButton
@@ -469,63 +490,112 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                   variant="primary"
                   size="md"
                   onClick={() => openNewRecord()}
-                  className="!w-full"
+                  className="!w-full !justify-between !px-3"
                 >
-                  <PlusIcon size={16} />
-                  记一笔
+                  <span className="inline-flex items-center gap-2">
+                    <PlusIcon size={15} />
+                    <span>记一笔</span>
+                  </span>
+                  <kbd
+                    aria-hidden="true"
+                    className="rounded border border-current/25 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none opacity-80"
+                  >
+                    N
+                  </kbd>
                 </Button>
               )}
             </div>
 
-            {/* Nav items (high-frequency aligned axis + shape marker on active item) */}
+            {/* Nav items (core daily workflow separated cleanly from Settings) */}
             <nav className="flex flex-1 flex-col gap-0.5 px-2 py-0.5">
-              {NAV_ITEMS.map((item) => {
+              {primaryNavItems.map((item) => {
                 const active = activeTab === item.key;
-                const buttonEl = (
+                if (sidebarCollapsed) {
+                  return (
+                    <IconButton
+                      key={item.key}
+                      label={item.label}
+                      active={active}
+                      size={36}
+                      showTooltip
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => setActiveTab(item.key)}
+                      className="mx-auto"
+                    >
+                      {item.renderIcon(17, active)}
+                    </IconButton>
+                  );
+                }
+                return (
                   <button
                     key={item.key}
                     type="button"
                     aria-current={active ? 'page' : undefined}
-                    aria-label={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setActiveTab(item.key)}
-                    className={`relative flex h-9 w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2 text-[14px] transition-colors duration-150 cursor-pointer ${
-                      sidebarCollapsed ? 'justify-center px-0' : ''
-                    } ${
+                    className={`relative flex h-8 w-full items-center gap-2.5 rounded-[var(--ui-radius-ctrl)] px-2.5 text-[13.5px] transition-colors duration-150 cursor-pointer ${
                       active
                         ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-semibold'
                         : 'text-[var(--ui-text-secondary)] font-medium hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
                     }`}
                   >
-                    {active && !sidebarCollapsed ? (
+                    {active ? (
                       <span
                         aria-hidden="true"
-                        className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-[var(--ui-accent-solid)]"
+                        className="absolute left-0 top-1/2 h-3.5 w-[2.5px] -translate-y-1/2 rounded-full bg-[var(--ui-accent-solid)]"
                       />
                     ) : null}
                     <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
                       {item.renderIcon(16, active)}
                     </span>
-                    {!sidebarCollapsed ? <span className="truncate">{item.label}</span> : null}
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
-
-                return sidebarCollapsed ? (
-                  <IconButton
-                    key={item.key}
-                    label={item.label}
-                    active={active}
-                    size={36}
-                    showTooltip
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setActiveTab(item.key)}
-                    className="mx-auto"
-                  >
-                    {item.renderIcon(17, active)}
-                  </IconButton>
-                ) : (
-                  buttonEl
-                );
               })}
+
+              <div className="mt-auto pt-3">
+                <div className="mx-1.5 mb-2 border-t border-[var(--ui-border-subtle)]/70" />
+                {(() => {
+                  const active = activeTab === settingsNavItem.key;
+                  if (sidebarCollapsed) {
+                    return (
+                      <IconButton
+                        label={settingsNavItem.label}
+                        active={active}
+                        size={36}
+                        showTooltip
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => setActiveTab(settingsNavItem.key)}
+                        className="mx-auto"
+                      >
+                        {settingsNavItem.renderIcon(17, active)}
+                      </IconButton>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => setActiveTab(settingsNavItem.key)}
+                      className={`relative flex h-8 w-full items-center gap-2.5 rounded-[var(--ui-radius-ctrl)] px-2.5 text-[13.5px] transition-colors duration-150 cursor-pointer ${
+                        active
+                          ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-semibold'
+                          : 'text-[var(--ui-text-secondary)] font-medium hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+                      }`}
+                    >
+                      {active ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1/2 h-3.5 w-[2.5px] -translate-y-1/2 rounded-full bg-[var(--ui-accent-solid)]"
+                        />
+                      ) : null}
+                      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                        {settingsNavItem.renderIcon(16, active)}
+                      </span>
+                      <span className="truncate">{settingsNavItem.label}</span>
+                    </button>
+                  );
+                })()}
+              </div>
             </nav>
 
             {/* Footer: theme mode + server indicator + logout */}
@@ -614,21 +684,17 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
 
           {/* Main workspace column */}
           <div className="flex min-w-0 flex-1 flex-col">
-            {/* Mobile Single-Title Dynamic Collapsing Glass Top Bar (< 840px per 02 §6) */}
+            {/* Mobile Single-Title Dynamic Collapsing Glass Top Bar (< 840px, zero buttons) */}
             {isMobile ? (
               <div
                 ref={mobileBarRef}
                 style={{ paddingTop: 'var(--safe-top)' }}
                 className="mobile-collapse-bar sticky top-0 z-[100] min-[840px]:hidden"
               >
-                <div className="mobile-collapse-inner flex items-center justify-between gap-2 px-4">
-                  <h1 className="mobile-collapse-title min-w-0 truncate text-[24px] font-semibold leading-none tracking-[-0.022em] text-[var(--ui-text-primary)]">
+                <div className="mobile-collapse-inner flex items-center px-4 min-[600px]:px-6">
+                  <h1 className="mobile-collapse-title min-w-0 truncate text-[24px] font-semibold leading-none tracking-[-0.025em] text-[var(--ui-text-primary)]">
                     {mobileTitle || activeNavLabel}
                   </h1>
-                  <div
-                    ref={setMobileTrailingEl}
-                    className="flex shrink-0 items-center gap-1.5"
-                  />
                 </div>
               </div>
             ) : null}
@@ -638,13 +704,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               style={
                 isMobile
                   ? {
-                      paddingBottom: `calc(var(--mobile-bar-height, 56px) + var(--safe-bottom) + ${
-                        showMobileFab ? 88 : 28
-                      }px)`,
+                      paddingBottom: 'calc(var(--mobile-bar-height, 52px) + var(--safe-bottom) + 28px)',
                     }
                   : undefined
               }
-              className="mx-auto w-full max-w-[1040px] flex-1 px-4 pt-2 min-[600px]:px-6 min-[840px]:px-8 min-[840px]:py-7 min-[840px]:pb-10"
+              className="mx-auto w-full max-w-[1040px] flex-1 px-4 pt-1 min-[600px]:px-6 min-[840px]:px-8 min-[840px]:pt-7 min-[840px]:pb-12"
             >
               {returnToRecord && activeTab === 'settings' ? (
                 <div className="mb-4 flex items-center justify-between gap-3 rounded-[var(--ui-radius-card)] bg-[var(--ui-accent-soft)] px-4 py-2.5">
@@ -661,57 +725,54 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
             </main>
           </div>
 
-          {/* Mobile Floating Primary Record Button (< 840px, clears floating pill bottom bar) */}
-          {showMobileFab ? (
-            <button
-              type="button"
-              data-testid="mobile-record-fab"
-              aria-label="记一笔"
-              onClick={() => openNewRecord()}
-              style={{
-                right: 'max(16px, var(--safe-right))',
-                bottom: 'calc(var(--mobile-bar-height, 56px) + var(--safe-bottom) + 24px)',
-              }}
-              className="mobile-fab fixed z-[150] flex h-12 w-12 items-center justify-center rounded-full ui-btn-solid shadow-[var(--ui-shadow-float)] transition-all duration-150 active:scale-95 min-[840px]:hidden cursor-pointer"
+          {/* Compact/Medium Split Floating Dock: Glass Nav Pill + Detached Action Circle (< 840px) */}
+          {!mobileDockHidden ? (
+            <div
+              ref={mobileDockRef}
+              style={{ bottom: 'calc(var(--safe-bottom) + 12px)' }}
+              className="mobile-dock fixed left-3 right-3 z-[120] flex items-center gap-2 transition-all duration-150 min-[360px]:left-4 min-[360px]:right-4 min-[840px]:hidden"
             >
-              <PlusIcon size={22} />
-            </button>
-          ) : null}
+              <nav
+                aria-label="底部导航"
+                className="mobile-nav-bar warm-glass flex h-[52px] min-w-0 flex-1 items-center rounded-[var(--ui-radius-pill)] p-[var(--ui-space-1)]"
+              >
+                <div className="grid w-full grid-cols-5 items-center gap-0.5">
+                  {NAV_ITEMS.map((item) => {
+                    const active = activeTab === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        aria-current={active ? 'page' : undefined}
+                        aria-label={item.label}
+                        onClick={() => setActiveTab(item.key)}
+                        className={`relative flex h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--ui-radius-pill)] px-0.5 transition-all duration-150 active:scale-[0.96] cursor-pointer ${
+                          active
+                            ? 'mobile-nav-pill-active font-semibold'
+                            : 'text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)]'
+                        }`}
+                      >
+                        {item.renderIcon(18, active)}
+                        <span className="truncate text-[10.5px] leading-none">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </nav>
 
-          {/* Compact/Medium Floating Pill Frosted Glass Bottom Navigation Bar (< 840px per 02 §6) */}
-          <nav
-            ref={mobileNavRef}
-            aria-label="底部导航"
-            style={{
-              left: 'max(16px, var(--safe-left))',
-              right: 'max(16px, var(--safe-right))',
-              bottom: 'calc(var(--safe-bottom) + 12px)',
-            }}
-            className="mobile-nav-bar warm-glass fixed z-[120] rounded-[var(--ui-radius-pill)] p-[var(--ui-space-1)] transition-all duration-150 min-[840px]:hidden"
-          >
-            <div className="grid grid-cols-5 items-center gap-0.5">
-              {NAV_ITEMS.map((item) => {
-                const active = activeTab === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    aria-label={item.label}
-                    onClick={() => setActiveTab(item.key)}
-                    className={`relative flex min-h-[46px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--ui-radius-pill)] px-1 transition-colors duration-150 cursor-pointer ${
-                      active
-                        ? 'mobile-nav-pill-active font-semibold'
-                        : 'text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] active:bg-[var(--ui-surface-interactive-active)]'
-                    }`}
-                  >
-                    {item.renderIcon(18, active)}
-                    <span className="truncate text-[11px] leading-none">{item.label}</span>
-                  </button>
-                );
-              })}
+              {showMobilePrimaryAction ? (
+                <button
+                  type="button"
+                  data-testid="mobile-primary-action"
+                  aria-label={effectiveMobileAction.label}
+                  onClick={effectiveMobileAction.onPress}
+                  className="mobile-fab flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full ui-btn-solid shadow-[var(--ui-shadow-float)] transition-transform duration-150 active:scale-95 cursor-pointer"
+                >
+                  <PlusIcon size={22} />
+                </button>
+              ) : null}
             </div>
-          </nav>
+          ) : null}
 
           {/* Record Sheet Host */}
           {renderRecordHost ? renderRecordHost() : null}

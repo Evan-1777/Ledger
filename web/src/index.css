@@ -152,6 +152,15 @@
     font-feature-settings: "tnum" 1;
   }
 
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
   .touch-target {
     position: relative;
   }
@@ -171,9 +180,21 @@
   .warm-glass {
     background-color: var(--ui-glass-surface);
     border: 1px solid var(--ui-glass-border);
-    box-shadow: var(--ui-shadow-float);
-    -webkit-backdrop-filter: blur(var(--ui-glass-blur));
-    backdrop-filter: blur(var(--ui-glass-blur));
+    box-shadow: var(--ui-shadow-float), inset 0 1px 0 oklch(100% 0 0 / 0.35);
+    -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(1.18);
+    backdrop-filter: blur(var(--ui-glass-blur)) saturate(1.18);
+  }
+
+  .dark [data-theme="warm"]:not([data-appearance="light"]) .warm-glass,
+  .dark[data-theme="warm"]:not([data-appearance="light"]) .warm-glass,
+  [data-theme="warm"][data-appearance="dark"] .warm-glass {
+    box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.06);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    [data-theme="warm"]:not([data-appearance="light"]) .warm-glass {
+      box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.06);
+    }
   }
 
   .warm-glass-header {
@@ -201,7 +222,7 @@
     background-color: var(--ui-surface-elevated);
     border: 1px solid var(--hairline-card);
     border-radius: var(--ui-radius-card);
-    box-shadow: 0 1px 2px oklch(22% 0.016 55 / 0.035);
+    box-shadow: 0 1px 2px oklch(22% 0.016 55 / 0.03), inset 0 1px 0 oklch(100% 0 0 / 0.55);
   }
 
   .dark [data-theme="warm"]:not([data-appearance="light"]) .warm-card,
@@ -219,6 +240,66 @@
   .warm-panel {
     background-color: var(--ui-surface-subtle);
     border-radius: var(--ui-radius-card);
+  }
+
+  /* Cohesive editorial hero money display (uniform baseline across sign, currency & digits) */
+  .hero-amount {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.08em;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+    font-size: 30px;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    color: var(--ui-text-primary);
+  }
+
+  @media (min-width: 840px) {
+    .hero-amount {
+      font-size: 34px;
+    }
+  }
+
+  .hero-amount-sign {
+    font-size: 0.82em;
+    font-weight: 500;
+    line-height: 1;
+    opacity: 0.78;
+    margin-right: 0.02em;
+  }
+
+  .hero-amount-currency {
+    font-size: 0.62em;
+    font-weight: 500;
+    line-height: 1;
+    opacity: 0.62;
+  }
+
+  /* Continuous canvas list rows (Linear-inspired feed without per-day card boxes) */
+  .stream-list > li {
+    position: relative;
+  }
+
+  .stream-list > li + li::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 10px;
+    right: 10px;
+    height: 1px;
+    background-color: var(--ui-border-subtle);
+    opacity: 0.6;
+    pointer-events: none;
+    transition: opacity var(--ui-motion-duration-fast) var(--ui-motion-easing-standard);
+  }
+
+  .stream-list > li:hover::before,
+  .stream-list > li:hover + li::before,
+  .stream-list > li:focus-within::before,
+  .stream-list > li:focus-within + li::before {
+    opacity: 0;
   }
 
   /* Subtle inset list row divider (avoids heavy edge-to-edge rules) */
@@ -621,15 +702,17 @@
     }
   }
 
-  /* Keyboard-open state (lifecycle.ts sets data-keyboard-open on <html>) hides mobile bottom bar & FAB cleanly */
+  /* Keyboard-open state (lifecycle.ts sets data-keyboard-open on <html>) hides mobile dock cleanly */
+  html[data-keyboard-open="true"] .mobile-dock,
   html[data-keyboard-open="true"] .mobile-fab,
-  html[data-keyboard-open="true"] .mobile-nav-bar {
+  html[data-keyboard-open="true"] .mobile-nav-bar,
+  html[data-keyboard-open="true"] .mobile-batch-dock {
     opacity: 0;
     pointer-events: none;
     transform: translateY(16px);
   }
 
-  /* Mobile dynamic collapsing scroll header (.ui-design 02 §6) */
+  /* Mobile pure-title dynamic collapsing scroll header (.ui-design 02 §6, zero buttons) */
   .mobile-collapse-bar {
     --collapse-p: 0;
     background-color: transparent;
@@ -646,12 +729,12 @@
   }
 
   .mobile-collapse-inner {
-    height: calc(64px - 16px * var(--collapse-p));
+    height: calc(56px - 12px * var(--collapse-p));
   }
 
   .mobile-collapse-title {
     transform-origin: left center;
-    transform: scale(calc(1 - 0.2917 * var(--collapse-p)));
+    transform: scale(calc(1 - 0.25 * var(--collapse-p)));
   }
 
   @media (prefers-reduced-transparency: reduce) {
@@ -672,7 +755,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .mobile-collapse-inner {
-      height: 52px;
+      height: 46px;
     }
     .mobile-collapse-title {
       transform: none;

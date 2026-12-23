@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
 import { api } from '../lib/api';
+import { useAppShell } from '../components/AppShell';
 import type {
   BillingCycle,
   Subscription,
@@ -87,6 +88,7 @@ export const SubscriptionsPage: FC = () => {
     showToast,
   } = useLedger();
 
+  const { isMobile, setMobilePrimaryAction } = useAppShell();
   const [filter, setFilter] = useState<SubscriptionFilter>('all');
 
   // Subscription Form State
@@ -416,34 +418,20 @@ export const SubscriptionsPage: FC = () => {
   const activeSectionsForBar = sections.filter((s) => s.monthlyCents > 0);
   const barTotal = activeSectionsForBar.reduce((acc, s) => acc + s.monthlyCents, 0);
 
+  // Register contextual '+' action in mobile split dock (replaces old top-bar add button)
+  const openCreateSubRef = useRef(openCreateSub);
+  openCreateSubRef.current = openCreateSub;
+  useEffect(() => {
+    setMobilePrimaryAction({
+      label: '添加订阅',
+      onPress: () => openCreateSubRef.current(),
+    });
+    return () => setMobilePrimaryAction(null);
+  }, [setMobilePrimaryAction]);
+
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader
-        title="订阅开支"
-        trailing={
-          <>
-            <div className="flex items-center gap-1.5 min-[840px]:hidden">
-              <IconButton label="新建分组" showTooltip onClick={() => openGroupSheet()}>
-                <FolderPlusIcon size={17} />
-              </IconButton>
-              <Button variant="primary" size="sm" onClick={() => openCreateSub()}>
-                <PlusIcon size={15} />
-                添加
-              </Button>
-            </div>
-            <div className="hidden items-center gap-2 min-[840px]:flex">
-              <Button variant="secondary" size="sm" onClick={() => openGroupSheet()}>
-                <FolderPlusIcon size={15} />
-                新建分组
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => openCreateSub()}>
-                <PlusIcon size={15} />
-                添加订阅
-              </Button>
-            </div>
-          </>
-        }
-      />
+      <PageHeader title="订阅开支" />
 
       {subscriptionsError && !subscriptionsLoaded ? (
         <ErrorState message={subscriptionsError} onRetry={() => void refreshSubscriptions()} />
@@ -458,10 +446,10 @@ export const SubscriptionsPage: FC = () => {
           <HeroBand
             eyebrow="折合每月固定开支"
             primary={
-              <span>
-                <span className="mr-0.5 text-[22px] font-medium text-[var(--ui-text-muted)]">¥</span>
-                {formatMoney(summary.monthlyCents / 100, { sign: 'none', withCurrency: false })}
-              </span>
+              <>
+                <span className="hero-amount-currency">¥</span>
+                <span>{formatMoney(summary.monthlyCents / 100, { sign: 'none', withCurrency: false })}</span>
+              </>
             }
             primaryNote={
               summary.hasActiveUsd ? (
@@ -485,28 +473,45 @@ export const SubscriptionsPage: FC = () => {
             ]}
             footer={
               barTotal > 0 ? (
-                <div
-                  aria-label="按分组划分的每月固定开支"
-                  className="flex h-2 w-full overflow-hidden rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)]"
-                >
-                  {activeSectionsForBar.map((sec, idx) => (
-                    <div
-                      key={sec.key}
-                      title={`${sec.name}: ¥${(sec.monthlyCents / 100).toFixed(2)}/月`}
-                      style={{
-                        width: `${(sec.monthlyCents / barTotal) * 100}%`,
-                        backgroundColor: donutColor(idx),
-                      }}
-                      className="h-full"
-                    />
-                  ))}
+                <div className="flex flex-col gap-2.5">
+                  <div
+                    aria-label="按分组划分的每月固定开支"
+                    className="flex h-2 w-full overflow-hidden rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)]"
+                  >
+                    {activeSectionsForBar.map((sec, idx) => (
+                      <div
+                        key={sec.key}
+                        title={`${sec.name}: ¥${(sec.monthlyCents / 100).toFixed(2)}/月`}
+                        style={{
+                          width: `${(sec.monthlyCents / barTotal) * 100}%`,
+                          backgroundColor: donutColor(idx),
+                        }}
+                        className="h-full"
+                      />
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--ui-text-muted)]">
+                    {activeSectionsForBar.map((sec, idx) => (
+                      <span key={sec.key} className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: donutColor(idx) }}
+                        />
+                        <span className="text-[var(--ui-text-secondary)]">{sec.name}</span>
+                        <span className="num">
+                          {Math.round((sec.monthlyCents / barTotal) * 100)}%
+                        </span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               ) : null
             }
           />
 
-          {/* Status Filter */}
-          <div className="flex items-center justify-between gap-3">
+          {/* Workspace Control Bar: Status Filter + Group/Add Actions (zero top-bar buttons) */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <CapsuleTabs
               value={filter}
               onChange={setFilter}
@@ -517,6 +522,22 @@ export const SubscriptionsPage: FC = () => {
                 { value: 'paused', label: '已暂停' },
               ]}
             />
+            {isMobile ? (
+              <IconButton label="新建分组" showTooltip onClick={() => openGroupSheet()}>
+                <FolderPlusIcon size={17} />
+              </IconButton>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={() => openGroupSheet()}>
+                  <FolderPlusIcon size={15} />
+                  新建分组
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => openCreateSub()}>
+                  <PlusIcon size={15} />
+                  添加订阅
+                </Button>
+              </div>
+            )}
           </div>
 
           {/* Subscription Sections */}
@@ -725,16 +746,17 @@ export const SubscriptionsPage: FC = () => {
                                 ) : null}
                               </div>
 
-                              <div className="flex shrink-0 items-center gap-1">
+                              <div className="flex shrink-0 items-center gap-0.5">
                                 <span className="hidden min-[600px]:inline-flex">
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
+                                  <IconButton
+                                    label={`入账：${sub.name}`}
+                                    size={30}
+                                    showTooltip
+                                    className="text-[var(--ui-text-muted)] hover:text-[var(--ui-accent-text)]"
                                     onClick={() => openRecordSheet(sub)}
                                   >
-                                    <ReceiptIcon size={14} />
-                                    入账
-                                  </Button>
+                                    <ReceiptIcon size={15} />
+                                  </IconButton>
                                 </span>
                                 <OverflowMenu
                                   label={`操作：${sub.name}`}

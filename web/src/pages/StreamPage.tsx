@@ -23,7 +23,6 @@ import {
   EmptyState,
   ErrorState,
   FilterChip,
-  GroupedCard,
   IconButton,
   OverflowMenu,
   PageHeader,
@@ -75,7 +74,7 @@ export const StreamPage: FC = () => {
     showToast,
   } = useLedger();
 
-  const { openNewRecord, openEditRecord, streamSearchInputRef } = useAppShell();
+  const { openNewRecord, openEditRecord, streamSearchInputRef, isMobile, setMobileDockHidden } = useAppShell();
 
   // Debounced search input
   const [searchInput, setSearchInput] = useState(transactionQuery.q ?? '');
@@ -115,6 +114,11 @@ export const StreamPage: FC = () => {
   // Batch Selection Mode (P1)
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    setMobileDockHidden(batchMode);
+    return () => setMobileDockHidden(false);
+  }, [batchMode, setMobileDockHidden]);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchEditOpen, setBatchEditOpen] = useState(false);
   const [batchCatId, setBatchCatId] = useState<number | ''>('');
@@ -312,26 +316,7 @@ export const StreamPage: FC = () => {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader
-        title="账目流水"
-        trailing={
-          <div className="flex items-center gap-1.5">
-            <IconButton
-              label={batchMode ? '退出批量选择' : '批量管理'}
-              active={batchMode}
-              showTooltip
-              onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
-            >
-              <CheckSquareIcon size={17} />
-            </IconButton>
-            <Button variant="secondary" size="sm" onClick={openFilterDrawer}>
-              <FilterIcon size={15} />
-              <span>筛选</span>
-              {activeFilterCount > 0 ? <Badge tone="accent">{activeFilterCount}</Badge> : null}
-            </Button>
-          </div>
-        }
-      />
+      <PageHeader title="账目流水" />
 
       {/* Current Month Summary Strip (2+1 grid on narrow <360px so 6-digit amounts never clip) */}
       <section className="warm-card p-4 min-[840px]:p-5">
@@ -374,39 +359,78 @@ export const StreamPage: FC = () => {
         ) : null}
       </section>
 
-      {/* Search Bar & Active Filter Chips */}
+      {/* Inline Workspace Toolbar: Search + Filter + Batch Mode (zero top-bar buttons) */}
       <div className="flex flex-col gap-2.5">
-        <div className="relative">
-          <SearchIcon
-            size={16}
-            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
-          />
-          <input
-            ref={streamSearchInputRef}
-            type="search"
-            aria-label="搜索账单"
-            placeholder="搜索备注、分类或渠道"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            className="warm-input !bg-[var(--ui-surface-subtle)] !border-transparent focus:!bg-[var(--ui-surface-elevated)] focus:!border-[var(--ui-border-focus)] pl-10 pr-10"
-          />
-          {searchInput ? (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              onClick={() => {
-                setSearchInput('');
-                setTransactionQuery({ ...transactionQuery, q: undefined });
-              }}
-              className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
-            >
-              <CloseIcon size={14} />
-            </button>
-          ) : (
-            <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--ui-border-default)] bg-[var(--ui-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ui-text-muted)] min-[840px]:inline-block">
-              /
-            </kbd>
-          )}
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <SearchIcon
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
+            />
+            <input
+              ref={streamSearchInputRef}
+              type="search"
+              aria-label="搜索账单"
+              placeholder="搜索备注或分类"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              className={`warm-input !bg-[var(--ui-surface-subtle)] !border-transparent focus:!bg-[var(--ui-surface-elevated)] focus:!border-[var(--ui-border-focus)] pl-9 ${
+                searchInput ? 'pr-9' : 'pr-3 min-[840px]:pr-9'
+              }`}
+            />
+            {searchInput ? (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                onClick={() => {
+                  setSearchInput('');
+                  setTransactionQuery({ ...transactionQuery, q: undefined });
+                }}
+                className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
+              >
+                <CloseIcon size={14} />
+              </button>
+            ) : (
+              <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--ui-text-muted)] min-[840px]:inline-block">
+                /
+              </kbd>
+            )}
+          </div>
+
+          <button
+            type="button"
+            aria-label="筛选"
+            onClick={openFilterDrawer}
+            className={`relative inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-[var(--ui-radius-ctrl)] text-[13px] font-medium transition-colors duration-150 cursor-pointer min-[600px]:h-8 min-[600px]:w-auto min-[600px]:px-3 ${
+              activeFilterCount > 0
+                ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
+                : 'bg-[var(--ui-surface-subtle)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+            }`}
+          >
+            <FilterIcon size={15} />
+            <span className="hidden min-[600px]:inline">筛选</span>
+            {activeFilterCount > 0 ? (
+              <span
+                aria-hidden="true"
+                className="num inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] px-1 text-[10px] font-semibold leading-none text-[var(--ui-accent-contrast)] max-[599px]:absolute max-[599px]:right-1.5 max-[599px]:top-1.5"
+              >
+                {activeFilterCount}
+              </span>
+            ) : null}
+          </button>
+
+          <IconButton
+            label={batchMode ? '退出批量选择' : '批量管理'}
+            active={batchMode}
+            showTooltip
+            size={32}
+            className={`max-[599px]:!h-11 max-[599px]:!w-11 shrink-0 ${
+              batchMode ? '' : '!bg-[var(--ui-surface-subtle)]'
+            }`}
+            onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
+          >
+            <CheckSquareIcon size={16} />
+          </IconButton>
         </div>
 
         {querySummary.length > 0 ? (
@@ -428,52 +452,103 @@ export const StreamPage: FC = () => {
         ) : null}
       </div>
 
-      {/* Batch Action Bar */}
+      {/* Batch Action Bar: single DOM instance — inline on desktop, floating frosted dock on mobile */}
       {batchMode ? (
-        <div className="sticky top-[52px] z-[90] flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-card)] bg-[var(--ui-accent-soft)] px-3.5 py-2.5 min-[840px]:static min-[840px]:px-4">
-          <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--ui-accent-text)]">
-            <span className="num">已选 {selectedIds.size} 笔</span>
-            <button
-              type="button"
-              onClick={() => {
-                if (selectedIds.size === transactions.length) {
-                  setSelectedIds(new Set());
-                } else {
-                  setSelectedIds(new Set(transactions.map((t) => t.id)));
-                }
-              }}
-              className="underline cursor-pointer"
-            >
-              {selectedIds.size === transactions.length && transactions.length > 0 ? '取消全选' : '全选'}
-            </button>
+        isMobile ? (
+          <div
+            style={{ bottom: 'calc(var(--safe-bottom) + 12px)' }}
+            className="mobile-batch-dock warm-glass fixed left-3 right-3 z-[130] flex h-[52px] items-center justify-between gap-2 rounded-[var(--ui-radius-pill)] px-3 transition-all duration-150 min-[360px]:left-4 min-[360px]:right-4"
+          >
+            <div className="flex min-w-0 items-center gap-2 pl-1 text-[13px] font-medium text-[var(--ui-text-primary)]">
+              <span className="num whitespace-nowrap">已选 {selectedIds.size}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedIds.size === transactions.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(transactions.map((t) => t.id)));
+                  }
+                }}
+                className="whitespace-nowrap text-[12px] text-[var(--ui-accent-text)] cursor-pointer"
+              >
+                {selectedIds.size === transactions.length && transactions.length > 0 ? '取消' : '全选'}
+              </button>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <IconButton
+                label="批量修改"
+                disabled={selectedIds.size === 0}
+                size={36}
+                onClick={() => {
+                  setBatchCatId('');
+                  setBatchTagId('');
+                  setBatchPmId('');
+                  setBatchEditOpen(true);
+                }}
+              >
+                <EditIcon size={16} />
+              </IconButton>
+              <IconButton
+                label="批量删除"
+                tone="danger"
+                disabled={selectedIds.size === 0}
+                size={36}
+                onClick={() => setBatchDeleteOpen(true)}
+              >
+                <TrashIcon size={16} />
+              </IconButton>
+              <Button size="sm" variant="primary" className="!rounded-full !px-3.5" onClick={exitBatchMode}>
+                完成
+              </Button>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={selectedIds.size === 0}
-              onClick={() => {
-                setBatchCatId('');
-                setBatchTagId('');
-                setBatchPmId('');
-                setBatchEditOpen(true);
-              }}
-            >
-              批量修改
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={selectedIds.size === 0}
-              onClick={() => setBatchDeleteOpen(true)}
-            >
-              批量删除
-            </Button>
-            <Button size="sm" variant="ghost" onClick={exitBatchMode}>
-              完成
-            </Button>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-card)] bg-[var(--ui-accent-soft)] px-4 py-2.5">
+            <div className="flex items-center gap-3 text-[13px] font-medium text-[var(--ui-accent-text)]">
+              <span className="num">已选 {selectedIds.size} 笔</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedIds.size === transactions.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(transactions.map((t) => t.id)));
+                  }
+                }}
+                className="hover:underline cursor-pointer"
+              >
+                {selectedIds.size === transactions.length && transactions.length > 0 ? '取消全选' : '全选'}
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={selectedIds.size === 0}
+                onClick={() => {
+                  setBatchCatId('');
+                  setBatchTagId('');
+                  setBatchPmId('');
+                  setBatchEditOpen(true);
+                }}
+              >
+                批量修改
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={selectedIds.size === 0}
+                onClick={() => setBatchDeleteOpen(true)}
+              >
+                批量删除
+              </Button>
+              <Button size="sm" variant="ghost" onClick={exitBatchMode}>
+                完成
+              </Button>
+            </div>
           </div>
-        </div>
+        )
       ) : null}
 
       {/* Main List States */}
@@ -521,13 +596,13 @@ export const StreamPage: FC = () => {
           }
         />
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-6 pt-1">
           {dayGroups.map((group) => (
             <section key={group.dateKey} aria-label={group.dayInfo.primary}>
-              {/* Day header */}
-              <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
+              {/* Day header directly on canvas (Linear-style editorial feed, no card soup) */}
+              <div className="mb-1 flex items-baseline justify-between gap-2 border-b border-[var(--ui-border-subtle)]/80 px-2 pb-1.5">
                 <div className="flex items-baseline gap-2">
-                  <h2 className="text-[14px] font-semibold text-[var(--ui-text-primary)]">
+                  <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--ui-text-primary)]">
                     {group.dayInfo.primary}
                   </h2>
                   {group.dayInfo.sub ? (
@@ -544,9 +619,8 @@ export const StreamPage: FC = () => {
                 </div>
               </div>
 
-              {/* Day items card */}
-              <GroupedCard>
-                <ul className="warm-list">
+              {/* Continuous canvas list rows with vanishing hover dividers */}
+              <ul className="stream-list">
                   {group.items.map((tx) => {
                     const metaParts = buildMetaParts(tx);
                     const refunded = isRefunded(tx);
@@ -592,10 +666,10 @@ export const StreamPage: FC = () => {
                     return (
                       <li
                         key={tx.id}
-                        className={`flex items-center gap-3 px-4 py-3 transition-colors ${
+                        className={`flex items-center gap-3 rounded-[var(--ui-radius-ctrl)] px-2 py-2.5 transition-colors duration-150 ${
                           isSelected
-                            ? 'bg-[var(--ui-accent-soft)]/50'
-                            : 'hover:bg-[var(--ui-surface-interactive-hover)]/50'
+                            ? 'bg-[var(--ui-accent-soft)]/60'
+                            : 'hover:bg-[var(--ui-surface-interactive-hover)]/65'
                         }`}
                       >
                         {batchMode ? (
@@ -668,7 +742,6 @@ export const StreamPage: FC = () => {
                     );
                   })}
                 </ul>
-              </GroupedCard>
             </section>
           ))}
 

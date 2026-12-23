@@ -514,9 +514,12 @@ export const SettingsPage: FC = () => {
       {cat.tags.length === 0 ? (
         <p className="py-6 text-center text-[13px] text-[var(--ui-text-muted)]">暂无细分标签</p>
       ) : (
-        <ul className="warm-list rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)]">
+        <ul className="warm-list border-t border-[var(--ui-border-subtle)]/70">
           {cat.tags.map((tag) => (
-            <li key={tag.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
+            <li
+              key={tag.id}
+              className="flex items-center justify-between gap-2 px-1 py-2.5 transition-colors hover:bg-[var(--ui-surface-interactive-hover)]/45"
+            >
               {renamingTagId === tag.id ? (
                 <form
                   onSubmit={(e) => {
@@ -590,7 +593,7 @@ export const SettingsPage: FC = () => {
     <div className="flex flex-col gap-5">
       <PageHeader title="设置" />
 
-      <div className="overflow-x-auto pb-1">
+      <div className="no-scrollbar overflow-x-auto pb-0.5">
         <CapsuleTabs
           value={section}
           onChange={setSection}
@@ -609,7 +612,7 @@ export const SettingsPage: FC = () => {
           <Skeleton className="h-14 w-full" />
         </div>
       ) : section === 'categories' ? (
-        <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 items-start gap-5 min-[840px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CapsuleTabs
@@ -659,7 +662,7 @@ export const SettingsPage: FC = () => {
                   return (
                     <li
                       key={cat.id}
-                      className={`relative flex items-center justify-between gap-2 px-4 py-3 transition-colors ${
+                      className={`relative flex items-center justify-between gap-2 px-4 py-3 first:rounded-t-[var(--ui-radius-card)] last:rounded-b-[var(--ui-radius-card)] transition-colors ${
                         selected
                           ? 'bg-[var(--ui-accent-soft)]/70'
                           : 'hover:bg-[var(--ui-surface-interactive-hover)]/45'

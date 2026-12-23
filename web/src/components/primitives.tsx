@@ -31,7 +31,6 @@ export const TooltipReadyProvider: FC<{ children: ReactNode }> = ({ children }) 
 export interface MobileHeaderSlotAPI {
   isMobile: boolean;
   setTitle: (title: string) => void;
-  trailingEl: HTMLDivElement | null;
 }
 
 export const MobileHeaderSlotContext = createContext<MobileHeaderSlotAPI | null>(null);
@@ -111,15 +110,14 @@ function getToneColor(tone: AmountTone): string {
   }
 }
 
-/* ── PageHeader (desktop inline, mobile single-title collapsing top bar) ── */
+/* ── PageHeader (pure title/context; zero buttons in top bar) ── */
 
 export interface PageHeaderProps {
   title: string;
   subtitle?: string;
-  trailing?: ReactNode;
 }
 
-export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle, trailing }) => {
+export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle }) => {
   const mobileSlot = useContext(MobileHeaderSlotContext);
   const useMobileSlot = Boolean(mobileSlot?.isMobile);
 
@@ -129,27 +127,19 @@ export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle, trailing }) =
   }, [mobileSlot, title]);
 
   if (useMobileSlot && mobileSlot) {
-    return (
-      <>
-        {trailing && mobileSlot.trailingEl ? createPortal(trailing, mobileSlot.trailingEl) : null}
-        {subtitle ? (
-          <p className="-mt-1 text-[13px] leading-snug text-[var(--ui-text-muted)]">{subtitle}</p>
-        ) : null}
-      </>
-    );
+    return subtitle ? (
+      <p className="-mt-2 text-[13px] leading-snug text-[var(--ui-text-muted)]">{subtitle}</p>
+    ) : null;
   }
 
   return (
-    <header className="mb-1 flex flex-wrap items-center justify-between gap-3">
-      <div className="min-w-0">
-        <h1 className="truncate text-[24px] font-semibold leading-[1.2] tracking-[-0.022em] text-[var(--ui-text-primary)] min-[840px]:text-[26px]">
-          {title}
-        </h1>
-        {subtitle ? (
-          <p className="mt-1 text-[13px] text-[var(--ui-text-muted)]">{subtitle}</p>
-        ) : null}
-      </div>
-      {trailing ? <div className="flex shrink-0 items-center gap-2">{trailing}</div> : null}
+    <header className="min-w-0">
+      <h1 className="truncate text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--ui-text-primary)] min-[840px]:text-[24px]">
+        {title}
+      </h1>
+      {subtitle ? (
+        <p className="mt-1 text-[13px] leading-snug text-[var(--ui-text-muted)]">{subtitle}</p>
+      ) : null}
     </header>
   );
 };
@@ -183,8 +173,10 @@ export const HeroBand: FC<HeroBandProps> = ({
   <section className="warm-card p-5 min-[840px]:p-6">
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0 flex-1">
-        <div className="text-[12px] font-medium text-[var(--ui-text-muted)]">{eyebrow}</div>
-        <div className="num mt-1.5 text-[28px] font-semibold leading-[1.15] tracking-[-0.025em] text-[var(--ui-text-primary)] min-[840px]:text-[32px]">
+        <div className="text-[12px] font-medium tracking-[0.01em] text-[var(--ui-text-muted)]">
+          {eyebrow}
+        </div>
+        <div className="hero-amount mt-1.5 break-all">
           {primary}
         </div>
         {primaryNote ? (

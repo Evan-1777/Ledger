@@ -9,6 +9,7 @@ import { NetWorthTrendChart } from '../components/Charts';
 import { donutColor } from '../lib/palette';
 import {
   BankIcon,
+  ChevronRightIcon,
   CreditCardIcon,
   EditIcon,
   EyeIcon,
@@ -140,14 +141,7 @@ export const AssetsPage: FC = () => {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader
-        title="资产概览"
-        trailing={
-          <Button variant="secondary" size="sm" onClick={() => navigateToSettings('channels')}>
-            管理渠道
-          </Button>
-        }
-      />
+      <PageHeader title="资产概览" />
 
       {statsError && !statsLoaded ? (
         <ErrorState message={statsError} onRetry={() => void refreshStatsSummary()} />
@@ -168,11 +162,13 @@ export const AssetsPage: FC = () => {
               assetsHidden ? (
                 MASK
               ) : (
-                <span>
-                  {derived.netAssets < 0 ? '−' : ''}
-                  <span className="mr-0.5 text-[22px] font-medium text-[var(--ui-text-muted)]">¥</span>
-                  {formatMoney(Math.abs(derived.netAssets), { sign: 'none', withCurrency: false })}
-                </span>
+                <>
+                  {derived.netAssets < 0 ? <span className="hero-amount-sign">−</span> : null}
+                  <span className="hero-amount-currency">¥</span>
+                  <span>
+                    {formatMoney(Math.abs(derived.netAssets), { sign: 'none', withCurrency: false })}
+                  </span>
+                </>
               )
             }
             action={
@@ -260,7 +256,15 @@ export const AssetsPage: FC = () => {
               }
             />
           ) : (
-            <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h2 className="text-[13px] font-semibold text-[var(--ui-text-secondary)]">账户明细</h2>
+                <Button variant="ghost" size="sm" onClick={() => navigateToSettings('channels')}>
+                  管理渠道
+                  <ChevronRightIcon size={14} />
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
               {/* Asset Channels */}
               <GroupedCard
                 title={
@@ -468,6 +472,7 @@ export const AssetsPage: FC = () => {
                   </ul>
                 )}
               </GroupedCard>
+              </div>
             </div>
           )}
         </>

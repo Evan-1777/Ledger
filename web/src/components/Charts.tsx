@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { FC } from 'react';
 import {
   Area,
@@ -60,9 +60,10 @@ export const DonutChart: FC<DonutChartProps> = ({
                 nameKey="name"
                 cx="50%"
                 cy="50%"
-                innerRadius={45}
+                innerRadius={46}
                 outerRadius={67}
-                paddingAngle={2}
+                paddingAngle={2.5}
+                cornerRadius={3}
                 stroke="none"
                 isAnimationActive={false}
                 onClick={(entry) => {
@@ -128,11 +129,11 @@ export const DonutChart: FC<DonutChartProps> = ({
                       {cat.name}
                     </span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-2.5">
                     <span className="num text-[12.5px] font-medium text-[var(--ui-text-primary)]">
                       ¥{formatMoney(cat.amount, { sign: 'none', withCurrency: false })}
                     </span>
-                    <span className="num w-[40px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
+                    <span className="num w-[42px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
                       {formatPercent(cat.percentage)}
                     </span>
                     <ChevronRightIcon
@@ -207,6 +208,9 @@ export interface TrendChartProps {
 }
 
 export const TrendChart: FC<TrendChartProps> = ({ data }) => {
+  const uid = useId().replace(/:/g, '');
+  const incomeGradId = `trend-income-${uid}`;
+  const expenseGradId = `trend-expense-${uid}`;
   const chartData = useMemo(
     () =>
       data.map((item) => ({
@@ -240,7 +244,17 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
       <div className="h-[216px] w-full">
         <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
           <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--ui-border-subtle)" vertical={false} />
+            <defs>
+              <linearGradient id={incomeGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--fin-income)" stopOpacity={0.16} />
+                <stop offset="100%" stopColor="var(--fin-income)" stopOpacity={0.01} />
+              </linearGradient>
+              <linearGradient id={expenseGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--fin-expense)" stopOpacity={0.16} />
+                <stop offset="100%" stopColor="var(--fin-expense)" stopOpacity={0.01} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.85} vertical={false} />
             <XAxis
               dataKey="label"
               tick={{ fill: 'var(--ui-text-muted)', fontSize: 12 }}
@@ -287,10 +301,9 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               dataKey="income"
               name="收入"
               stroke="var(--fin-income)"
-              strokeWidth={2}
-              fill="var(--fin-income)"
-              fillOpacity={0.09}
-              activeDot={{ r: 4, strokeWidth: 0, fill: 'var(--fin-income)' }}
+              strokeWidth={1.75}
+              fill={`url(#${incomeGradId})`}
+              activeDot={{ r: 3.5, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-income)' }}
               isAnimationActive={false}
             />
             <Area
@@ -298,10 +311,9 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               dataKey="expense"
               name="支出"
               stroke="var(--fin-expense)"
-              strokeWidth={2}
-              fill="var(--fin-expense)"
-              fillOpacity={0.11}
-              activeDot={{ r: 4, strokeWidth: 0, fill: 'var(--fin-expense)' }}
+              strokeWidth={1.75}
+              fill={`url(#${expenseGradId})`}
+              activeDot={{ r: 3.5, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-expense)' }}
               isAnimationActive={false}
             />
           </AreaChart>
@@ -317,6 +329,8 @@ export interface NetWorthTrendChartProps {
 }
 
 export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked = false }) => {
+  const uid = useId().replace(/:/g, '');
+  const nwGradId = `nw-area-${uid}`;
   const chartData = useMemo(
     () =>
       data.map((item) => ({
@@ -338,7 +352,13 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
     <div className="h-[208px] w-full">
       <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
         <AreaChart data={chartData} margin={{ top: 8, right: 10, left: -8, bottom: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="var(--ui-border-subtle)" vertical={false} />
+          <defs>
+            <linearGradient id={nwGradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--ui-accent-solid)" stopOpacity={0.18} />
+              <stop offset="100%" stopColor="var(--ui-accent-solid)" stopOpacity={0.01} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.85} vertical={false} />
           <XAxis
             dataKey="label"
             tick={{ fill: 'var(--ui-text-muted)', fontSize: 12 }}
@@ -401,10 +421,9 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
             dataKey="net_assets"
             name="净资产"
             stroke="var(--ui-accent-solid)"
-            strokeWidth={2}
-            fill="var(--ui-accent-solid)"
-            fillOpacity={0.11}
-            activeDot={{ r: 4, strokeWidth: 0, fill: 'var(--ui-accent-solid)' }}
+            strokeWidth={1.75}
+            fill={`url(#${nwGradId})`}
+            activeDot={{ r: 3.5, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--ui-accent-solid)' }}
             isAnimationActive={false}
           />
         </AreaChart>

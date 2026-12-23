@@ -173,22 +173,22 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
     vi.restoreAllMocks();
   });
 
-  test('switches tabs, hides mobile FAB on subscriptions & settings, and supports N shortcut', async () => {
+  test('switches tabs, shows split-dock primary action except on settings, and supports N shortcut', async () => {
     renderShell();
     await waitFor(() => expect(screen.getByTestId('active-tab')).toHaveTextContent('stream'));
-    expect(screen.getByTestId('mobile-record-fab')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-primary-action')).toHaveAttribute('aria-label', '记一笔');
 
     fireEvent.click(screen.getAllByRole('button', { name: '订阅' })[0]);
     expect(screen.getByTestId('active-tab')).toHaveTextContent('subscriptions');
-    expect(screen.queryByTestId('mobile-record-fab')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mobile-primary-action')).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: '设置' })[0]);
     expect(screen.getByTestId('active-tab')).toHaveTextContent('settings');
-    expect(screen.queryByTestId('mobile-record-fab')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-primary-action')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: '统计' })[0]);
     expect(screen.getByTestId('active-tab')).toHaveTextContent('stats');
-    expect(screen.getByTestId('mobile-record-fab')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-primary-action')).toHaveAttribute('aria-label', '记一笔');
 
     fireEvent.keyDown(window, { key: 'n' });
     expect(screen.getByTestId('record-open')).toHaveTextContent('open');

@@ -338,7 +338,7 @@ describe('Five Workspaces (.ui-design warm)', () => {
     expect(await screen.findByText('iCloud+ 年付')).toBeInTheDocument();
     expect(screen.getByText('每年')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '入账' }));
+    await user.click(screen.getByRole('button', { name: '入账：iCloud+ 年付' }));
     const dialog = await screen.findByRole('dialog', { name: '订阅入账到流水' });
     await user.click(within(dialog).getByRole('button', { name: '确认入账' }));
     await waitFor(() => expect(recordSpy).toHaveBeenCalledTimes(1));
