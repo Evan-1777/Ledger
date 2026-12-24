@@ -100,7 +100,28 @@ test('full workspace smoke, v0.4.0 metrics, and core ledger flow', async ({ page
     }
   }
   await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
+  if (isMobile) {
+    const dialog = page.getByRole('dialog');
+    const templateBtn = dialog.getByRole('button', { name: '存为模板' });
+    await expect(templateBtn).toBeVisible();
+    const hitBox = await templateBtn.evaluate((el) => {
+      const btnCs = getComputedStyle(el);
+      const afterCs = getComputedStyle(el, '::after');
+      const btnRect = el.getBoundingClientRect();
+      return {
+        position: btnCs.position,
+        btnWidth: Math.round(btnRect.width),
+        afterWidth: Math.round(parseFloat(afterCs.width)),
+        afterHeight: Math.round(parseFloat(afterCs.height)),
+      };
+    });
+    expect(hitBox.position).toBe('relative');
+    expect(hitBox.afterWidth).toBeLessThanOrEqual(Math.max(hitBox.btnWidth, 44) + 1);
+    expect(hitBox.afterHeight).toBeLessThanOrEqual(45);
+    await dialog.getByRole('button', { name: '取消' }).click();
+  } else {
+    await page.keyboard.press('Escape');
+  }
   await expect(page.getByRole('dialog')).toBeHidden();
 
   if (!isMobile) {

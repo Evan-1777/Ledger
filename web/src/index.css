@@ -841,3 +841,8 @@
   background-color: var(--ui-surface-canvas);
   color: var(--ui-text-primary);
 }
+
+/* Radix .rt-reset sets unlayered `all: unset`, overriding layered .touch-target positioning */
+.rt-reset.touch-target {
+  position: relative;
+}
