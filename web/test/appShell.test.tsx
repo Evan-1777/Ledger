@@ -9,7 +9,7 @@ import { AuthGate } from '../src/components/AuthGate';
 import { LedgerProvider, useLedger } from '../src/state/LedgerContext';
 import { AppShell, useAppShell } from '../src/components/AppShell';
 import type { NavTab } from '../src/components/AppShell';
-import { ConfirmDialog, SheetDialog } from '../src/components/primitives';
+import { ConfirmDialog, PageHeader, SheetDialog } from '../src/components/primitives';
 import { api } from '../src/lib/api';
 import { lifecycle } from '../src/native/lifecycle';
 import { resetHttpRuntimeCache } from '../src/native/http';
@@ -24,6 +24,8 @@ function TestPages({ tab }: { tab: NavTab }) {
 
   return (
     <div>
+      {tab === 'stream' && <PageHeader title="账目流水" />}
+      {tab === 'subscriptions' && <PageHeader title="订阅开支" />}
       <div data-testid="active-tab">{tab}</div>
       <div data-testid="record-open">{shell.recordSheetOpen ? 'open' : 'closed'}</div>
       <div data-testid="tx-query">{JSON.stringify(ledger.transactionQuery)}</div>
@@ -238,5 +240,24 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
 
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }));
     expect(localStorage.getItem('ledger_sidebar_collapsed')).toBe('0');
+  });
+
+  test('preserves mobile PageHeader title on mount and tab switch while falling back per tab', async () => {
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      renderShell();
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { name: '账目流水' })).toBeInTheDocument()
+      );
+
+      fireEvent.click(screen.getAllByRole('button', { name: '订阅' })[0]);
+      expect(await screen.findByRole('heading', { name: '订阅开支' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getAllByRole('button', { name: '统计' })[0]);
+      expect(await screen.findByRole('heading', { name: '统计' })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+    }
   });
 });

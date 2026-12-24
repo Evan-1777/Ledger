@@ -162,8 +162,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
-  // Mobile single-title dynamic collapsing top bar state (pure title, zero buttons)
-  const [mobileTitle, setMobileTitle] = useState('');
+  // Mobile single-title dynamic collapsing top bar state (scoped to tab so child useLayoutEffect is not wiped by parent useEffect)
+  const [mobileTitleState, setMobileTitleState] = useState<{
+    tab: NavTab;
+    title: string;
+  } | null>(null);
   const [mobilePrimaryAction, setMobilePrimaryAction] = useState<MobilePrimaryAction | null>(null);
   const [mobileDockHidden, setMobileDockHidden] = useState(false);
   const mobileBarRef = useRef<HTMLDivElement | null>(null);
@@ -180,9 +183,8 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const activeTabRef = useRef<NavTab>(activeTab);
   activeTabRef.current = activeTab;
 
-  // Reset scroll, mobile top bar title, and contextual dock state on tab change
+  // Reset scroll and contextual dock state on tab change
   useEffect(() => {
-    setMobileTitle('');
     setMobileDockHidden(false);
     try {
       window.scrollTo(0, 0);
@@ -421,12 +423,16 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
     ]
   );
 
+  const setMobileTitle = useCallback((title: string) => {
+    setMobileTitleState({ tab: activeTabRef.current, title });
+  }, []);
+
   const mobileHeaderSlot = useMemo(
     () => ({
       isMobile,
       setTitle: setMobileTitle,
     }),
-    [isMobile]
+    [isMobile, setMobileTitle]
   );
 
   const showMobilePrimaryAction = activeTab !== 'settings';
@@ -437,6 +443,8 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const primaryNavItems = NAV_ITEMS.filter((i) => i.key !== 'settings');
   const settingsNavItem = NAV_ITEMS.find((i) => i.key === 'settings')!;
   const activeNavLabel = NAV_ITEMS.find((i) => i.key === activeTab)?.label ?? '流水';
+  const displayedMobileTitle =
+    mobileTitleState?.tab === activeTab ? mobileTitleState.title : activeNavLabel;
 
   return (
     <AppShellContext.Provider value={contextValue}>
@@ -686,7 +694,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               >
                 <div className="mobile-collapse-inner flex items-center px-4 min-[600px]:px-6">
                   <h1 className="mobile-collapse-title min-w-0 truncate text-[24px] font-semibold leading-none tracking-[-0.025em] text-[var(--ui-text-primary)]">
-                    {mobileTitle || activeNavLabel}
+                    {displayedMobileTitle}
                   </h1>
                 </div>
               </div>
