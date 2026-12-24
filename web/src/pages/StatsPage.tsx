@@ -23,6 +23,7 @@ import {
   Skeleton,
 } from '../components/primitives';
 import { useLedger } from '../state/LedgerContext';
+import { useSession } from '../state/SessionContext';
 import { parsePositiveAmount } from './recordRules';
 import {
   buildStatsDimensionSummary,
@@ -55,6 +56,7 @@ export const StatsPage: FC = () => {
   } = useLedger();
 
   const { navigateToStreamWithFilter } = useAppShell();
+  const { serverKey } = useSession();
   const queryClient = useQueryClient();
 
   const [mode, setMode] = useState<'expense' | 'income'>('expense');
@@ -68,14 +70,8 @@ export const StatsPage: FC = () => {
   const [budgetBusy, setBudgetBusy] = useState(false);
 
   const budgetsQuery = useQuery<BudgetProgress[]>({
-    queryKey: ['ledger', 'budgets'],
-    queryFn: async () => {
-      try {
-        return await api.getBudgets();
-      } catch {
-        return [];
-      }
-    },
+    queryKey: ['ledger', serverKey, 'budgets'],
+    queryFn: () => api.getBudgets(),
   });
   const budgets = budgetsQuery.data ?? [];
 
@@ -106,7 +102,7 @@ export const StatsPage: FC = () => {
     try {
       const catId = budgetTargetKey === 'total' ? null : Number(budgetTargetKey);
       const next = await api.upsertBudget({ category_id: catId, amount: parsed });
-      queryClient.setQueryData(['ledger', 'budgets'], next);
+      queryClient.setQueryData(['ledger', serverKey, 'budgets'], next);
       showToast('success', '预算已保存');
       setBudgetAmountInput('');
     } catch (err) {
@@ -120,7 +116,7 @@ export const StatsPage: FC = () => {
     setBudgetBusy(true);
     try {
       await api.deleteBudget(id);
-      await queryClient.invalidateQueries({ queryKey: ['ledger', 'budgets'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'budgets'] });
       showToast('success', '已移除预算');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '移除预算失败');
@@ -209,8 +205,8 @@ export const StatsPage: FC = () => {
         subtitle={`${statsRangeLabel(preset, activeRange)} · ${dimensionLabel}`}
       />
 
-      {/* Unified Workspace Control Bar: Period + Filter + Perspective (zero top-bar buttons) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* Unified 28px Workspace Control Bar: Period + Filter + Perspective (.ui-design v0.4.0 01 §8) */}
+      <div className="flex min-h-[40px] flex-wrap items-center justify-between gap-4">
         <div className="no-scrollbar flex flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
           <CapsuleTabs<StatsRangePreset>
             value={preset === 'custom' ? 'month' : preset}
@@ -225,7 +221,6 @@ export const StatsPage: FC = () => {
             }}
             ariaLabel="统计周期"
             options={PRESET_OPTIONS.filter((p) => p.value !== 'custom')}
-            className={preset === 'custom' ? 'opacity-65' : ''}
           />
           {preset === 'custom' ? (
             <FilterChip
@@ -353,7 +348,14 @@ export const StatsPage: FC = () => {
               }
               padded
             >
-              {budgets.length === 0 ? (
+              {budgetsQuery.isError ? (
+                <div className="flex items-center justify-between gap-3 py-2 text-[13px] text-[var(--ui-status-danger-fg)]">
+                  <span>预算加载失败</span>
+                  <Button variant="secondary" size="sm" onClick={() => void budgetsQuery.refetch()}>
+                    重试
+                  </Button>
+                </div>
+              ) : budgets.length === 0 ? (
                 <p className="py-2 text-[13px] text-[var(--ui-text-muted)]">
                   暂未设置月度预算
                 </p>
@@ -670,7 +672,7 @@ export const StatsPage: FC = () => {
                     </div>
                     <IconButton
                       label={`删除预算：${item.category_name}`}
-                      size={30}
+                      size={28}
                       tone="danger"
                       disabled={budgetBusy}
                       onClick={() => void handleDeleteBudget(item.id)}

@@ -19,6 +19,7 @@ import {
   AmountText,
   Badge,
   Button,
+  CapsuleTabs,
   ConfirmDialog,
   EmptyState,
   ErrorState,
@@ -360,13 +361,13 @@ export const StreamPage: FC = () => {
         ) : null}
       </section>
 
-      {/* Inline Workspace Toolbar: Search + Filter + Batch Mode (zero top-bar buttons) */}
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
+      {/* Inline Workspace Toolbar: 28px high-density controls, 220–280px search, wraps cleanly on 840–1023px */}
+      <div className="flex flex-col gap-2">
+        <div className="flex min-h-[40px] flex-wrap items-center gap-2 min-[1024px]:flex-nowrap min-[1024px]:gap-4">
+          <div className="relative min-w-0 flex-1 min-[840px]:flex-none min-[840px]:w-[220px] min-[1024px]:w-[240px] min-[1024px]:max-w-[280px]">
             <SearchIcon
-              size={15}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
+              size={14}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
             />
             <input
               ref={streamSearchInputRef}
@@ -375,8 +376,8 @@ export const StreamPage: FC = () => {
               placeholder="搜索备注或分类"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className={`warm-input !bg-[var(--ui-surface-subtle)] !border-transparent focus:!bg-[var(--ui-surface-elevated)] focus:!border-[var(--ui-border-focus)] pl-9 ${
-                searchInput ? 'pr-9' : 'pr-3 min-[840px]:pr-9'
+              className={`warm-input warm-input-toolbar !bg-[var(--ui-surface-subtle)] !border-transparent focus:!bg-[var(--ui-surface-elevated)] focus:!border-[var(--ui-border-focus)] pl-8 ${
+                searchInput ? 'pr-8' : 'pr-3 min-[840px]:pr-8'
               }`}
             />
             {searchInput ? (
@@ -387,51 +388,62 @@ export const StreamPage: FC = () => {
                   setSearchInput('');
                   setTransactionQuery({ ...transactionQuery, q: undefined });
                 }}
-                className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
+                className="touch-target absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
               >
-                <CloseIcon size={14} />
+                <CloseIcon size={13} />
               </button>
             ) : (
-              <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--ui-text-muted)] min-[840px]:inline-block">
+              <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--ui-text-muted)] min-[840px]:inline-block">
                 /
               </kbd>
             )}
           </div>
 
-          <button
-            type="button"
-            aria-label="筛选"
-            onClick={openFilterDrawer}
-            className={`relative inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-[var(--ui-radius-ctrl)] text-[13px] font-medium transition-colors duration-150 cursor-pointer min-[600px]:h-8 min-[600px]:w-auto min-[600px]:px-3 ${
-              activeFilterCount > 0
-                ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
-                : 'bg-[var(--ui-surface-subtle)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
-            }`}
-          >
-            <FilterIcon size={15} />
-            <span className="hidden min-[600px]:inline">筛选</span>
-            {activeFilterCount > 0 ? (
-              <span
-                aria-hidden="true"
-                className="num inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] px-1 text-[10px] font-semibold leading-none text-[var(--ui-accent-contrast)] max-[599px]:absolute max-[599px]:right-1.5 max-[599px]:top-1.5"
-              >
-                {activeFilterCount}
-              </span>
-            ) : null}
-          </button>
+          <div className="hidden min-[840px]:flex min-[840px]:items-center">
+            <CapsuleTabs<NonNullable<TransactionQuery['type']>>
+              value={transactionQuery.type ?? 'all'}
+              onChange={(next) => setTransactionQuery({ ...transactionQuery, type: next })}
+              ariaLabel="账单类型筛选"
+              options={TYPE_OPTIONS}
+            />
+          </div>
 
-          <IconButton
-            label={batchMode ? '退出批量选择' : '批量管理'}
-            active={batchMode}
-            showTooltip
-            size={32}
-            className={`max-[599px]:!h-11 max-[599px]:!w-11 shrink-0 ${
-              batchMode ? '' : '!bg-[var(--ui-surface-subtle)]'
-            }`}
-            onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
-          >
-            <CheckSquareIcon size={16} />
-          </IconButton>
+          <div className="flex shrink-0 items-center gap-2 min-[840px]:ml-auto">
+            <button
+              type="button"
+              aria-label="筛选"
+              onClick={openFilterDrawer}
+              className={`relative inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-[var(--ui-radius-ctrl)] text-[13px] font-medium transition-colors duration-150 cursor-pointer min-[600px]:h-7 min-[600px]:w-auto min-[600px]:px-2.5 ${
+                activeFilterCount > 0
+                  ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
+                  : 'bg-[var(--ui-surface-subtle)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+              }`}
+            >
+              <FilterIcon size={14} />
+              <span className="hidden min-[600px]:inline">筛选</span>
+              {activeFilterCount > 0 ? (
+                <span
+                  aria-hidden="true"
+                  className="num inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] px-1 text-[10px] font-semibold leading-none text-[var(--ui-accent-contrast)] max-[599px]:absolute max-[599px]:right-1.5 max-[599px]:top-1.5"
+                >
+                  {activeFilterCount}
+                </span>
+              ) : null}
+            </button>
+
+            <IconButton
+              label={batchMode ? '退出批量选择' : '批量管理'}
+              active={batchMode}
+              showTooltip
+              size={28}
+              className={`max-[599px]:!h-11 max-[599px]:!w-11 shrink-0 ${
+                batchMode ? '' : '!bg-[var(--ui-surface-subtle)]'
+              }`}
+              onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
+            >
+              <CheckSquareIcon size={15} />
+            </IconButton>
+          </div>
         </div>
 
         {querySummary.length > 0 ? (
@@ -716,7 +728,7 @@ export const StreamPage: FC = () => {
                                 className="text-[15px]"
                               />
                               <div className="mt-0.5 flex items-center gap-1.5">
-                                <span className="num text-[11px] text-[var(--ui-text-muted)] line-through">
+                                <span className="num hidden text-[11px] text-[var(--ui-text-muted)] line-through min-[600px]:inline">
                                   ¥{formatMoney(Math.abs(tx.amount), { sign: 'none', withCurrency: false })}
                                 </span>
                                 <Badge tone="warning">

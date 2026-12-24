@@ -510,30 +510,38 @@ export const SubscriptionsPage: FC = () => {
             }
           />
 
-          {/* Workspace Control Bar: Status Filter + Group/Add Actions (zero top-bar buttons) */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Workspace Control Bar: 28px Status Filter with counts + Actions (.ui-design v0.4.0 01 §7–8) */}
+          <div className="flex min-h-[40px] flex-wrap items-center justify-between gap-4">
             <CapsuleTabs
               value={filter}
               onChange={setFilter}
               ariaLabel="订阅状态筛选"
               options={[
-                { value: 'all', label: '全部' },
-                { value: 'active', label: '使用中' },
-                { value: 'paused', label: '已暂停' },
+                { value: 'all', label: '全部', count: subscriptions.length },
+                {
+                  value: 'active',
+                  label: '使用中',
+                  count: subscriptions.filter((s) => s.status !== 'paused').length,
+                },
+                {
+                  value: 'paused',
+                  label: '已暂停',
+                  count: subscriptions.filter((s) => s.status === 'paused').length,
+                },
               ]}
             />
             {isMobile ? (
-              <IconButton label="新建分组" showTooltip onClick={() => openGroupSheet()}>
-                <FolderPlusIcon size={17} />
+              <IconButton label="新建分组" size={28} showTooltip onClick={() => openGroupSheet()}>
+                <FolderPlusIcon size={16} />
               </IconButton>
             ) : (
               <div className="flex items-center gap-2">
                 <Button variant="secondary" size="sm" onClick={() => openGroupSheet()}>
-                  <FolderPlusIcon size={15} />
+                  <FolderPlusIcon size={14} />
                   新建分组
                 </Button>
                 <Button variant="secondary" size="sm" onClick={() => openCreateSub()}>
-                  <PlusIcon size={15} />
+                  <PlusIcon size={14} />
                   添加订阅
                 </Button>
               </div>
@@ -698,10 +706,15 @@ export const SubscriptionsPage: FC = () => {
                               {section.items.length > 1 ? (
                                 <span
                                   aria-hidden="true"
-                                  className="hidden cursor-grab text-[var(--ui-text-muted)] min-[840px]:inline-flex"
+                                  className="hidden w-[15px] shrink-0 cursor-grab text-[var(--ui-text-muted)] min-[840px]:inline-flex"
                                 >
                                   <GripIcon size={15} />
                                 </span>
+                              ) : sections.some((s) => s.items.length > 1) ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="hidden w-[15px] shrink-0 min-[840px]:inline-flex"
+                                />
                               ) : null}
 
                               <button

@@ -3,8 +3,18 @@ name: Publish Docker image
 on:
   push:
     branches: [ "master" ]
-    tags: [ "v*" ]
+    paths-ignore:
+      - '**.md'
+      - '.docs/**'
+      - 'temp/**'
+      - 'web/android/**'
+      - 'web/e2e/**'
+      - 'web/test/**'
   workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -36,15 +46,24 @@ jobs:
           images: ghcr.io/evan-1777/ledger
           tags: |
             type=ref,event=branch
-            type=ref,event=tag
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          base="$(tr -d '[:space:]' < VERSION)"
+          short_sha="$(git rev-parse --short HEAD)"
+          echo "version=${base}-${short_sha}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
+          platforms: linux/amd64
+          build-args: |
+            VITE_APP_VERSION=${{ steps.ver.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

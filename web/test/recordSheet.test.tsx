@@ -298,4 +298,35 @@ describe('RecordSheet', () => {
       amount: 28,
     });
   });
+
+  it('labels cross-type templates semantically and switches tab on click', async () => {
+    const user = userEvent.setup();
+    const transferTpl: TransactionTemplate = {
+      id: 2,
+      name: '周转备用金',
+      type: 'transfer',
+      amount_cents: 100000,
+      amount: 1000,
+      description: '备用金互转',
+      payment_method_id: 1,
+      payment_method_name: '招行储蓄卡',
+      source_payment_method_id: 2,
+      source_payment_method_name: '微信钱包',
+      sort_order: 2,
+      created_at: NOW,
+    };
+
+    renderRecordHarness({ templates: [TEMPLATES[0], transferTpl] });
+    await user.click(await screen.findByRole('button', { name: '打开记账' }));
+    const dialog = await screen.findByRole('dialog', { name: '记一笔' });
+
+    const expBtn = within(dialog).getByRole('button', { name: /支出模板：早高峰地铁/ });
+    const trBtn = within(dialog).getByRole('button', { name: /转账模板：周转备用金/ });
+    expect(expBtn).toHaveAttribute('title', '早高峰地铁（支出）');
+    expect(trBtn).toHaveAttribute('title', '周转备用金（转账）');
+
+    await user.click(trBtn);
+    expect(within(dialog).getByRole('tab', { name: '转账' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(dialog).getByLabelText('金额')).toHaveValue('1000.00');
+  });
 });

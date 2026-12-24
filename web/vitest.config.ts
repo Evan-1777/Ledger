@@ -7,8 +7,11 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./test/setup.ts'],
     include: ['test/**/*.test.{ts,tsx}'],
+    // Keep worker footprint predictable (max 2 forks, 768MB heap each) with full per-file isolation.
+    pool: 'forks',
     maxWorkers: 2,
-    fileParallelism: false,
+    execArgv: ['--max-old-space-size=768'],
+    fileParallelism: true,
     testTimeout: 20000,
     hookTimeout: 20000,
   },

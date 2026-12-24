@@ -155,8 +155,8 @@ export async function httpRequest<T>(path: string, opts: HttpRequestOptions = {}
   }
 
   const native = isNativePlatform();
-  let status = 0;
-  let rawData: unknown = null;
+  let status: number;
+  let rawData: unknown;
 
   if (native) {
     const baseUrl = await resolveServerUrl(baseUrlOverride);

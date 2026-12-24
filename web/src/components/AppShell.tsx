@@ -21,6 +21,7 @@ import { useOverlayStack } from './OverlayStack';
 import { ToastViewport } from './Toast';
 import {
   Button,
+  CapsuleTabs,
   ConfirmDialog,
   IconButton,
   MobileHeaderSlotContext,
@@ -138,9 +139,9 @@ const NAV_ITEMS: ReadonlyArray<{
 ];
 
 const THEME_OPTIONS: ReadonlyArray<{ mode: ThemeMode; label: string; icon: ReactNode }> = [
-  { mode: 'system', label: '系统', icon: <MonitorIcon size={14} /> },
-  { mode: 'light', label: '浅色', icon: <SunIcon size={14} /> },
-  { mode: 'dark', label: '深色', icon: <MoonIcon size={14} /> },
+  { mode: 'system', label: '系统', icon: <MonitorIcon size={16} /> },
+  { mode: 'light', label: '浅色', icon: <SunIcon size={16} /> },
+  { mode: 'dark', label: '深色', icon: <MoonIcon size={16} /> },
 ];
 
 export interface AppShellProps {
@@ -442,16 +443,16 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
       <MobileHeaderSlotContext.Provider value={mobileHeaderSlot}>
         <div
           ref={rootRef}
-          className="flex min-h-[100dvh] w-full bg-[var(--ui-surface-canvas)] text-[var(--ui-text-primary)]"
+          className="flex min-h-[100dvh] w-full bg-[var(--ui-surface-canvas)] text-[var(--ui-text-primary)] min-[840px]:bg-[var(--ui-surface-panel)] min-[840px]:p-2 min-[840px]:gap-2"
         >
-          {/* Expanded+ Collapsible Desktop Sidebar (224px / 64px per .ui-design 02 §1) */}
+          {/* Expanded+ Collapsible Desktop Sidebar (224px / 64px per .ui-design v0.4.0 02 §1) */}
           <aside
             aria-label="主导航"
-            style={{ width: sidebarCollapsed ? 64 : 224 }}
-            className="hidden min-[840px]:sticky min-[840px]:top-0 min-[840px]:flex min-[840px]:h-[100dvh] min-[840px]:shrink-0 min-[840px]:flex-col bg-[var(--ui-surface-panel)] border-r border-[var(--ui-border-subtle)]/70 transition-[width] duration-200 ease-out"
+            style={{ width: sidebarCollapsed ? 56 : 216 }}
+            className="hidden min-[840px]:sticky min-[840px]:top-2 min-[840px]:flex min-[840px]:h-[calc(100dvh-16px)] min-[840px]:shrink-0 min-[840px]:flex-col bg-[var(--ui-surface-panel)] transition-[width] duration-200 ease-out"
           >
-            {/* Brand + collapse toggle */}
-            <div className="flex h-12 items-center justify-between px-3">
+            {/* Brand + collapse toggle (40px high-density bar) */}
+            <div className="flex h-10 items-center justify-between px-2">
               {!sidebarCollapsed ? (
                 <div className="flex min-w-0 items-center gap-2 pl-1">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] bg-[var(--ui-accent-solid)] text-[12px] font-bold text-[var(--ui-accent-contrast)]">
@@ -464,7 +465,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               ) : null}
               <IconButton
                 label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
-                size={32}
+                size={28}
                 showTooltip={sidebarCollapsed}
                 onClick={toggleSidebar}
                 className={sidebarCollapsed ? 'mx-auto' : ''}
@@ -474,16 +475,16 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
             </div>
 
             {/* Single focal solid CTA per main workspace with desktop shortcut hint */}
-            <div className="px-2.5 pb-3 pt-1">
+            <div className="px-2 pb-3 pt-2">
               {sidebarCollapsed ? (
                 <IconButton
                   label="记一笔"
-                  size={36}
+                  size={32}
                   showTooltip
                   onClick={() => openNewRecord()}
                   className="mx-auto ui-btn-solid !rounded-[var(--ui-radius-ctrl)]"
                 >
-                  <PlusIcon size={17} />
+                  <PlusIcon size={16} />
                 </IconButton>
               ) : (
                 <Button
@@ -507,7 +508,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
             </div>
 
             {/* Nav items (core daily workflow separated cleanly from Settings) */}
-            <nav className="flex flex-1 flex-col gap-0.5 px-2 py-0.5">
+            <nav className="flex flex-1 flex-col gap-0.5 px-1.5 py-0.5">
               {primaryNavItems.map((item) => {
                 const active = activeTab === item.key;
                 if (sidebarCollapsed) {
@@ -516,13 +517,13 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                       key={item.key}
                       label={item.label}
                       active={active}
-                      size={36}
+                      size={32}
                       showTooltip
                       aria-current={active ? 'page' : undefined}
                       onClick={() => setActiveTab(item.key)}
                       className="mx-auto"
                     >
-                      {item.renderIcon(17, active)}
+                      {item.renderIcon(16, active)}
                     </IconButton>
                   );
                 }
@@ -532,10 +533,10 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setActiveTab(item.key)}
-                    className={`relative flex h-8 w-full items-center gap-2.5 rounded-[var(--ui-radius-ctrl)] px-2.5 text-[13.5px] transition-colors duration-150 cursor-pointer ${
+                    className={`relative flex h-8 w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2 text-[14px] leading-[1.5] transition-colors duration-150 cursor-pointer ${
                       active
-                        ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-semibold'
-                        : 'text-[var(--ui-text-secondary)] font-medium hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+                        ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-medium'
+                        : 'text-[var(--ui-text-secondary)] font-normal hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
                     }`}
                   >
                     {active ? (
@@ -553,7 +554,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               })}
 
               <div className="mt-auto pt-3">
-                <div className="mx-1.5 mb-2 border-t border-[var(--ui-border-subtle)]/70" />
+                <div className="mx-1 mb-2 border-t border-[var(--ui-border-subtle)]/70" />
                 {(() => {
                   const active = activeTab === settingsNavItem.key;
                   if (sidebarCollapsed) {
@@ -561,13 +562,13 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                       <IconButton
                         label={settingsNavItem.label}
                         active={active}
-                        size={36}
+                        size={32}
                         showTooltip
                         aria-current={active ? 'page' : undefined}
                         onClick={() => setActiveTab(settingsNavItem.key)}
                         className="mx-auto"
                       >
-                        {settingsNavItem.renderIcon(17, active)}
+                        {settingsNavItem.renderIcon(16, active)}
                       </IconButton>
                     );
                   }
@@ -576,10 +577,10 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                       type="button"
                       aria-current={active ? 'page' : undefined}
                       onClick={() => setActiveTab(settingsNavItem.key)}
-                      className={`relative flex h-8 w-full items-center gap-2.5 rounded-[var(--ui-radius-ctrl)] px-2.5 text-[13.5px] transition-colors duration-150 cursor-pointer ${
+                      className={`relative flex h-8 w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2 text-[14px] leading-[1.5] transition-colors duration-150 cursor-pointer ${
                         active
-                          ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-semibold'
-                          : 'text-[var(--ui-text-secondary)] font-medium hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
+                          ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)] font-medium'
+                          : 'text-[var(--ui-text-secondary)] font-normal hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
                       }`}
                     >
                       {active ? (
@@ -598,36 +599,28 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               </div>
             </nav>
 
-            {/* Footer: theme mode + server indicator + logout */}
-            <div className="border-t border-[var(--ui-border-subtle)]/70 p-2">
+            {/* Footer: theme switcher (.ui-design v0.4.0 segmented switcher) + server + logout */}
+            <div className="border-t border-[var(--ui-border-subtle)]/70 p-1.5 pt-2">
               {!sidebarCollapsed ? (
-                <div className="mb-1.5 flex items-center gap-0.5 rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)] p-0.5">
-                  {THEME_OPTIONS.map((opt) => {
-                    const active = themeMode === opt.mode;
-                    return (
-                      <button
-                        key={opt.mode}
-                        type="button"
-                        aria-label={`主题：${opt.label}`}
-                        aria-pressed={active}
-                        onClick={() => setThemeMode(opt.mode)}
-                        className={`relative flex h-7 flex-1 items-center justify-center gap-1 rounded-[var(--ui-radius-pill)] text-[12px] font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'mobile-nav-pill-active !text-[var(--ui-text-primary)] font-semibold'
-                            : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)]'
-                        }`}
-                      >
-                        {opt.icon}
-                        <span>{opt.label}</span>
-                      </button>
-                    );
-                  })}
+                <div className="mb-1.5 flex items-center justify-center">
+                  <CapsuleTabs<ThemeMode>
+                    value={themeMode}
+                    onChange={setThemeMode}
+                    ariaLabel="外观主题"
+                    options={THEME_OPTIONS.map((opt) => ({
+                      value: opt.mode,
+                      label: `主题：${opt.label}`,
+                      icon: opt.icon,
+                      iconOnly: true,
+                    }))}
+                    fullWidth
+                  />
                 </div>
               ) : (
                 <div className="mb-1 flex justify-center">
                   <IconButton
                     label="切换主题"
-                    size={32}
+                    size={28}
                     showTooltip
                     onClick={() =>
                       setThemeMode(
@@ -636,11 +629,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                     }
                   >
                     {themeMode === 'dark' ? (
-                      <MoonIcon size={16} />
+                      <MoonIcon size={15} />
                     ) : themeMode === 'light' ? (
-                      <SunIcon size={16} />
+                      <SunIcon size={15} />
                     ) : (
-                      <MonitorIcon size={16} />
+                      <MonitorIcon size={15} />
                     )}
                   </IconButton>
                 </div>
@@ -661,11 +654,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                 <div className="flex justify-center">
                   <IconButton
                     label="退出登录"
-                    size={32}
+                    size={28}
                     showTooltip
                     onClick={() => setLogoutConfirmOpen(true)}
                   >
-                    <LogoutIcon size={16} />
+                    <LogoutIcon size={15} />
                   </IconButton>
                 </div>
               ) : (
@@ -682,8 +675,8 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
             </div>
           </aside>
 
-          {/* Main workspace column */}
-          <div className="flex min-w-0 flex-1 flex-col">
+          {/* Independent rounded desktop workspace (.ui-design v0.4.0 02 §1) */}
+          <div className="desktop-workspace flex min-w-0 flex-1 flex-col">
             {/* Mobile Single-Title Dynamic Collapsing Glass Top Bar (< 840px, zero buttons) */}
             {isMobile ? (
               <div
@@ -704,11 +697,11 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               style={
                 isMobile
                   ? {
-                      paddingBottom: 'calc(var(--mobile-bar-height, 52px) + var(--safe-bottom) + 28px)',
+                      paddingBottom: 'calc(var(--mobile-bar-height, 52px) + var(--safe-bottom) + 36px)',
                     }
                   : undefined
               }
-              className="mx-auto w-full max-w-[1040px] flex-1 px-4 pt-1 min-[600px]:px-6 min-[840px]:px-8 min-[840px]:pt-7 min-[840px]:pb-12"
+              className="mx-auto w-full max-w-[1040px] flex-1 px-4 pt-1 min-[600px]:px-6 min-[840px]:px-6 min-[1024px]:px-8 min-[840px]:pt-7 min-[840px]:pb-12"
             >
               {returnToRecord && activeTab === 'settings' ? (
                 <div className="mb-4 flex items-center justify-between gap-3 rounded-[var(--ui-radius-card)] bg-[var(--ui-accent-soft)] px-4 py-2.5">

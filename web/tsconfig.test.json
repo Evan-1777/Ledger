@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node", "vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["test", "src"]
+  "include": ["test", "e2e", "playwright.config.ts", "src"]
 }

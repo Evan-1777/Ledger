@@ -3,6 +3,8 @@
 .docs
 .agents
 .codebuddy
+.codex
+.dsh
 .vscode
 .idea
 *.md
@@ -15,6 +17,8 @@ web/node_modules/
 web/dist/
 web/android/
 web/.capacitor/
-app/
-.pub-cache/
+web/test/
+web/e2e/
+web/playwright-report/
+web/test-results/
 .DS_Store

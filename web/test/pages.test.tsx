@@ -240,8 +240,9 @@ function mockBaseApi() {
   ]);
 }
 
-function renderTab(initial: NavTab) {
+function renderTab(initial: NavTab, overrideMocks?: () => void) {
   mockBaseApi();
+  overrideMocks?.();
   return render(
     <OverlayStackProvider>
       <PreferencesProvider>
@@ -327,7 +328,7 @@ describe('Five Workspaces (.ui-design warm)', () => {
     expect(screen.getByText('上期无记录')).toBeInTheDocument();
   });
 
-  it('SubscriptionsPage shows multi-cycle badge and records subscription to stream', async () => {
+  it('SubscriptionsPage shows multi-cycle badge, live counts (incl. 0), and records subscription to stream', async () => {
     const user = userEvent.setup();
     const recordSpy = vi.spyOn(api, 'recordSubscription').mockResolvedValue({
       transaction: TRANSACTIONS[0],
@@ -337,6 +338,9 @@ describe('Five Workspaces (.ui-design warm)', () => {
     renderTab('subscriptions');
     expect(await screen.findByText('iCloud+ 年付')).toBeInTheDocument();
     expect(screen.getByText('每年')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /全部/ })).toHaveTextContent('1');
+    expect(screen.getByRole('tab', { name: /使用中/ })).toHaveTextContent('1');
+    expect(screen.getByRole('tab', { name: /已暂停/ })).toHaveTextContent('0');
 
     await user.click(screen.getByRole('button', { name: '入账：iCloud+ 年付' }));
     const dialog = await screen.findByRole('dialog', { name: '订阅入账到流水' });
@@ -373,18 +377,37 @@ describe('Five Workspaces (.ui-design warm)', () => {
     expect(screen.getAllByText('••••').length).toBeGreaterThan(0);
   });
 
-  it('SettingsPage shows system category protection, templates section, and exchange rate panel', async () => {
+  it('SettingsPage shows system category protection, templates section with transfer arrow, version, and exchange rate panel', async () => {
     const user = userEvent.setup();
-    renderTab('settings');
+    renderTab('settings', () => {
+      vi.spyOn(api, 'getTemplates').mockResolvedValue([
+        {
+          id: 2,
+          name: '周转备用金',
+          type: 'transfer',
+          amount_cents: 100000,
+          amount: 1000,
+          description: '备用金互转',
+          payment_method_id: 1,
+          payment_method_name: '招行储蓄卡',
+          source_payment_method_id: 2,
+          source_payment_method_name: '微信钱包',
+          sort_order: 1,
+          created_at: NOW,
+        },
+      ]);
+    });
     expect(await screen.findByText('系统内置分类')).toBeInTheDocument();
     expect(screen.getByText('债务偿还')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: '常用模板' }));
-    expect(screen.getByText('暂无常用模板')).toBeInTheDocument();
+    expect(await screen.findByText('周转备用金')).toBeInTheDocument();
+    expect(screen.getByText('微信钱包 → 招行储蓄卡')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: '汇率与偏好' }));
     expect(screen.getByText('共享美元汇率（USD / CNY）')).toBeInTheDocument();
     expect(screen.getByLabelText('美元兑人民币汇率')).toHaveValue('7.2500');
+    expect(screen.getByText(/版本 v[\w.-]+/)).toBeInTheDocument();
   });
 
   it('StreamPage debounces search input and applies 5D filter drawer', async () => {
@@ -404,5 +427,50 @@ describe('Five Workspaces (.ui-design warm)', () => {
     await user.click(within(drawer).getByRole('button', { name: '支出' }));
     await user.click(within(drawer).getByRole('button', { name: '应用筛选' }));
     expect(screen.queryByRole('dialog', { name: '筛选流水' })).not.toBeInTheDocument();
+  });
+
+  it('StatsPage surfaces recoverable budget error instead of false empty state', async () => {
+    const user = userEvent.setup();
+    renderTab('stats', () => {
+      vi.spyOn(api, 'getBudgets')
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValueOnce([
+          {
+            id: 9,
+            category_id: null,
+            category_name: '月度总预算',
+            amount_cents: 500000,
+            amount: 5000,
+            spent_cents: 120000,
+            spent: 1200,
+            remaining_cents: 380000,
+            remaining: 3800,
+            usage_rate: 24,
+            status: 'normal',
+          },
+        ]);
+    });
+
+    expect(await screen.findByText('预算加载失败')).toBeInTheDocument();
+    expect(screen.queryByText('暂未设置月度预算')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('月度总预算')).toBeInTheDocument();
+  });
+
+  it('AssetsPage surfaces recoverable net worth trend error instead of hiding card', async () => {
+    const user = userEvent.setup();
+    renderTab('assets', () => {
+      vi.spyOn(api, 'getNetWorthTrend')
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValueOnce([
+          { month: '2026-11', total_assets: 5000, total_liabilities: 0, net_assets: 5000 },
+          { month: '2026-12', total_assets: 6200, total_liabilities: 0, net_assets: 6200 },
+        ]);
+    });
+
+    expect(await screen.findByText('趋势数据加载失败')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText(/近 6 月/)).toBeInTheDocument();
   });
 });

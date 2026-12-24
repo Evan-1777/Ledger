@@ -220,7 +220,7 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
     [data]
   );
 
-  if (!data || data.length === 0) {
+  if (!data || data.length === 0 || data.every((item) => item.expense === 0 && item.income === 0)) {
     return (
       <div className="flex h-[220px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
         暂无趋势数据
@@ -243,7 +243,7 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
 
       <div className="h-[216px] w-full">
         <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
-          <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+          <AreaChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id={incomeGradId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--fin-income)" stopOpacity={0.16} />
@@ -267,7 +267,7 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               tickLine={false}
               tickCount={4}
               allowDecimals={false}
-              width={42}
+              width={48}
               tickFormatter={(v: number) =>
                 v >= 1000 ? `${Number((v / 1000).toFixed(v % 1000 === 0 ? 0 : 1))}k` : String(Math.round(v))
               }
@@ -340,7 +340,11 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
     [data]
   );
 
-  if (!data || data.length === 0) {
+  if (
+    !data ||
+    data.length === 0 ||
+    data.every((item) => item.total_assets === 0 && item.total_liabilities === 0 && item.net_assets === 0)
+  ) {
     return (
       <div className="flex h-[200px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
         暂无净资产趋势数据
@@ -351,7 +355,7 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
   return (
     <div className="h-[208px] w-full">
       <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
-        <AreaChart data={chartData} margin={{ top: 8, right: 10, left: -8, bottom: 0 }}>
+        <AreaChart data={chartData} margin={{ top: 8, right: 12, left: masked ? 16 : 0, bottom: 0 }}>
           <defs>
             <linearGradient id={nwGradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--ui-accent-solid)" stopOpacity={0.18} />
@@ -371,7 +375,7 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
             tickLine={false}
             tickCount={4}
             allowDecimals={false}
-            width={masked ? 12 : 48}
+            width={masked ? 4 : 52}
             tickFormatter={(v: number) => {
               const abs = Math.abs(v);
               const sign = v < 0 ? '−' : '';
@@ -393,7 +397,7 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
                     <span className="num font-semibold text-[var(--ui-text-primary)]">
                       {masked
                         ? '••••'
-                        : `¥${formatMoney(point.net_assets, { sign: 'auto', withCurrency: false })}`}
+                        : formatMoney(point.net_assets, { sign: 'auto' })}
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-4">

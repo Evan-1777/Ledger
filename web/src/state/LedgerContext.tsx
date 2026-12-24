@@ -255,9 +255,12 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
     };
   }, []);
 
-  // Reset queries & caches on logout / lock
+  // Reset queries & caches only when leaving authenticated state (logout / lock)
+  const prevIsAuthRef = useRef(isAuth);
   useEffect(() => {
-    if (!isAuth) {
+    const wasAuth = prevIsAuthRef.current;
+    prevIsAuthRef.current = isAuth;
+    if (wasAuth && !isAuth) {
       queryClient.removeQueries({ queryKey: ['ledger'] });
       setTxQueryState({ type: 'all' });
       setWindowDays(DEFAULT_WINDOW_DAYS);
@@ -299,8 +302,14 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
     },
   });
 
-  const categories = configQuery.data?.categories ?? [];
-  const paymentMethods = configQuery.data?.paymentMethods ?? [];
+  const categories = useMemo(
+    () => configQuery.data?.categories ?? [],
+    [configQuery.data?.categories]
+  );
+  const paymentMethods = useMemo(
+    () => configQuery.data?.paymentMethods ?? [],
+    [configQuery.data?.paymentMethods]
+  );
   const exchangeRate = configQuery.data?.exchangeRate ?? DEFAULT_EXCHANGE_RATE;
 
   // Prune invalid filters whenever config refreshes
@@ -689,8 +698,8 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
       queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'transactions'] }),
       queryClient.invalidateQueries({ queryKey: statsSummaryKey }),
       queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'rangeStats'] }),
-      queryClient.invalidateQueries({ queryKey: ['ledger', 'budgets'] }),
-      queryClient.invalidateQueries({ queryKey: ['ledger', 'netWorthTrend'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'budgets'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'netWorthTrend'] }),
     ]);
   }, [queryClient, serverKey, statsSummaryKey]);
 
@@ -701,8 +710,8 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
       queryClient.invalidateQueries({ queryKey: statsSummaryKey }),
       queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'rangeStats'] }),
       queryClient.invalidateQueries({ queryKey: templatesKey }),
-      queryClient.invalidateQueries({ queryKey: ['ledger', 'budgets'] }),
-      queryClient.invalidateQueries({ queryKey: ['ledger', 'netWorthTrend'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'budgets'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'netWorthTrend'] }),
     ]);
   }, [queryClient, configQueryKey, serverKey, statsSummaryKey, templatesKey]);
 

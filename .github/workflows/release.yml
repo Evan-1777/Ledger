@@ -1,0 +1,277 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.info.outputs.version }}
+      tag: ${{ steps.info.outputs.tag }}
+      is_prerelease: ${{ steps.info.outputs.is_prerelease }}
+    steps:
+      - id: info
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if [ "$tag" != "v$version" ] || [ -z "$version" ]; then
+            echo "::error::Release tags must start with v (e.g. v1.1.0 or v1.1.0-beta.1)."
+            exit 1
+          fi
+          if grep -Eqi '(alpha|beta|rc|pre)' <<< "$version"; then
+            is_pre="true"
+          else
+            is_pre="false"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$is_pre" >> "$GITHUB_OUTPUT"
+
+  web:
+    name: Build web bundle
+    needs: meta
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NODE_OPTIONS: '--max-old-space-size=1536'
+      VITE_APP_VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-web-dist
+          path: web/dist
+          retention-days: 1
+
+  binaries:
+    name: Build server (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: [ meta, web ]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: arm64
+    env:
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-web-dist
+          path: web/dist
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cross-compile static binary
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p dist-release
+          archive="ledger-${VERSION}-${GOOS}-${GOARCH}.tar.gz"
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "dist-release/ledger" ./cmd/server
+          tar -C dist-release -czf "dist-release/${archive}" ledger
+          rm -f dist-release/ledger
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist-release/*.tar.gz
+          retention-days: 1
+
+  android:
+    name: Build signed Android APK
+    needs: [ meta, web ]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      LEDGER_ANDROID_VERSION: ${{ needs.meta.outputs.version }}
+      VITE_APP_VERSION: ${{ needs.meta.outputs.version }}
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2 -Dorg.gradle.daemon=false -Dorg.gradle.caching=true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-web-dist
+          path: web/dist
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npx cap sync android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is required for tagged releases."
+            exit 1
+          fi
+          chmod +x android/gradlew
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ledger.jks"
+          cat > android/key.properties <<EOF
+          storeFile=$RUNNER_TEMP/ledger.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          (cd android && ./gradlew --build-cache assembleRelease)
+          cp android/app/build/outputs/apk/release/app-release.apk "ledger-${VERSION}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: web/ledger-*.apk
+          retention-days: 1
+
+      - name: Remove signing files
+        if: always()
+        run: |
+          rm -f android/key.properties
+          rm -f "$RUNNER_TEMP/ledger.jks"
+
+  docker:
+    name: Push GHCR Docker image
+    needs: [ meta, web ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: docker-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/evan-1777/ledger
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ needs.meta.outputs.is_prerelease == 'false' }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          build-args: |
+            VITE_APP_VERSION=${{ needs.meta.outputs.version }}
+          tags: ${{ steps.docker-meta.outputs.tags }}
+          labels: ${{ steps.docker-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish:
+    name: Create GitHub Release
+    needs: [ meta, binaries, android, docker ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: 'bin-*'
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-apk
+          path: artifacts
+
+      - name: Generate SHA256SUMS and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          IS_PRE: ${{ needs.meta.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          sha256sum ledger-*.tar.gz ledger-*.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+
+          pre_flag=()
+          if [ "$IS_PRE" = "true" ]; then
+            pre_flag=(--prerelease)
+          else
+            pre_flag=(--latest)
+          fi
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/ledger-*.tar.gz artifacts/ledger-*.apk artifacts/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" \
+              artifacts/ledger-*.tar.gz \
+              artifacts/ledger-*.apk \
+              artifacts/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "Ledger ${TAG}" \
+              --generate-notes \
+              "${pre_flag[@]}"
+          fi

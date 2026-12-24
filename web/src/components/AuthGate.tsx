@@ -19,18 +19,27 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
   const serverId = useId();
 
   const errorId = useId();
+  const prevPhaseRef = useRef(phase);
 
   useEffect(() => {
     if (serverUrl) setRawServerUrl(serverUrl);
   }, [serverUrl]);
 
   useEffect(() => {
-    if (phase === 'locked') {
+    const prevPhase = prevPhaseRef.current;
+    prevPhaseRef.current = phase;
+    if (phase !== 'locked') return;
+    if (prevPhase === 'authenticated') {
       setPassword('');
       setLocalError(null);
-      if (!native) {
-        setTimeout(() => passwordInputRef.current?.focus({ preventScroll: true }), 40);
-      }
+    }
+    if (!native) {
+      const timer = setTimeout(() => {
+        if (!passwordInputRef.current?.value) {
+          passwordInputRef.current?.focus({ preventScroll: true });
+        }
+      }, 40);
+      return () => clearTimeout(timer);
     }
   }, [phase, native]);
 

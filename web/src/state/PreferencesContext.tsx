@@ -85,7 +85,7 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
 
-  // Sync .ui-design/ v0.2.2 warm theme attributes:
+  // Sync .ui-design/ v0.4.0 warm theme attributes:
   // explicit mode sets data-appearance & .dark; system mode removes both so CSS media query drives tokens.
   useEffect(() => {
     const root = document.documentElement;

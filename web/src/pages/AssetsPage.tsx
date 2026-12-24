@@ -30,6 +30,7 @@ import {
   Skeleton,
 } from '../components/primitives';
 import { useLedger } from '../state/LedgerContext';
+import { useSession } from '../state/SessionContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { deriveAssets } from './assetsUtils';
 
@@ -54,6 +55,7 @@ export const AssetsPage: FC = () => {
   } = useLedger();
   const { assetsHidden, toggleAssetsHidden } = usePreferences();
   const { navigateToSettings } = useAppShell();
+  const { serverKey } = useSession();
   const queryClient = useQueryClient();
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -63,16 +65,10 @@ export const AssetsPage: FC = () => {
   const [calibrating, setCalibrating] = useState(false);
 
   const trendQuery = useQuery<NetWorthPoint[]>({
-    queryKey: ['ledger', 'netWorthTrend'],
-    queryFn: async () => {
-      try {
-        return await api.getNetWorthTrend();
-      } catch {
-        return [];
-      }
-    },
+    queryKey: ['ledger', serverKey, 'netWorthTrend'],
+    queryFn: () => api.getNetWorthTrend(),
   });
-  const trendData = trendQuery.data ?? [];
+  const trendData = useMemo(() => trendQuery.data ?? [], [trendQuery.data]);
 
   const derived = useMemo(
     () => (statsSummary ? deriveAssets(statsSummary.asset_summary) : null),
@@ -130,7 +126,7 @@ export const AssetsPage: FC = () => {
       );
       await Promise.all([
         onConfigMutated(),
-        queryClient.invalidateQueries({ queryKey: ['ledger', 'netWorthTrend'] }),
+        queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'netWorthTrend'] }),
       ]);
     } catch (err) {
       setCalibrateError(err instanceof Error ? err.message : '校准失败');
@@ -228,7 +224,16 @@ export const AssetsPage: FC = () => {
           />
 
           {/* 6-Month Net Worth Trend */}
-          {trendData.length > 0 ? (
+          {trendQuery.isError ? (
+            <GroupedCard title="近 6 个月净资产趋势" padded>
+              <div className="flex items-center justify-between gap-3 py-2 text-[13px] text-[var(--ui-status-danger-fg)]">
+                <span>趋势数据加载失败</span>
+                <Button variant="secondary" size="sm" onClick={() => void trendQuery.refetch()}>
+                  重试
+                </Button>
+              </div>
+            </GroupedCard>
+          ) : trendData.length > 0 ? (
             <GroupedCard
               title="近 6 个月净资产趋势"
               trailing={
@@ -344,7 +349,7 @@ export const AssetsPage: FC = () => {
                             </span>
                             <IconButton
                               label={`校准余额：${ch.name}`}
-                              size={30}
+                              size={28}
                               showTooltip
                               className="text-[var(--ui-text-muted)]"
                               onClick={() =>
@@ -426,7 +431,7 @@ export const AssetsPage: FC = () => {
                               </span>
                               <IconButton
                                 label={`校准欠款：${ch.name}`}
-                                size={30}
+                                size={28}
                                 showTooltip
                                 className="text-[var(--ui-text-muted)]"
                                 onClick={() =>

@@ -632,6 +632,90 @@ func TestImportTransactionsCSVRoundTripAndValidation(t *testing.T) {
 	}
 }
 
+func TestTemplateUpdateAndTagEndpoints(t *testing.T) {
+	_, _, doReq := setupEnhancedTestServer(t)
+
+	var cats []Category
+	doReq(http.MethodGet, "/api/categories", nil, http.StatusOK, &cats)
+	var pms []PaymentMethod
+	doReq(http.MethodGet, "/api/payment-methods", nil, http.StatusOK, &pms)
+
+	cat := cats[0]
+	pm := pms[0]
+
+	// 1. Create -> update -> 404/400 on templates
+	var created TransactionTemplate
+	doReq(http.MethodPost, "/api/templates", map[string]any{
+		"name":              "早间咖啡",
+		"type":              "expense",
+		"amount":            18,
+		"description":       "美式",
+		"payment_method_id": pm.ID,
+		"category_id":       cat.ID,
+		"tag_id":            cat.Tags[0].ID,
+	}, http.StatusCreated, &created)
+
+	var updated TransactionTemplate
+	doReq(http.MethodPut, "/api/templates/"+strconvI(created.ID), map[string]any{
+		"name":              "午间咖啡",
+		"type":              "expense",
+		"amount":            26.5,
+		"description":       "拿铁",
+		"payment_method_id": pm.ID,
+		"category_id":       cat.ID,
+		"tag_id":            cat.Tags[0].ID,
+		"sort_order":        3,
+	}, http.StatusOK, &updated)
+	if updated.Name != "午间咖啡" || updated.AmountCents != 2650 || updated.SortOrder != 3 {
+		t.Fatalf("unexpected updated template: %+v", updated)
+	}
+
+	doReq(http.MethodPut, "/api/templates/999999", map[string]any{
+		"name":              "不存在",
+		"type":              "expense",
+		"amount":            10,
+		"payment_method_id": pm.ID,
+		"category_id":       cat.ID,
+		"tag_id":            cat.Tags[0].ID,
+	}, http.StatusNotFound, nil)
+	doReq(http.MethodPut, "/api/templates/not-an-id", map[string]any{}, http.StatusBadRequest, nil)
+
+	// 2. List & update tags (filter, invalid category_id, rename, duplicate conflict)
+	var allTags []Tag
+	doReq(http.MethodGet, "/api/tags", nil, http.StatusOK, &allTags)
+	if len(allTags) == 0 {
+		t.Fatalf("expected seeded tags")
+	}
+
+	var catTags []Tag
+	doReq(http.MethodGet, "/api/tags?category_id="+strconvI(cat.ID), nil, http.StatusOK, &catTags)
+	if len(catTags) < 2 {
+		t.Fatalf("expected >=2 tags for category %d, got %d", cat.ID, len(catTags))
+	}
+	doReq(http.MethodGet, "/api/tags?category_id=abc", nil, http.StatusBadRequest, nil)
+
+	var renamed Tag
+	doReq(http.MethodPut, "/api/tags/"+strconvI(catTags[0].ID), map[string]any{
+		"name":       "早午餐",
+		"sort_order": 5,
+	}, http.StatusOK, &renamed)
+	if renamed.Name != "早午餐" || renamed.SortOrder != 5 {
+		t.Fatalf("unexpected renamed tag: %+v", renamed)
+	}
+	// Duplicate sibling name -> 400
+	doReq(http.MethodPut, "/api/tags/"+strconvI(catTags[0].ID), map[string]any{
+		"name": catTags[1].Name,
+	}, http.StatusBadRequest, nil)
+	// Empty name -> 400
+	doReq(http.MethodPut, "/api/tags/"+strconvI(catTags[0].ID), map[string]any{
+		"name": "   ",
+	}, http.StatusBadRequest, nil)
+	// Missing id -> 404
+	doReq(http.MethodPut, "/api/tags/999999", map[string]any{
+		"name": "不存在标签",
+	}, http.StatusNotFound, nil)
+}
+
 func strconvI(v int64) string {
 	return json.Number(bytes.TrimSpace([]byte(func() string {
 		b, _ := json.Marshal(v)

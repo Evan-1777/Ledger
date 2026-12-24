@@ -510,21 +510,46 @@ export const RecordSheet: FC = () => {
             <div className="flex flex-col gap-1.5">
               <div className="text-[12px] font-medium text-[var(--ui-text-muted)]">常用模板</div>
               <div className="flex flex-wrap gap-1.5">
-                {templates.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => applyTemplate(tpl)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-[var(--ui-radius-pill)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-panel)] px-3 text-[12px] font-medium text-[var(--ui-text-primary)] transition-colors hover:border-[var(--ui-border-strong)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
-                  >
-                    <span>{tpl.name}</span>
-                    {tpl.amount > 0 ? (
-                      <span className="num text-[11px] text-[var(--ui-text-muted)]">
-                        ¥{formatMoney(tpl.amount, { sign: 'none', withCurrency: false })}
-                      </span>
-                    ) : null}
-                  </button>
-                ))}
+                {templates.map((tpl) => {
+                  const dotColor =
+                    tpl.type === 'income'
+                      ? 'var(--fin-income)'
+                      : tpl.type === 'transfer'
+                        ? 'var(--fin-transfer)'
+                        : tpl.type === 'repayment'
+                          ? 'var(--fin-repay)'
+                          : 'var(--fin-expense)';
+                  const typeLabel =
+                    tpl.type === 'income'
+                      ? '收入'
+                      : tpl.type === 'transfer'
+                        ? '转账'
+                        : tpl.type === 'repayment'
+                          ? '还款'
+                          : '支出';
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyTemplate(tpl)}
+                      title={`${tpl.name}（${typeLabel}）`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[var(--ui-radius-pill)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-panel)] px-3 text-[12px] font-medium text-[var(--ui-text-primary)] transition-colors hover:border-[var(--ui-border-strong)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: dotColor }}
+                      />
+                      <span className="sr-only">{typeLabel}模板：</span>
+                      <span>{tpl.name}</span>
+                      {tpl.amount > 0 ? (
+                        <span className="num text-[11px] text-[var(--ui-text-muted)]">
+                          ¥{formatMoney(tpl.amount, { sign: 'none', withCurrency: false })}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : null}
@@ -539,10 +564,10 @@ export const RecordSheet: FC = () => {
                 onChange={(e) => setTemplateName(e.target.value)}
                 className="warm-input flex-1 min-w-[160px]"
               />
-              <Button size="sm" variant="primary" loading={savingTemplate} onClick={() => void handleSaveAsTemplate()}>
+              <Button size="md" variant="primary" loading={savingTemplate} onClick={() => void handleSaveAsTemplate()}>
                 保存模板
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setTemplatePromptOpen(false)}>
+              <Button size="md" variant="ghost" onClick={() => setTemplatePromptOpen(false)}>
                 取消
               </Button>
             </div>

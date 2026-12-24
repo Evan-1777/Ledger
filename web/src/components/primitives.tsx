@@ -134,11 +134,11 @@ export const PageHeader: FC<PageHeaderProps> = ({ title, subtitle }) => {
 
   return (
     <header className="min-w-0">
-      <h1 className="truncate text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--ui-text-primary)] min-[840px]:text-[24px]">
+      <h1 className="truncate text-[20px] font-semibold leading-[1.35] tracking-[-0.02em] text-[var(--ui-text-primary)]">
         {title}
       </h1>
       {subtitle ? (
-        <p className="mt-1 text-[13px] leading-snug text-[var(--ui-text-muted)]">{subtitle}</p>
+        <p className="mt-0.5 text-[13px] leading-snug text-[var(--ui-text-muted)]">{subtitle}</p>
       ) : null}
     </header>
   );
@@ -253,7 +253,7 @@ export const GroupedCard: FC<GroupedCardProps> = ({
   </section>
 );
 
-/* ── Button (built on Radix Themes + .ui-design v0.2.2 03 §1) ─ */
+/* ── Button (built on Radix Themes + .ui-design v0.4.0 01 §8, 03 §1) ─ */
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'accent' | 'secondary' | 'ghost' | 'danger';
@@ -281,10 +281,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({
 
   const sizeClasses =
     size === 'sm'
-      ? '!h-8 !px-3 text-[13px]'
+      ? '!h-7 !px-3 text-[13px] touch-target'
       : size === 'lg'
         ? '!h-11 !px-5 text-[14px]'
-        : '!h-8 !px-3.5 text-[14px] max-[599px]:!h-10';
+        : '!h-8 !px-3 text-[14px] max-[599px]:!h-11';
 
   const variantClasses = isSolidAccent
     ? 'ui-btn-solid'
@@ -370,12 +370,14 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(({
 });
 IconButton.displayName = 'IconButton';
 
-/* ── CapsuleTabs / SegmentedControl (.ui-design 01 §7) ──────── */
+/* ── CapsuleTabs / SegmentedControl (.ui-design v0.4.0 01 §7, 02 §5) ──────── */
 
 export interface SegmentOption<T extends string> {
   value: T;
   label: string;
   icon?: ReactNode;
+  count?: number;
+  iconOnly?: boolean;
   disabled?: boolean;
 }
 
@@ -482,6 +484,7 @@ export function CapsuleTabs<T extends string>({
             }}
             type="button"
             role="tab"
+            aria-label={opt.iconOnly ? opt.label : undefined}
             aria-selected={active}
             tabIndex={active ? 0 : -1}
             data-active={active ? 'true' : 'false'}
@@ -492,10 +495,13 @@ export function CapsuleTabs<T extends string>({
                 onChange(opt.value);
               }
             }}
-            className={`capsule-item ${fullWidth ? 'flex-1' : ''}`}
+            className={`capsule-item capsule-item-touch touch-target ${opt.iconOnly ? 'capsule-item-icon' : ''} ${fullWidth ? 'flex-1' : ''}`}
           >
             {opt.icon}
-            <span>{opt.label}</span>
+            {!opt.iconOnly ? <span>{opt.label}</span> : null}
+            {!opt.iconOnly && opt.count !== undefined ? (
+              <span className="capsule-count">{opt.count}</span>
+            ) : null}
           </button>
         );
       })}

@@ -45,7 +45,7 @@ import type { ThemeMode } from '../state/PreferencesContext';
 import { useSession } from '../state/SessionContext';
 import { parsePositiveAmount } from './recordRules';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || 'dev';
 
 function useIsExpandedViewport(): boolean {
   const [expanded, setExpanded] = useState(() =>
@@ -509,9 +509,8 @@ export const SettingsPage: FC = () => {
         <Button
           type="submit"
           variant="primary"
-          size="sm"
+          size="md"
           disabled={!newTagName.trim()}
-          className="max-[599px]:!h-11"
         >
           添加
         </Button>
@@ -541,10 +540,10 @@ export const SettingsPage: FC = () => {
                     autoFocus
                     className="warm-input flex-1"
                   />
-                  <Button type="submit" size="sm" variant="primary">
+                  <Button type="submit" size="md" variant="primary">
                     保存
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setRenamingTagId(null)}>
+                  <Button size="md" variant="ghost" onClick={() => setRenamingTagId(null)}>
                     取消
                   </Button>
                 </form>
@@ -618,22 +617,32 @@ export const SettingsPage: FC = () => {
           <Skeleton className="h-14 w-full" />
         </div>
       ) : section === 'categories' ? (
-        <div className="grid grid-cols-1 items-start gap-5 min-[840px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CapsuleTabs
-                value={catFilter}
-                onChange={(v) => {
-                  setCatFilter(v);
-                  setActiveCategoryId(null);
-                }}
-                ariaLabel="分类类型"
-                options={[
-                  { value: 'expense', label: '支出分类' },
-                  { value: 'income', label: '收入分类' },
-                ]}
-              />
-            </div>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CapsuleTabs
+              value={catFilter}
+              onChange={(v) => {
+                setCatFilter(v);
+                setActiveCategoryId(null);
+              }}
+              ariaLabel="分类类型"
+              options={[
+                {
+                  value: 'expense',
+                  label: '支出分类',
+                  count: categories.filter((c) => c.type === 'expense').length,
+                },
+                {
+                  value: 'income',
+                  label: '收入分类',
+                  count: categories.filter((c) => c.type === 'income').length,
+                },
+              ]}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 items-start gap-5 min-[840px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+            <div className="flex flex-col gap-4">
 
             <form
               onSubmit={(e) => {
@@ -652,10 +661,9 @@ export const SettingsPage: FC = () => {
               <Button
                 type="submit"
                 variant="primary"
-                size="sm"
+                size="md"
                 loading={creatingCat}
                 disabled={!newCatName.trim()}
-                className="max-[599px]:!h-11"
               >
                 添加
               </Button>
@@ -695,10 +703,10 @@ export const SettingsPage: FC = () => {
                             autoFocus
                             className="warm-input flex-1"
                           />
-                          <Button type="submit" size="sm" variant="primary">
+                          <Button type="submit" size="md" variant="primary">
                             保存
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setRenamingCatId(null)}>
+                          <Button size="md" variant="ghost" onClick={() => setRenamingCatId(null)}>
                             取消
                           </Button>
                         </form>
@@ -818,6 +826,7 @@ export const SettingsPage: FC = () => {
               )}
             </GroupedCard>
           ) : null}
+          </div>
         </div>
       ) : section === 'channels' ? (
         <div className="grid grid-cols-1 items-start gap-5 min-[840px]:grid-cols-2">
@@ -888,7 +897,7 @@ export const SettingsPage: FC = () => {
                       </div>
                       {ch.credit_limit > 0 ? (
                         <div className="num text-[12px] text-[var(--ui-text-muted)]">
-                          授信额度 ¥{ch.credit_limit.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                          授信额度 ¥{formatMoney(ch.credit_limit, { sign: 'none', withCurrency: false })}
                         </div>
                       ) : null}
                     </div>
@@ -954,7 +963,15 @@ export const SettingsPage: FC = () => {
                       </Badge>
                     </div>
                     <div className="mt-0.5 truncate text-[12px] text-[var(--ui-text-muted)]">
-                      {[tpl.category_name, tpl.tag_name, tpl.payment_method_name]
+                      {[
+                        tpl.category_name,
+                        tpl.tag_name,
+                        (tpl.type === 'transfer' || tpl.type === 'repayment') &&
+                        tpl.source_payment_method_name &&
+                        tpl.payment_method_name
+                          ? `${tpl.source_payment_method_name} → ${tpl.payment_method_name}`
+                          : tpl.payment_method_name,
+                      ]
                         .filter(Boolean)
                         .join(' · ') || '未绑定分类/渠道'}
                     </div>
@@ -1006,9 +1023,8 @@ export const SettingsPage: FC = () => {
                 <div className="grid grid-cols-2 gap-2 min-[600px]:flex min-[600px]:items-center">
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="md"
                     loading={exchangeRateSaving}
-                    className="max-[599px]:!h-11"
                     onClick={() => {
                       const n = Number(rateInput);
                       if (!Number.isFinite(n) || n < 1 || n > 100) {
@@ -1022,9 +1038,8 @@ export const SettingsPage: FC = () => {
                   </Button>
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="md"
                     loading={exchangeRateSaving}
-                    className="max-[599px]:!h-11"
                     onClick={() => void syncExchangeRate()}
                   >
                     <RefreshIcon size={14} />
@@ -1127,9 +1142,9 @@ export const SettingsPage: FC = () => {
                   onChange={setThemeMode}
                   ariaLabel="主题模式"
                   options={[
-                    { value: 'system', label: '系统', icon: <MonitorIcon size={14} /> },
-                    { value: 'light', label: '浅色', icon: <SunIcon size={14} /> },
-                    { value: 'dark', label: '深色', icon: <MoonIcon size={14} /> },
+                    { value: 'system', label: '系统', icon: <MonitorIcon size={16} /> },
+                    { value: 'light', label: '浅色', icon: <SunIcon size={16} /> },
+                    { value: 'dark', label: '深色', icon: <MoonIcon size={16} /> },
                   ]}
                 />
               </div>
@@ -1169,7 +1184,7 @@ export const SettingsPage: FC = () => {
                 <div>
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="md"
                     loading={serverBusy}
                     onClick={async () => {
                       setServerBusy(true);

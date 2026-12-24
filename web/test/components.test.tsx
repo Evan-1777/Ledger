@@ -135,7 +135,7 @@ describe('OverlayStack & Sheet/ConfirmDialog', () => {
 });
 
 describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
-  test('CapsuleTabs switches active tab and supports arrow keyboard navigation', () => {
+  test('CapsuleTabs switches active tab, supports arrow navigation, counts (incl. 0) and iconOnly', () => {
     const onChange = vi.fn();
     render(
       <CapsuleTabs
@@ -143,30 +143,34 @@ describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
         onChange={onChange}
         ariaLabel="类型"
         options={[
-          { value: 'expense', label: '支出' },
-          { value: 'income', label: '收入' },
+          { value: 'expense', label: '支出', count: 3 },
+          { value: 'income', label: '收入', count: 0 },
         ]}
       />
     );
-    const expenseTab = screen.getByRole('tab', { name: '支出' });
+    const expenseTab = screen.getByRole('tab', { name: /支出/ });
     expect(expenseTab).toHaveAttribute('aria-selected', 'true');
+    expect(expenseTab).toHaveTextContent('3');
+    expect(screen.getByRole('tab', { name: /收入/ })).toHaveTextContent('0');
     fireEvent.keyDown(expenseTab, { key: 'ArrowRight' });
     expect(onChange).toHaveBeenCalledWith('income');
-    fireEvent.click(screen.getByRole('tab', { name: '收入' }));
+    fireEvent.click(screen.getByRole('tab', { name: /收入/ }));
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
-  test('Button renders distinct v0.2.2 solid/danger classes without opacity dimming', () => {
+  test('Button renders distinct v0.4.0 solid/danger classes and 28px toolbar size', () => {
     render(
       <div>
         <Button variant="primary">主操作</Button>
         <Button variant="danger">删除项</Button>
+        <Button variant="secondary" size="sm">筛选</Button>
       </div>
     );
     expect(screen.getByRole('button', { name: '主操作' }).className).toContain('ui-btn-solid');
     const dangerBtn = screen.getByRole('button', { name: '删除项' });
     expect(dangerBtn.className).toContain('ui-btn-danger');
     expect(dangerBtn.className).not.toContain('opacity-90');
+    expect(screen.getByRole('button', { name: '筛选' }).className).toContain('!h-7');
   });
 
   test('Button and Badge render without wrap regressions', () => {
