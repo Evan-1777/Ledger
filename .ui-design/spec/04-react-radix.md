@@ -39,6 +39,8 @@ import './styles/app.css';
 | `--ui-font-sans` | `--default-font-family` | Radix 组件默认正文/UI 字体 |
 | `--ui-font-mono` | `--code-font-family` | Radix 代码字体 |
 
+`radius="medium"` 是 Radix 的分级预设，不能直接当作控件圆角标尺。主题作用域内，生成样式将标准 `size="2"` 的 Button、IconButton 外框和 TextField.Root 的 `--text-field-border-radius` 映射到 `--ui-radius-ctrl`，使输入内层跟随外框。组件显式指定的半径（如圆形按钮的 `full`）、其他尺寸与无主题标记的页面沿用原样。不要覆盖整套 Radix 半径变量。
+
 ## 4. 单一 CSS 覆写入口
 
 下游 React 项目自定义品牌字体或强调色时，**仅允许通过 CSS 变量覆写**（不要并行修改 Radix `<Theme accentColor="...">` prop，避免双轨割裂）：
@@ -59,9 +61,9 @@ import './styles/app.css';
 
 ## 5. 组件变体与低边框约束
 
-- 按 `spec/00-principles.md` §4 选择 `IconButton`（`lucide-react` + `aria-label`）或带短标签的 `Button`。补充说明用 `Tooltip`（`delayDuration={350}`）。
+- 按 `spec/00-principles.md` §4 选择 `IconButton`（`lucide-react` + `aria-label`）或短标签 `Button`。必要的补充提示用 `Tooltip`（`delayDuration={350}`）。
 - 常规操作优先 `ghost` 或 `soft`，重复行内动作优先 `ghost`，主操作按需用 `solid`。检查负边距是否导致热区重叠。自定义按钮遵循 `spec/03-states-and-copy.md` §1。不要给所有变体统一覆盖 `:hover` 和 `:active`，实心按钮保留 Radix 的强调色和反色文字组合。
-- 按 `spec/01-foundations.md` §7 区分精密参数和播放定位。精密调节可定制原生 `range` 或 Radix 滑块的轨道与填充，保留键盘步进和读数。播放定位提供当前时间和可拖动位置。分段切换可定制 Radix `SegmentedControl`。
+- 按 `spec/01-foundations.md` §7 区分精密参数和播放定位。精密调节可定制原生 `range` 或 Radix 滑块的轨道与填充，保留键盘步进和读数。播放定位提供当前时间和可拖动位置。分段切换可定制 Radix `SegmentedControl`。移除分段根节点的 `radius="full"`，分别设置根、选中块与悬停层的圆角。根内距与指示器 inset 只计一次。同步覆盖两套活动及非活动标签内层的字重、字距和内距，计数按 01 §7 单独排版。工具行在局部设置尺寸，检查按钮、图标槽和输入内层的最小高及负边距。按 `spec/02-layout.md` §5 决定宽度，不能由组件库的尺寸档位推断是否满行。
 - 分区、局部重排和触控遵循 `spec/02-layout.md`。容器宽度变化可用 CSS 容器查询或 `ResizeObserver` 响应。
 
 ## 6. Web 与 Electron 导航

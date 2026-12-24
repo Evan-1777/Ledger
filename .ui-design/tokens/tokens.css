@@ -59,9 +59,12 @@
   --ui-slider-radius: 9999px;
   --ui-slider-hit-area-height: 28px;
   --ui-slider-hit-area-touch-height: 44px;
-  --ui-capsule-switcher-rail-radius: 9999px;
+  --ui-capsule-switcher-rail-radius: 8px;
+  --ui-capsule-switcher-thumb-radius: 6px;
+  --ui-capsule-switcher-icon-width: 36px;
+  --ui-capsule-switcher-label-padding: 10px;
   --ui-capsule-switcher-padding: 2px;
-  --ui-capsule-switcher-item-height: 32px;
+  --ui-capsule-switcher-item-height: 24px;
   --ui-capsule-switcher-slide-duration: 200ms;
   --ui-radius-ctrl: 8px;
   --ui-radius-card: 12px;
@@ -96,6 +99,8 @@
   --ui-accent-soft: var(--ui-override-accent-soft, oklch(90.2% 0.030 52));
   --ui-accent-text: var(--ui-override-accent-text, var(--ui-override-accent, oklch(45.5% 0.120 42)));
   --ui-accent-contrast: var(--ui-override-accent-contrast, oklch(98.5% 0.005 75));
+  --ui-control-switcher-track: oklch(89.4% 0.016 71);
+  --ui-control-switcher-outline: oklch(56% 0.018 68);
   --ui-control-track: oklch(84.5% 0.016 71);
   --ui-control-fill: oklch(48.5% 0.120 44);
   --ui-control-detent: oklch(51% 0.016 66);
@@ -143,6 +148,8 @@
   --ui-accent-soft: var(--ui-override-accent-soft, oklch(27.0% 0.030 52));
   --ui-accent-text: var(--ui-override-accent-text, var(--ui-override-accent, oklch(76.0% 0.115 48)));
   --ui-accent-contrast: var(--ui-override-accent-contrast, oklch(16.0% 0.014 52));
+  --ui-control-switcher-track: oklch(24.5% 0.014 60);
+  --ui-control-switcher-outline: oklch(61% 0.017 62);
   --ui-control-track: oklch(26.5% 0.014 60);
   --ui-control-fill: oklch(71.0% 0.115 50);
   --ui-control-detent: oklch(60% 0.015 62);
@@ -189,6 +196,8 @@
     --ui-accent-soft: var(--ui-override-accent-soft, oklch(27.0% 0.030 52));
     --ui-accent-text: var(--ui-override-accent-text, var(--ui-override-accent, oklch(76.0% 0.115 48)));
     --ui-accent-contrast: var(--ui-override-accent-contrast, oklch(16.0% 0.014 52));
+    --ui-control-switcher-track: oklch(24.5% 0.014 60);
+    --ui-control-switcher-outline: oklch(61% 0.017 62);
     --ui-control-track: oklch(26.5% 0.014 60);
     --ui-control-fill: oklch(71.0% 0.115 50);
     --ui-control-detent: oklch(60% 0.015 62);
@@ -210,8 +219,8 @@
 }
 
 [data-theme="warm"] .radix-themes,
-.radix-themes[data-theme="warm"],
 [data-theme="warm"] .radix-themes[data-accent-color],
+.radix-themes[data-theme="warm"],
 .radix-themes[data-theme="warm"][data-accent-color] {
   --color-background: var(--ui-surface-canvas);
   --color-surface: var(--ui-surface-panel);
@@ -226,6 +235,21 @@
   --focus-8: var(--ui-border-focus);
   --default-font-family: var(--ui-font-sans);
   --code-font-family: var(--ui-font-mono);
+}
+
+:where([data-theme="warm"] .radix-themes) .rt-Button:where(.rt-r-size-2:not([data-radius])),
+:where(.radix-themes[data-theme="warm"]) .rt-Button:where(.rt-r-size-2:not([data-radius])) {
+  border-radius: var(--ui-radius-ctrl);
+}
+
+:where([data-theme="warm"] .radix-themes) .rt-IconButton:where(.rt-r-size-2:not([data-radius])),
+:where(.radix-themes[data-theme="warm"]) .rt-IconButton:where(.rt-r-size-2:not([data-radius])) {
+  border-radius: var(--ui-radius-ctrl);
+}
+
+:where([data-theme="warm"] .radix-themes) .rt-TextFieldRoot:where(.rt-r-size-2:not([data-radius])),
+:where(.radix-themes[data-theme="warm"]) .rt-TextFieldRoot:where(.rt-r-size-2:not([data-radius])) {
+  --text-field-border-radius: var(--ui-radius-ctrl);
 }
 
 @media (prefers-reduced-transparency: reduce) {

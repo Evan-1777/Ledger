@@ -1,8 +1,8 @@
 {
   "name": "ui-design-spec",
-  "version": "0.2.2",
+  "version": "0.4.0",
   "theme": "warm",
-  "exportedAt": "2026-12-23T09:20:42.346Z",
+  "exportedAt": "2026-12-24T13:15:24.528Z",
   "overrides": {
     "font": [
       "--ui-override-font-sans",
@@ -19,52 +19,52 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "4e80753cac3f3e10bb6a066105e265a435bb21ca83d12a263fade2d09cf43fe2",
-      "bytes": 3085
+      "sha256": "3d0066c12d90091200f2e5f17331591021fb2c7efe6736a63529c79050486085",
+      "bytes": 3280
     },
     "spec/00-principles.md": {
-      "sha256": "df7e4ef50cff7cda99b013fc48b1529985c365a06a29b01b8112ae4b17daa743",
-      "bytes": 5921
+      "sha256": "ea51581b7487763f11c62ae0ec9b56dacbfe0a82c591be671731141072ae0d22",
+      "bytes": 6034
     },
     "spec/01-foundations.md": {
-      "sha256": "31e43a2e4eebc6562d869015b55575c860b015ba994bbd8c722ba333bcb362a5",
-      "bytes": 13810
+      "sha256": "de6c422be97d4306c65a6d9778909630015a17d8c2701f449e465e1c91daeec2",
+      "bytes": 14969
     },
     "spec/02-layout.md": {
-      "sha256": "ebfd71cdb3ed68fcb77c7834c707d5e4e707c80a0e37c329fae9bc31ac124c66",
-      "bytes": 12166
+      "sha256": "b0d9be3cd24c7b59682b4f9d036f276b2a0bfc1df6a1f25f123192200a474936",
+      "bytes": 13789
     },
     "spec/03-states-and-copy.md": {
       "sha256": "d8f095401c04723a6364e122e84ed847d69b10a848be380198e71d29e0a757b7",
       "bytes": 6045
     },
     "spec/04-react-radix.md": {
-      "sha256": "fed9b518573ea43c76e789883689d0510323a562e67415496e715445f5046c9b",
-      "bytes": 5913
+      "sha256": "e0f249ec86147cb04db70d98568216bdbd1ab1860397a8c318cb2f577b0b0522",
+      "bytes": 6798
     },
     "spec/05-non-react-guide.md": {
-      "sha256": "83ada877d8b8619e3e234dc2e48fbef8a9816fe22becebfff0bde5eabe58f603",
-      "bytes": 4334
+      "sha256": "ede9cd9bcbdc8785da325cea8618da6d859c5018ed2b96312cb8acaa5a3fc635",
+      "bytes": 4501
     },
     "spec/06-checklist.md": {
-      "sha256": "4b9550fd9995264c752f7eedf12fa924125e8c201d0c8301547dc0f682cb55d8",
-      "bytes": 6623
+      "sha256": "c614dbae874b965fe6e23a5cc958e94db25505614cea573b608f26ecb68a0bfb",
+      "bytes": 7630
     },
     "spec/07-migration.md": {
-      "sha256": "e4fbc619b46d95adf8a207fc3d090290183956887448d85267292616bfbc94ec",
-      "bytes": 9867
+      "sha256": "3f4ff9e5079c9ebdd3b7505e26dca52eb719097433847664ae7e2baf757fabf2",
+      "bytes": 11720
     },
     "tokens/radix-theme.json": {
       "sha256": "d65f721b33640628df0952586f86fdc4b53609ba9a347160b23b15649fb22f08",
       "bytes": 403
     },
     "tokens/tokens.css": {
-      "sha256": "0e4c87b29bef10d27bff1043897cef9d06a45a605bb2fd7e1fee496fcb5b139b",
-      "bytes": 11168
+      "sha256": "d687643095e3a67b01db3799574ec30a00dfba88a95f32935f0bc038be429681",
+      "bytes": 12345
     },
     "tokens/tokens.json": {
-      "sha256": "aedaacc13a5be874cbc84b0036eb3117ece2308012936d8aed7d1312b501f0ad",
-      "bytes": 7791
+      "sha256": "056cdacd6e2cc71c54674fdc4edf640d775a137c1386eb0a88ad542e56445a19",
+      "bytes": 8089
     }
   }
 }

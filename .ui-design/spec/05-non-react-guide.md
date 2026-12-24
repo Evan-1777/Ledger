@@ -16,15 +16,15 @@
 | 规范概念 | Flutter | React Native (Expo) | 原生桌面端 |
 |---|---|---|---|
 | 主题切换 | `ThemeData` Light/Dark + `ThemeExtension` | `ThemeContext` / StyleSheet Token 表 | 系统外观监听 + 语义色资源 |
-| 工作区 | 连续 Scaffold，独立画布按需内缩 | 共享背景，独立操作面按需围合 | 系统窗口与分栏，拖动边界可辨 |
+| 独立工作区 | 外距与圆角 Material，内容沿轮廓裁切 | 外层留距，内层 `borderRadius` | 系统窗口内的独立内容面保留圆角，拖动边界可辨 |
 | 导航与悬浮材质 | 限定裁切范围的 `BackdropFilter` | 按需 `BlurView` | 系统原生材质 |
 | 精密调节的整体胶囊滑块 | `CustomPainter` 绘制轨道与填充 | 手势驱动圆角槽与内填充条 | 自绘槽内填充 |
-| 滑动胶囊切换器 | `AnimatedAlign` / 分段滑块胶囊 | `Animated.View` 位移滑块 + `Pressable` | 原生分段胶囊控件 |
+| 滑动分段切换器 | `AnimatedAlign` / 圆角矩形选中块 | `Animated.View` 位移滑块 + `Pressable` | 原生分段控件 |
 | 图标体系 | `lucide_icons` 或同风格线性图标 | `lucide-react-native` | 线性 SVG / SF Symbols |
 
 ## 3. 平台接入
 
-1. 将 `spec/01-foundations.md` 的控件标尺映射到平台逻辑单位。按 `spec/02-layout.md` 区分窗口档位与父容器约束，使用 `LayoutBuilder` / `onLayout` 等响应局部宽度变化。
+1. 按平台逻辑单位映射 `spec/01-foundations.md` 的字号、圆角和控件标尺。按 `spec/02-layout.md` §1 区分独立工作区、通栏正文与系统边缘。使用 `LayoutBuilder` / `onLayout` 等响应局部宽度变化，按 02 §5 处理分段组宽，保留 01 §7 的轨道、内外圆角、项高、内距与选中轮廓。
 2. 通过平台安全区与命中测试 API 落实热区要求，检查实际可点范围。图标按 `spec/00-principles.md` §4 取舍，用 `semanticLabel` / `accessibilityLabel` 等提供无障碍名称。
 3. 以平台原生语义表达 `spec/03-states-and-copy.md` 中的状态、焦点和错误关联。
 4. **字体分发**：英文 `Google Sans Flex` 与中文 `HarmonyOS Sans SC` 按需子集加载，不无条件塞入超大未裁切字库导致包体膨胀。
