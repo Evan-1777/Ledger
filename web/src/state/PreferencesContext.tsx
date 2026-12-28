@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { FC, ReactNode } from 'react';
@@ -55,6 +56,7 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readSyncInitialThemeMode);
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
   const [assetsHidden, setAssetsHiddenState] = useState<boolean>(readSyncInitialAssetsHidden);
+  const hasMountedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -85,11 +87,15 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
 
-  // Sync .ui-design/ v0.4.0 warm theme attributes:
-  // explicit mode sets data-appearance & .dark; system mode removes both so CSS media query drives tokens.
+  // Sync .ui-design v2.0.0 mono theme attributes with zero-flash theme switching
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = 'warm';
+    const shouldSuppressTransitions = hasMountedRef.current;
+    hasMountedRef.current = true;
+    if (shouldSuppressTransitions) {
+      root.dataset.themeSwitching = 'true';
+    }
+    root.dataset.theme = 'mono';
     if (themeMode === 'light' || themeMode === 'dark') {
       root.dataset.appearance = themeMode;
       root.classList.toggle('dark', themeMode === 'dark');
@@ -98,11 +104,21 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
       root.classList.remove('dark');
     }
     root.style.colorScheme = resolvedTheme;
-    const bg = resolvedTheme === 'dark' ? '#0d0906' : '#f7f2eb';
+    const bg = resolvedTheme === 'dark' ? '#1f1f1f' : '#ffffff';
     root.style.backgroundColor = bg;
     const meta = document.querySelector('meta[name="theme-color"]');
     meta?.setAttribute('content', bg);
     void lifecycle.syncStatusBar(resolvedTheme);
+    if (shouldSuppressTransitions) {
+      void root.offsetHeight;
+      const raf = window.requestAnimationFrame(() => {
+        delete root.dataset.themeSwitching;
+      });
+      return () => {
+        window.cancelAnimationFrame(raf);
+        delete root.dataset.themeSwitching;
+      };
+    }
   }, [themeMode, resolvedTheme]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {

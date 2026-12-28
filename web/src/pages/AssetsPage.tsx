@@ -54,7 +54,7 @@ export const AssetsPage: FC = () => {
     showToast,
   } = useLedger();
   const { assetsHidden, toggleAssetsHidden } = usePreferences();
-  const { navigateToSettings } = useAppShell();
+  const { navigateToSettings, isMobile } = useAppShell();
   const { serverKey } = useSession();
   const queryClient = useQueryClient();
 
@@ -136,18 +136,47 @@ export const AssetsPage: FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      <PageHeader title="资产概览" />
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title="资产概览"
+        actions={
+          !isMobile ? (
+            <>
+              <IconButton
+                label={assetsHidden ? '显示金额' : '隐藏金额'}
+                showTooltip
+                size={28}
+                onClick={toggleAssetsHidden}
+              >
+                {assetsHidden ? <EyeOffIcon size={15} /> : <EyeIcon size={15} />}
+              </IconButton>
+              <Button variant="ghost" size="sm" onClick={() => navigateToSettings('channels')}>
+                管理渠道
+                <ChevronRightIcon size={13} />
+              </Button>
+            </>
+          ) : undefined
+        }
+        mobileAction={
+          <IconButton
+            label={assetsHidden ? '显示金额' : '隐藏金额'}
+            size={36}
+            onClick={toggleAssetsHidden}
+          >
+            {assetsHidden ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
+          </IconButton>
+        }
+      />
 
       {statsError && !statsLoaded ? (
         <ErrorState message={statsError} onRetry={() => void refreshStatsSummary()} />
       ) : !statsLoaded && statsLoading ? (
         <div className="flex flex-col gap-4">
-          <Skeleton className="h-44 w-full rounded-[var(--ui-radius-card)]" />
-          <Skeleton className="h-56 w-full rounded-[var(--ui-radius-card)]" />
+          <Skeleton className="h-36 w-full rounded-[var(--ui-radius-card)]" />
+          <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
           <div className="grid grid-cols-1 gap-4 min-[840px]:grid-cols-2">
-            <Skeleton className="h-56 w-full rounded-[var(--ui-radius-card)]" />
-            <Skeleton className="h-56 w-full rounded-[var(--ui-radius-card)]" />
+            <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
+            <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
           </div>
         </div>
       ) : derived ? (
@@ -162,19 +191,13 @@ export const AssetsPage: FC = () => {
                   {derived.netAssets < 0 ? <span className="hero-amount-sign">−</span> : null}
                   <span className="hero-amount-currency">¥</span>
                   <span>
-                    {formatMoney(Math.abs(derived.netAssets), { sign: 'none', withCurrency: false })}
+                    {formatMoney(Math.abs(derived.netAssets), {
+                      sign: 'none',
+                      withCurrency: false,
+                    })}
                   </span>
                 </>
               )
-            }
-            action={
-              <IconButton
-                label={assetsHidden ? '显示金额' : '隐藏金额'}
-                showTooltip
-                onClick={toggleAssetsHidden}
-              >
-                {assetsHidden ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
-              </IconButton>
             }
             metrics={[
               {
@@ -199,36 +222,33 @@ export const AssetsPage: FC = () => {
             ]}
             footer={
               derived.assets.some((a) => a.share > 0) ? (
-                <div className="flex flex-col gap-1.5">
-                  <div
-                    aria-label="正余额资产分布"
-                    className="flex h-2 w-full overflow-hidden rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)]"
-                  >
-                    {derived.assets.map((ch, idx) =>
-                      ch.share > 0 ? (
-                        <div
-                          key={ch.id}
-                          style={{
-                            width: `${ch.share}%`,
-                            backgroundColor: donutColor(idx),
-                            opacity: activeIndex !== null && activeIndex !== idx ? 0.3 : 1,
-                          }}
-                          className="h-full transition-opacity duration-150"
-                        />
-                      ) : null
-                    )}
-                  </div>
+                <div
+                  aria-label="正余额资产分布"
+                  className="flex h-1.5 w-full overflow-hidden rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)]"
+                >
+                  {derived.assets.map((ch, idx) =>
+                    ch.share > 0 ? (
+                      <div
+                        key={ch.id}
+                        style={{
+                          width: `${ch.share}%`,
+                          backgroundColor: donutColor(idx),
+                          opacity: activeIndex !== null && activeIndex !== idx ? 0.25 : 1,
+                        }}
+                        className="h-full transition-opacity duration-150"
+                      />
+                    ) : null
+                  )}
                 </div>
               ) : null
             }
           />
 
-          {/* 6-Month Net Worth Trend */}
           {trendQuery.isError ? (
             <GroupedCard title="近 6 个月净资产趋势" padded>
-              <div className="flex items-center justify-between gap-3 py-2 text-[13px] text-[var(--ui-status-danger-fg)]">
+              <div className="flex items-center justify-between gap-3 py-1 text-[13px] text-[var(--ui-status-danger-fg)]">
                 <span>趋势数据加载失败</span>
-                <Button variant="secondary" size="sm" onClick={() => void trendQuery.refetch()}>
+                <Button variant="secondary" size="xs" onClick={() => void trendQuery.refetch()}>
                   重试
                 </Button>
               </div>
@@ -252,44 +272,36 @@ export const AssetsPage: FC = () => {
 
           {derived.assets.length === 0 && derived.liabilities.length === 0 ? (
             <EmptyState
-              icon={<BankIcon size={22} />}
+              icon={<BankIcon size={20} />}
               title="暂无资产或负债渠道"
               action={
-                <Button variant="primary" onClick={() => navigateToSettings('channels')}>
+                <Button variant="primary" size="sm" onClick={() => navigateToSettings('channels')}>
                   添加渠道
                 </Button>
               }
             />
           ) : (
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2 px-0.5">
-                <h2 className="text-[13px] font-semibold text-[var(--ui-text-secondary)]">账户明细</h2>
-                <Button variant="ghost" size="sm" onClick={() => navigateToSettings('channels')}>
-                  管理渠道
-                  <ChevronRightIcon size={14} />
-                </Button>
-              </div>
-              <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 min-[840px]:grid-cols-2">
               {/* Asset Channels */}
               <GroupedCard
                 title={
                   <span className="inline-flex items-center gap-2">
-                    <BankIcon size={15} className="text-[var(--ui-text-muted)]" />
+                    <BankIcon size={14} className="text-[var(--ui-text-muted)]" />
                     资产渠道
                   </span>
                 }
                 trailing={
-                  <span className="num text-[13px] font-semibold text-[var(--ui-text-secondary)]">
+                  <span className="num text-[12.5px] font-medium text-[var(--ui-text-secondary)]">
                     {assetsHidden ? MASK : `¥${renderMoney(derived.totalAssets)}`}
                   </span>
                 }
               >
                 {derived.assets.length === 0 ? (
-                  <p className="px-4 py-8 text-center text-[13px] text-[var(--ui-text-muted)]">
+                  <p className="px-4 py-7 text-center text-[13px] text-[var(--ui-text-muted)]">
                     暂无资产渠道
                   </p>
                 ) : (
-                  <ul className="warm-list">
+                  <ul className="mono-list">
                     {derived.assets.map((ch, idx) => {
                       const canHighlight = ch.share > 0;
                       const isOverdrawn = ch.remaining_balance < 0;
@@ -298,12 +310,12 @@ export const AssetsPage: FC = () => {
                           key={ch.id}
                           onMouseEnter={() => canHighlight && setActiveIndex(idx)}
                           onMouseLeave={() => setActiveIndex(null)}
-                          className="flex items-center justify-between gap-2.5 px-4 py-3 transition-colors hover:bg-[var(--ui-surface-interactive-hover)]/45"
+                          className="flex items-center justify-between gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--ui-surface-interactive-hover)]"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-2.5">
                             <span
                               aria-hidden="true"
-                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              className="h-2 w-2 shrink-0 rounded-full"
                               style={{
                                 backgroundColor: canHighlight
                                   ? donutColor(idx)
@@ -311,15 +323,15 @@ export const AssetsPage: FC = () => {
                               }}
                             />
                             <div className="min-w-0">
-                              <div className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                              <div className="truncate text-[13.5px] font-medium text-[var(--ui-text-primary)]">
                                 {ch.name}
                               </div>
                               {canHighlight ? (
-                                <div className="num text-[12px] text-[var(--ui-text-muted)]">
+                                <div className="num text-[11.5px] text-[var(--ui-text-muted)]">
                                   占比 {formatPercent(ch.share)}
                                 </div>
                               ) : isOverdrawn ? (
-                                <div className="text-[12px] text-[var(--ui-status-danger-fg)]">
+                                <div className="text-[11.5px] text-[var(--ui-status-danger-fg)]">
                                   已透支
                                 </div>
                               ) : null}
@@ -327,7 +339,7 @@ export const AssetsPage: FC = () => {
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <span
-                              className="num text-[15px] font-semibold"
+                              className="num text-[14px] font-medium"
                               style={{
                                 color: isOverdrawn
                                   ? 'var(--ui-status-danger-fg)'
@@ -339,7 +351,9 @@ export const AssetsPage: FC = () => {
                               ) : (
                                 <>
                                   {isOverdrawn ? '−' : ''}
-                                  <span className="mr-0.5 text-[12px] font-medium text-[var(--ui-text-muted)]">¥</span>
+                                  <span className="mr-0.5 text-[11.5px] text-[var(--ui-text-muted)]">
+                                    ¥
+                                  </span>
                                   {formatMoney(Math.abs(ch.remaining_balance), {
                                     sign: 'none',
                                     withCurrency: false,
@@ -347,22 +361,24 @@ export const AssetsPage: FC = () => {
                                 </>
                               )}
                             </span>
-                            <IconButton
-                              label={`校准余额：${ch.name}`}
-                              size={28}
-                              showTooltip
-                              className="text-[var(--ui-text-muted)]"
-                              onClick={() =>
-                                openCalibrate({
-                                  id: ch.id,
-                                  name: ch.name,
-                                  type: 'asset',
-                                  currentValue: ch.remaining_balance,
-                                })
-                              }
-                            >
-                              <EditIcon size={14} />
-                            </IconButton>
+                            <div className="row-actions-reveal">
+                              <IconButton
+                                label={`校准余额：${ch.name}`}
+                                size={26}
+                                showTooltip
+                                className="text-[var(--ui-text-muted)]"
+                                onClick={() =>
+                                  openCalibrate({
+                                    id: ch.id,
+                                    name: ch.name,
+                                    type: 'asset',
+                                    currentValue: ch.remaining_balance,
+                                  })
+                                }
+                              >
+                                <EditIcon size={13} />
+                              </IconButton>
+                            </div>
                           </div>
                         </li>
                       );
@@ -375,29 +391,29 @@ export const AssetsPage: FC = () => {
               <GroupedCard
                 title={
                   <span className="inline-flex items-center gap-2">
-                    <CreditCardIcon size={15} className="text-[var(--ui-text-muted)]" />
+                    <CreditCardIcon size={14} className="text-[var(--ui-text-muted)]" />
                     负债渠道
                   </span>
                 }
                 trailing={
-                  <span className="num text-[13px] font-semibold text-[var(--ui-text-secondary)]">
+                  <span className="num text-[12.5px] font-medium text-[var(--ui-text-secondary)]">
                     {assetsHidden ? MASK : `¥${renderMoney(derived.totalLiabilities)}`}
                   </span>
                 }
               >
                 {derived.liabilities.length === 0 ? (
-                  <p className="px-4 py-8 text-center text-[13px] text-[var(--ui-text-muted)]">
+                  <p className="px-4 py-7 text-center text-[13px] text-[var(--ui-text-muted)]">
                     暂无负债渠道
                   </p>
                 ) : (
-                  <ul className="warm-list">
+                  <ul className="mono-list">
                     {derived.liabilities.map((ch) => {
                       const highUsage = ch.credit_limit > 0 && ch.usage_rate >= 80;
                       return (
-                        <li key={ch.id} className="flex flex-col gap-2 px-4 py-3.5">
+                        <li key={ch.id} className="flex flex-col gap-2 px-4 py-3">
                           <div className="flex items-center justify-between gap-2.5">
                             <div className="flex min-w-0 items-center gap-2">
-                              <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                              <span className="truncate text-[13.5px] font-medium text-[var(--ui-text-primary)]">
                                 {ch.name}
                               </span>
                               {highUsage ? (
@@ -409,7 +425,7 @@ export const AssetsPage: FC = () => {
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
                               <span
-                                className="num text-[15px] font-semibold"
+                                className="num text-[14px] font-medium"
                                 style={{
                                   color:
                                     ch.current_debt > 0
@@ -421,7 +437,7 @@ export const AssetsPage: FC = () => {
                                   MASK
                                 ) : (
                                   <>
-                                    <span className="mr-0.5 text-[12px] font-medium opacity-70">¥</span>
+                                    <span className="mr-0.5 text-[11.5px] opacity-70">¥</span>
                                     {formatMoney(ch.current_debt, {
                                       sign: 'none',
                                       withCurrency: false,
@@ -429,22 +445,24 @@ export const AssetsPage: FC = () => {
                                   </>
                                 )}
                               </span>
-                              <IconButton
-                                label={`校准欠款：${ch.name}`}
-                                size={28}
-                                showTooltip
-                                className="text-[var(--ui-text-muted)]"
-                                onClick={() =>
-                                  openCalibrate({
-                                    id: ch.id,
-                                    name: ch.name,
-                                    type: 'liability',
-                                    currentValue: ch.current_debt,
-                                  })
-                                }
-                              >
-                                <EditIcon size={14} />
-                              </IconButton>
+                              <div className="row-actions-reveal">
+                                <IconButton
+                                  label={`校准欠款：${ch.name}`}
+                                  size={26}
+                                  showTooltip
+                                  className="text-[var(--ui-text-muted)]"
+                                  onClick={() =>
+                                    openCalibrate({
+                                      id: ch.id,
+                                      name: ch.name,
+                                      type: 'liability',
+                                      currentValue: ch.current_debt,
+                                    })
+                                  }
+                                >
+                                  <EditIcon size={13} />
+                                </IconButton>
+                              </div>
                             </div>
                           </div>
 
@@ -457,10 +475,10 @@ export const AssetsPage: FC = () => {
                                     ? 'var(--ui-status-danger-fg)'
                                     : 'var(--ui-accent-solid)'
                                 }
-                                height={5}
+                                height={4}
                                 ariaLabel={`${ch.name} 信用额度使用率`}
                               />
-                              <div className="num flex items-center justify-between text-[12px] text-[var(--ui-text-muted)]">
+                              <div className="num flex items-center justify-between text-[11.5px] text-[var(--ui-text-muted)]">
                                 <span>
                                   可用 {assetsHidden ? MASK : `¥${renderMoney(ch.remaining_credit)}`}
                                 </span>
@@ -477,9 +495,17 @@ export const AssetsPage: FC = () => {
                   </ul>
                 )}
               </GroupedCard>
-              </div>
             </div>
           )}
+
+          {isMobile && (derived.assets.length > 0 || derived.liabilities.length > 0) ? (
+            <div className="flex justify-center pt-1">
+              <Button variant="ghost" size="sm" onClick={() => navigateToSettings('channels')}>
+                管理渠道
+                <ChevronRightIcon size={13} />
+              </Button>
+            </div>
+          ) : null}
         </>
       ) : null}
 
@@ -492,12 +518,13 @@ export const AssetsPage: FC = () => {
             ? `${calibrateTarget.name} · ${calibrateTarget.type === 'liability' ? '欠款校准' : '余额校准'}`
             : '余额校准'
         }
-        maxWidthClass="min-[840px]:max-w-[400px]"
+        maxWidthClass="min-[840px]:max-w-[388px]"
         busy={calibrating}
         footer={
           <div className="flex items-center gap-2">
             <Button
-              variant="secondary"
+              variant="ghost"
+              size="sm"
               onClick={() => setCalibrateTarget(null)}
               disabled={calibrating}
             >
@@ -505,6 +532,7 @@ export const AssetsPage: FC = () => {
             </Button>
             <Button
               variant="primary"
+              size="sm"
               loading={calibrating}
               onClick={() => void handleConfirmCalibrate()}
             >
@@ -515,11 +543,11 @@ export const AssetsPage: FC = () => {
       >
         {calibrateTarget ? (
           <div className="flex flex-col gap-3.5">
-            <div className="flex items-center justify-between rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] px-3.5 py-2.5 text-[13px]">
+            <div className="flex items-center justify-between rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] px-3.5 py-2.5 text-[12.5px]">
               <span className="text-[var(--ui-text-muted)]">
                 {calibrateTarget.type === 'liability' ? '当前账面欠款' : '当前账面余额'}
               </span>
-              <span className="num font-semibold text-[var(--ui-text-primary)]">
+              <span className="num font-medium text-[var(--ui-text-primary)]">
                 ¥{formatMoney(calibrateTarget.currentValue, { sign: 'none', withCurrency: false })}
               </span>
             </div>
@@ -548,7 +576,7 @@ export const AssetsPage: FC = () => {
                     setCalibrateError('');
                   }
                 }}
-                className="warm-input num text-[16px] font-medium"
+                className="mono-input num text-[15px] font-medium"
               />
             </div>
 
@@ -556,7 +584,7 @@ export const AssetsPage: FC = () => {
               <div className="flex items-center justify-between text-[12px] text-[var(--ui-text-secondary)]">
                 <span>校准差额 · 不计收支</span>
                 <span
-                  className="num font-semibold"
+                  className="num font-medium"
                   style={{
                     color:
                       calibrateTarget.type === 'liability'

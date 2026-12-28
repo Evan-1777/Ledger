@@ -18,7 +18,7 @@ import type { RecordType } from '../pages/recordRules';
 import { useLedger } from '../state/LedgerContext';
 import { useAppShell } from './AppShell';
 import type { RecordDraft } from './AppShell';
-import { BookmarkIcon, ChevronRightIcon, CloseIcon, PlusIcon } from './Icons';
+import { BookmarkIcon, ChevronDownIcon, CloseIcon, PlusIcon } from './Icons';
 import { Button, CapsuleTabs, PickerSheet, SheetDialog } from './primitives';
 
 const RECORD_TYPE_OPTIONS: Array<{ value: RecordType; label: string }> = [
@@ -475,11 +475,12 @@ export const RecordSheet: FC = () => {
               <span />
             )}
             <div className="flex items-center gap-2">
-              <Button variant="secondary" onClick={closeRecordSheet} disabled={submitting}>
+              <Button variant="ghost" size="sm" onClick={closeRecordSheet} disabled={submitting}>
                 取消
               </Button>
               <Button
                 variant="primary"
+                size="sm"
                 loading={submitting}
                 disabled={
                   missingTagBlock ||
@@ -533,7 +534,7 @@ export const RecordSheet: FC = () => {
                       type="button"
                       onClick={() => applyTemplate(tpl)}
                       title={`${tpl.name}（${typeLabel}）`}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-[var(--ui-radius-pill)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-panel)] px-3 text-[12px] font-medium text-[var(--ui-text-primary)] transition-colors hover:border-[var(--ui-border-strong)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-[var(--ui-radius-pill)] bg-[var(--ui-surface-subtle)] px-2.5 text-[12px] font-medium text-[var(--ui-text-primary)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
                     >
                       <span
                         aria-hidden="true"
@@ -556,18 +557,18 @@ export const RecordSheet: FC = () => {
 
           {/* Save-as-Template Inline Panel */}
           {templatePromptOpen ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-subtle)] p-2.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-2.5">
               <input
                 type="text"
                 placeholder="模板名称"
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
-                className="warm-input flex-1 min-w-[160px]"
+                className="mono-input flex-1 min-w-[160px]"
               />
-              <Button size="md" variant="primary" loading={savingTemplate} onClick={() => void handleSaveAsTemplate()}>
+              <Button size="sm" variant="primary" loading={savingTemplate} onClick={() => void handleSaveAsTemplate()}>
                 保存模板
               </Button>
-              <Button size="md" variant="ghost" onClick={() => setTemplatePromptOpen(false)}>
+              <Button size="sm" variant="ghost" onClick={() => setTemplatePromptOpen(false)}>
                 取消
               </Button>
             </div>
@@ -600,8 +601,8 @@ export const RecordSheet: FC = () => {
             </div>
           ) : null}
 
-          {/* Amount Card (recessed warm panel, zero redundant inner border) */}
-          <div className="warm-panel px-4 py-3.5">
+          {/* Amount Card (recessed subtle surface, 0.5px hairline) */}
+          <div className="mono-subtle-card px-4 py-3.5">
             <div className="flex items-center justify-between">
               <label htmlFor={amountId} className="text-[12px] font-medium text-[var(--ui-text-muted)]">
                 金额
@@ -610,7 +611,7 @@ export const RecordSheet: FC = () => {
                 <button
                   type="button"
                   onClick={() => setFeeExpanded(true)}
-                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ui-accent-text)] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] cursor-pointer"
                 >
                   <PlusIcon size={12} />
                   手续费
@@ -618,7 +619,7 @@ export const RecordSheet: FC = () => {
               ) : null}
             </div>
             <div className="mt-1.5 flex items-baseline gap-1.5">
-              <span className="text-[22px] font-semibold" style={{ color: toneColor }}>
+              <span className="text-[20px] font-medium" style={{ color: toneColor }}>
                 ¥
               </span>
               <input
@@ -637,7 +638,7 @@ export const RecordSheet: FC = () => {
                     if (errors.amount) setErrors((prev) => ({ ...prev, amount: '' }));
                   }
                 }}
-                className="num w-full bg-transparent text-[30px] font-semibold leading-none tracking-[-0.02em] outline-none placeholder:text-[var(--ui-text-muted)]/50"
+                className="num w-full bg-transparent text-[28px] font-medium leading-none tracking-[-0.02em] outline-none placeholder:text-[var(--ui-text-muted)]/50"
                 style={{ color: toneColor }}
               />
             </div>
@@ -691,10 +692,10 @@ export const RecordSheet: FC = () => {
                   type="button"
                   aria-label="分类"
                   onClick={() => openPickerSafe('category')}
-                  className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
+                  className="flex h-9 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[13.5px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
                 >
                   <span className="truncate">{selectedCategory?.name ?? '选择分类'}</span>
-                  <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                  <ChevronDownIcon size={14} className="shrink-0 text-[var(--ui-text-muted)]" />
                 </button>
                 {errors.category ? (
                   <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.category}</p>
@@ -708,10 +709,10 @@ export const RecordSheet: FC = () => {
                   aria-label="细分标签"
                   disabled={!selectedCategory || selectedCategory.tags.length === 0}
                   onClick={() => openPickerSafe('tag')}
-                  className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] disabled:bg-[var(--ui-surface-subtle)] disabled:text-[var(--ui-text-muted)] disabled:cursor-not-allowed max-[599px]:h-11 cursor-pointer"
+                  className="flex h-9 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[13.5px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] disabled:bg-[var(--ui-surface-subtle)] disabled:text-[var(--ui-text-muted)] disabled:cursor-not-allowed max-[599px]:h-11 cursor-pointer"
                 >
                   <span className="truncate">{selectedTag?.name ?? '选择标签'}</span>
-                  <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                  <ChevronDownIcon size={14} className="shrink-0 text-[var(--ui-text-muted)]" />
                 </button>
                 {errors.tag ? (
                   <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.tag}</p>
@@ -744,12 +745,12 @@ export const RecordSheet: FC = () => {
                   type="button"
                   aria-label={type === 'transfer' ? '转出账户' : '付款账户'}
                   onClick={() => openPickerSafe('source')}
-                  className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
+                  className="flex h-9 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[13.5px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
                 >
                   <span className="truncate">
                     {selectedSource?.name ?? (type === 'repayment' ? '外部资金' : '选择账户')}
                   </span>
-                  <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                  <ChevronDownIcon size={14} className="shrink-0 text-[var(--ui-text-muted)]" />
                 </button>
                 {errors.source ? (
                   <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.source}</p>
@@ -779,10 +780,10 @@ export const RecordSheet: FC = () => {
                         : '支付渠道'
                 }
                 onClick={() => openPickerSafe('target')}
-                className="flex h-8 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[14px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
+                className="flex h-9 items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] border border-[var(--ui-border-default)] bg-[var(--ui-surface-elevated)] px-3 text-left text-[13.5px] text-[var(--ui-text-primary)] hover:border-[var(--ui-border-strong)] max-[599px]:h-11 cursor-pointer"
               >
                 <span className="truncate">{selectedTarget?.name ?? '选择渠道'}</span>
-                <ChevronRightIcon size={15} className="shrink-0 text-[var(--ui-text-muted)]" />
+                <ChevronDownIcon size={14} className="shrink-0 text-[var(--ui-text-muted)]" />
               </button>
               {errors.target ? (
                 <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{errors.target}</p>
@@ -802,7 +803,7 @@ export const RecordSheet: FC = () => {
                 placeholder={selectedTag?.name || '选填'}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="warm-input"
+                className="mono-input"
               />
             </div>
 
@@ -815,7 +816,7 @@ export const RecordSheet: FC = () => {
                 type="datetime-local"
                 value={transactedAt}
                 onChange={(e) => setTransactedAt(e.target.value)}
-                className="warm-input num text-right min-[600px]:text-left"
+                className="mono-input num text-right min-[600px]:text-left"
               />
             </div>
           </div>

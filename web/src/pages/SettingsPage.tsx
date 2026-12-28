@@ -504,13 +504,14 @@ export const SettingsPage: FC = () => {
           placeholder={`为「${cat.name}」新增标签`}
           value={newTagName}
           onChange={(e) => setNewTagName(e.target.value)}
-          className="warm-input flex-1"
+          className="mono-input flex-1"
         />
         <Button
           type="submit"
-          variant="primary"
+          variant="secondary"
           size="md"
           disabled={!newTagName.trim()}
+          className="h-[36px] shrink-0 rounded-[var(--ui-radius-ctrl)]"
         >
           添加
         </Button>
@@ -519,11 +520,11 @@ export const SettingsPage: FC = () => {
       {cat.tags.length === 0 ? (
         <p className="py-6 text-center text-[13px] text-[var(--ui-text-muted)]">暂无细分标签</p>
       ) : (
-        <ul className="divide-y divide-[var(--ui-border-subtle)]/70 border-t border-[var(--ui-border-subtle)]/70">
+        <ul className="mono-list border-t border-[var(--ui-border-hairline)]">
           {cat.tags.map((tag) => (
             <li
               key={tag.id}
-              className="flex items-center justify-between gap-2 px-1 py-2.5 transition-colors hover:bg-[var(--ui-surface-interactive-hover)]/45"
+              className="flex items-center justify-between gap-2 px-1 py-2 transition-colors hover:bg-[var(--ui-surface-interactive-hover)]"
             >
               {renamingTagId === tag.id ? (
                 <form
@@ -538,23 +539,23 @@ export const SettingsPage: FC = () => {
                     value={renameTagValue}
                     onChange={(e) => setRenameTagValue(e.target.value)}
                     autoFocus
-                    className="warm-input flex-1"
+                    className="mono-input flex-1"
                   />
-                  <Button type="submit" size="md" variant="primary">
+                  <Button type="submit" size="sm" variant="primary">
                     保存
                   </Button>
-                  <Button size="md" variant="ghost" onClick={() => setRenamingTagId(null)}>
+                  <Button size="sm" variant="ghost" onClick={() => setRenamingTagId(null)}>
                     取消
                   </Button>
                 </form>
               ) : (
                 <>
-                  <span className="truncate text-[14px] text-[var(--ui-text-primary)]">
+                  <span className="truncate text-[13.5px] text-[var(--ui-text-primary)]">
                     {tag.name}
                   </span>
                   <OverflowMenu
                     label={`标签操作：${tag.name}`}
-                    size={30}
+                    size={28}
                     items={[
                       {
                         label: '重命名',
@@ -594,18 +595,24 @@ export const SettingsPage: FC = () => {
     [categories, tplType]
   );
 
-  return (
-    <div className="flex flex-col gap-5">
-      <PageHeader title="设置" />
+  const sectionTabs = (
+    <CapsuleTabs
+      value={section}
+      onChange={setSection}
+      options={sectionOptions}
+      ariaLabel="设置分区"
+      fullWidth={!isExpanded}
+      pageLevel={!isExpanded}
+    />
+  );
 
-      <div className="no-scrollbar overflow-x-auto pb-0.5">
-        <CapsuleTabs
-          value={section}
-          onChange={setSection}
-          options={sectionOptions}
-          ariaLabel="设置分区"
-        />
-      </div>
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader title="设置" actions={isExpanded ? sectionTabs : undefined} />
+
+      {!isExpanded ? (
+        <div className="no-scrollbar overflow-x-auto pb-0.5">{sectionTabs}</div>
+      ) : null}
 
       {configError && !configLoaded ? (
         <ErrorState message={configError} onRetry={() => void refreshConfig()} />
@@ -656,38 +663,33 @@ export const SettingsPage: FC = () => {
                 placeholder={`新增${catFilter === 'expense' ? '支出' : '收入'}分类`}
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
-                className="warm-input flex-1"
+                className="mono-input flex-1"
               />
               <Button
                 type="submit"
-                variant="primary"
+                variant="secondary"
                 size="md"
                 loading={creatingCat}
                 disabled={!newCatName.trim()}
+                className="h-[36px] shrink-0 rounded-[var(--ui-radius-ctrl)]"
               >
                 添加
               </Button>
             </form>
 
             <GroupedCard>
-              <ul className="warm-list">
+              <ul className="mono-list">
                 {userCategories.map((cat, idx) => {
                   const selected = activeCategoryId === cat.id;
                   return (
                     <li
                       key={cat.id}
-                      className={`relative flex items-center justify-between gap-2 px-4 py-3 first:rounded-t-[var(--ui-radius-card)] last:rounded-b-[var(--ui-radius-card)] transition-colors ${
+                      className={`flex items-center justify-between gap-2 px-4 py-2.5 first:rounded-t-[var(--ui-radius-card)] last:rounded-b-[var(--ui-radius-card)] transition-colors ${
                         selected
-                          ? 'bg-[var(--ui-accent-soft)]/70'
-                          : 'hover:bg-[var(--ui-surface-interactive-hover)]/45'
+                          ? 'bg-[var(--ui-accent-soft)]'
+                          : 'hover:bg-[var(--ui-surface-interactive-hover)]'
                       }`}
                     >
-                      {selected ? (
-                        <span
-                          aria-hidden="true"
-                          className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-[var(--ui-accent-solid)]"
-                        />
-                      ) : null}
                       {renamingCatId === cat.id ? (
                         <form
                           onSubmit={(e) => {
@@ -701,12 +703,12 @@ export const SettingsPage: FC = () => {
                             value={renameCatValue}
                             onChange={(e) => setRenameCatValue(e.target.value)}
                             autoFocus
-                            className="warm-input flex-1"
+                            className="mono-input flex-1"
                           />
-                          <Button type="submit" size="md" variant="primary">
+                          <Button type="submit" size="sm" variant="primary">
                             保存
                           </Button>
-                          <Button size="md" variant="ghost" onClick={() => setRenamingCatId(null)}>
+                          <Button size="sm" variant="ghost" onClick={() => setRenamingCatId(null)}>
                             取消
                           </Button>
                         </form>
@@ -799,7 +801,7 @@ export const SettingsPage: FC = () => {
                 }
                 subtle
               >
-                <ul className="warm-list">
+                <ul className="mono-list">
                   {systemCategories.map((cat) => (
                     <li key={cat.id} className="flex items-center justify-between px-4 py-2.5 text-[13px]">
                       <span className="text-[var(--ui-text-secondary)]">{cat.name}</span>
@@ -844,7 +846,7 @@ export const SettingsPage: FC = () => {
                 暂无资产渠道
               </p>
             ) : (
-              <ul className="warm-list">
+              <ul className="mono-list">
                 {assetChannels.map((ch) => (
                   <li key={ch.id} className="flex items-center justify-between gap-2 px-4 py-3">
                     <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
@@ -888,7 +890,7 @@ export const SettingsPage: FC = () => {
                 暂无负债渠道
               </p>
             ) : (
-              <ul className="warm-list">
+              <ul className="mono-list">
                 {liabilityChannels.map((ch) => (
                   <li key={ch.id} className="flex items-center justify-between gap-2 px-4 py-3">
                     <div className="min-w-0">
@@ -944,7 +946,7 @@ export const SettingsPage: FC = () => {
               </Button>
             </div>
           ) : (
-            <ul className="warm-list">
+            <ul className="mono-list">
               {templates.map((tpl) => (
                 <li key={tpl.id} className="flex items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0 flex-1">
@@ -1018,7 +1020,7 @@ export const SettingsPage: FC = () => {
                   onChange={(e) => {
                     if (/^\d*\.?\d{0,4}$/.test(e.target.value)) setRateInput(e.target.value);
                   }}
-                  className="warm-input num w-full min-[600px]:w-36"
+                  className="mono-input num w-full min-[600px]:w-36"
                 />
                 <div className="grid grid-cols-2 gap-2 min-[600px]:flex min-[600px]:items-center">
                   <Button
@@ -1064,14 +1066,11 @@ export const SettingsPage: FC = () => {
               className="hidden"
               onChange={(e) => void handleSelectImportCSV(e.target.files?.[0] ?? null)}
             />
-            <ul className="warm-list">
-              <li className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">导入 CSV 账单</div>
-                  <div className="text-[12px] text-[var(--ui-text-muted)]">预览校验后批量入库</div>
-                </div>
+            <ul className="mono-list">
+              <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-[13.5px] text-[var(--ui-text-primary)]">导入 CSV 账单</span>
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   loading={importBusy}
                   disabled={exportingKind !== null}
@@ -1081,13 +1080,10 @@ export const SettingsPage: FC = () => {
                   选择文件
                 </Button>
               </li>
-              <li className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">导出 CSV 账单</div>
-                  <div className="text-[12px] text-[var(--ui-text-muted)]">UTF-8 表格，支持往返导入</div>
-                </div>
+              <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-[13.5px] text-[var(--ui-text-primary)]">导出 CSV 账单</span>
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   loading={exportingKind === 'csv'}
                   disabled={exportingKind !== null && exportingKind !== 'csv'}
@@ -1097,13 +1093,10 @@ export const SettingsPage: FC = () => {
                   导出
                 </Button>
               </li>
-              <li className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">导出 JSON 快照</div>
-                  <div className="text-[12px] text-[var(--ui-text-muted)]">完整结构化数据备份</div>
-                </div>
+              <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-[13.5px] text-[var(--ui-text-primary)]">导出 JSON 快照</span>
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   loading={exportingKind === 'json'}
                   disabled={exportingKind !== null && exportingKind !== 'json'}
@@ -1113,13 +1106,10 @@ export const SettingsPage: FC = () => {
                   导出
                 </Button>
               </li>
-              <li className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="text-[14px] font-medium text-[var(--ui-text-primary)]">备份 SQLite 数据库</div>
-                  <div className="text-[12px] text-[var(--ui-text-muted)]">一致性单文件副本</div>
-                </div>
+              <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-[13.5px] text-[var(--ui-text-primary)]">备份 SQLite 数据库</span>
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   loading={exportingKind === 'db'}
                   disabled={exportingKind !== null && exportingKind !== 'db'}
@@ -1176,7 +1166,7 @@ export const SettingsPage: FC = () => {
                   value={serverInput}
                   onChange={(e) => setServerInput(e.target.value)}
                   placeholder="https://ledger.example.com"
-                  className="warm-input"
+                  className="mono-input"
                 />
                 {isInsecureLocalHttp ? (
                   <p className="text-[12px] text-[var(--ui-status-warning-fg)]">局域网明文连接</p>
@@ -1256,7 +1246,7 @@ export const SettingsPage: FC = () => {
                 setChannelName(e.target.value);
                 setChannelError('');
               }}
-              className="warm-input"
+              className="mono-input"
             />
           </div>
 
@@ -1272,7 +1262,7 @@ export const SettingsPage: FC = () => {
               onChange={(e) => {
                 if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setChannelInitial(e.target.value);
               }}
-              className="warm-input num"
+              className="mono-input num"
             />
           </div>
 
@@ -1289,7 +1279,7 @@ export const SettingsPage: FC = () => {
                 onChange={(e) => {
                   if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setChannelLimit(e.target.value);
                 }}
-                className="warm-input num"
+                className="mono-input num"
               />
             </div>
           ) : null}
@@ -1344,7 +1334,7 @@ export const SettingsPage: FC = () => {
                 placeholder="如：工作日午餐"
                 value={tplName}
                 onChange={(e) => setTplName(e.target.value)}
-                className="warm-input"
+                className="mono-input"
               />
             </div>
             <div className="flex flex-col gap-1">
@@ -1360,7 +1350,7 @@ export const SettingsPage: FC = () => {
                 onChange={(e) => {
                   if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setTplAmount(e.target.value);
                 }}
-                className="warm-input num"
+                className="mono-input num"
               />
             </div>
           </div>
@@ -1416,7 +1406,7 @@ export const SettingsPage: FC = () => {
             placeholder="默认备注（可选）"
             value={tplDesc}
             onChange={(e) => setTplDesc(e.target.value)}
-            className="warm-input"
+            className="mono-input"
           />
         </div>
       </SheetDialog>
@@ -1515,7 +1505,7 @@ export const SettingsPage: FC = () => {
                 <div className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-surface-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--ui-text-muted)]">
                   前 {importPreview.preview.length} 笔样例预览
                 </div>
-                <ul className="warm-list">
+                <ul className="mono-list">
                   {importPreview.preview.map((row) => (
                     <li key={row.row} className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
                       <div className="min-w-0 flex-1">

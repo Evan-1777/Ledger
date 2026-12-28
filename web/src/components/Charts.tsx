@@ -42,17 +42,17 @@ export const DonutChart: FC<DonutChartProps> = ({
 
   if (!data || data.length === 0 || total <= 0) {
     return (
-      <div className="flex h-[220px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
+      <div className="flex h-[204px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
         当前区间暂无{mode === 'income' ? '收入' : '支出'}构成
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-1 items-center gap-4 min-[600px]:grid-cols-[148px_minmax(0,1fr)]">
-        <div className="relative mx-auto h-[148px] w-[148px] shrink-0">
-          <ResponsiveContainer width="100%" height="100%" minWidth={140} minHeight={140}>
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 items-center gap-4 min-[600px]:grid-cols-[140px_minmax(0,1fr)]">
+        <div className="relative mx-auto h-[140px] w-[140px] shrink-0">
+          <ResponsiveContainer width="100%" height="100%" minWidth={132} minHeight={132}>
             <PieChart>
               <Pie
                 data={data}
@@ -60,9 +60,9 @@ export const DonutChart: FC<DonutChartProps> = ({
                 nameKey="name"
                 cx="50%"
                 cy="50%"
-                innerRadius={46}
-                outerRadius={67}
-                paddingAngle={2.5}
+                innerRadius={45}
+                outerRadius={64}
+                paddingAngle={2}
                 cornerRadius={3}
                 stroke="none"
                 isAnimationActive={false}
@@ -79,7 +79,7 @@ export const DonutChart: FC<DonutChartProps> = ({
                     <Cell
                       key={entry.id}
                       fill={donutColor(idx, mode)}
-                      fillOpacity={dimmed ? 0.28 : 1}
+                      fillOpacity={dimmed ? 0.24 : 1}
                       style={{ cursor: 'pointer' }}
                     />
                   );
@@ -88,10 +88,10 @@ export const DonutChart: FC<DonutChartProps> = ({
             </PieChart>
           </ResponsiveContainer>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
-            <span className="max-w-[82px] truncate text-[11px] text-[var(--ui-text-muted)]">
+            <span className="max-w-[78px] truncate text-[11px] text-[var(--ui-text-muted)]">
               {selectedCategory ? selectedCategory.name : mode === 'income' ? '总收入' : '总支出'}
             </span>
-            <span className="num mt-0.5 text-[13px] font-semibold text-[var(--ui-text-primary)]">
+            <span className="num mt-0.5 text-[13px] font-medium text-[var(--ui-text-primary)]">
               {formatMoney(selectedCategory ? selectedCategory.amount : total, {
                 sign: 'none',
                 withCurrency: false,
@@ -105,7 +105,7 @@ export const DonutChart: FC<DonutChartProps> = ({
           </div>
         </div>
 
-        <ul className="flex min-w-0 flex-col gap-1">
+        <ul className="flex min-w-0 flex-col gap-0.5">
           {data.map((cat, idx) => {
             const active = selectedId === cat.id;
             return (
@@ -125,7 +125,7 @@ export const DonutChart: FC<DonutChartProps> = ({
                       className="h-2 w-2 shrink-0 rounded-full"
                       style={{ backgroundColor: donutColor(idx, mode) }}
                     />
-                    <span className="truncate text-[13px] font-medium text-[var(--ui-text-primary)]">
+                    <span className="truncate text-[13px] text-[var(--ui-text-primary)]">
                       {cat.name}
                     </span>
                   </div>
@@ -133,13 +133,15 @@ export const DonutChart: FC<DonutChartProps> = ({
                     <span className="num text-[12.5px] font-medium text-[var(--ui-text-primary)]">
                       ¥{formatMoney(cat.amount, { sign: 'none', withCurrency: false })}
                     </span>
-                    <span className="num w-[42px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
+                    <span className="num w-[40px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
                       {formatPercent(cat.percentage)}
                     </span>
                     <ChevronRightIcon
                       size={12}
                       className={`shrink-0 transition-opacity ${
-                        active ? 'text-[var(--ui-accent-text)] opacity-100' : 'text-[var(--ui-text-muted)] opacity-45'
+                        active
+                          ? 'text-[var(--ui-text-primary)] opacity-100'
+                          : 'text-[var(--ui-text-muted)] opacity-40'
                       }`}
                     />
                   </div>
@@ -151,23 +153,23 @@ export const DonutChart: FC<DonutChartProps> = ({
       </div>
 
       {selectedCategory ? (
-        <div className="rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-3.5">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[12px] font-semibold text-[var(--ui-text-primary)]">
+        <div className="rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-3">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[12px] font-medium text-[var(--ui-text-primary)]">
               {selectedCategory.name} · 细分标签
             </span>
             {onSelectCategory ? (
               <button
                 type="button"
                 onClick={() => onSelectCategory(selectedCategory.id)}
-                className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[var(--ui-accent-text)] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] cursor-pointer"
               >
                 查看流水
-                <ChevronRightIcon size={13} />
+                <ChevronRightIcon size={12} />
               </button>
             ) : null}
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-0.5">
             {selectedCategory.tags.map((tag) => (
               <div
                 key={tag.id}
@@ -187,10 +189,10 @@ export const DonutChart: FC<DonutChartProps> = ({
                   </span>
                 )}
                 <div className="flex shrink-0 items-center gap-2.5">
-                  <span className="num font-medium text-[var(--ui-text-primary)]">
+                  <span className="num text-[12.5px] font-medium text-[var(--ui-text-primary)]">
                     {formatMoney(tag.amount, { sign: 'none', withCurrency: false })}
                   </span>
-                  <span className="num w-[44px] text-right text-[12px] text-[var(--ui-text-muted)]">
+                  <span className="num w-[42px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
                     {formatPercent(tag.percentage)}
                   </span>
                 </div>
@@ -222,42 +224,42 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
 
   if (!data || data.length === 0 || data.every((item) => item.expense === 0 && item.income === 0)) {
     return (
-      <div className="flex h-[220px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
+      <div className="flex h-[204px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
         暂无趋势数据
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2.5">
       <div className="flex items-center justify-end gap-4 text-[12px] text-[var(--ui-text-muted)]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--fin-expense)' }} />
+          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--fin-expense)' }} />
           支出
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--fin-income)' }} />
+          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--fin-income)' }} />
           收入
         </span>
       </div>
 
-      <div className="h-[216px] w-full">
-        <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
-          <AreaChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+      <div className="h-[200px] w-full">
+        <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={170}>
+          <AreaChart data={chartData} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id={incomeGradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--fin-income)" stopOpacity={0.16} />
+                <stop offset="0%" stopColor="var(--fin-income)" stopOpacity={0.14} />
                 <stop offset="100%" stopColor="var(--fin-income)" stopOpacity={0.01} />
               </linearGradient>
               <linearGradient id={expenseGradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--fin-expense)" stopOpacity={0.16} />
+                <stop offset="0%" stopColor="var(--fin-expense)" stopOpacity={0.14} />
                 <stop offset="100%" stopColor="var(--fin-expense)" stopOpacity={0.01} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.85} vertical={false} />
+            <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.9} vertical={false} />
             <XAxis
               dataKey="label"
-              tick={{ fill: 'var(--ui-text-muted)', fontSize: 12 }}
+              tick={{ fill: 'var(--ui-text-muted)', fontSize: 11.5 }}
               axisLine={false}
               tickLine={false}
             />
@@ -267,7 +269,7 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               tickLine={false}
               tickCount={4}
               allowDecimals={false}
-              width={48}
+              width={44}
               tickFormatter={(v: number) =>
                 v >= 1000 ? `${Number((v / 1000).toFixed(v % 1000 === 0 ? 0 : 1))}k` : String(Math.round(v))
               }
@@ -278,8 +280,8 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
                 const expense = Number(payload.find((p) => p.dataKey === 'expense')?.value ?? 0);
                 const income = Number(payload.find((p) => p.dataKey === 'income')?.value ?? 0);
                 return (
-                  <div className="warm-float rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
-                    <div className="mb-1 font-semibold text-[var(--ui-text-primary)]">{label}</div>
+                  <div className="mono-popover rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
+                    <div className="mb-1 font-medium text-[var(--ui-text-primary)]">{label}</div>
                     <div className="flex items-center justify-between gap-4">
                       <span className="text-[var(--ui-text-muted)]">支出</span>
                       <span className="num font-medium" style={{ color: 'var(--fin-expense)' }}>
@@ -301,9 +303,9 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               dataKey="income"
               name="收入"
               stroke="var(--fin-income)"
-              strokeWidth={1.75}
+              strokeWidth={1.6}
               fill={`url(#${incomeGradId})`}
-              activeDot={{ r: 3.5, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-income)' }}
+              activeDot={{ r: 3.2, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-income)' }}
               isAnimationActive={false}
             />
             <Area
@@ -311,9 +313,9 @@ export const TrendChart: FC<TrendChartProps> = ({ data }) => {
               dataKey="expense"
               name="支出"
               stroke="var(--fin-expense)"
-              strokeWidth={1.75}
+              strokeWidth={1.6}
               fill={`url(#${expenseGradId})`}
-              activeDot={{ r: 3.5, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-expense)' }}
+              activeDot={{ r: 3.2, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-expense)' }}
               isAnimationActive={false}
             />
           </AreaChart>
@@ -346,26 +348,26 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
     data.every((item) => item.total_assets === 0 && item.total_liabilities === 0 && item.net_assets === 0)
   ) {
     return (
-      <div className="flex h-[200px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
+      <div className="flex h-[196px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
         暂无净资产趋势数据
       </div>
     );
   }
 
   return (
-    <div className="h-[208px] w-full">
-      <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={180}>
-        <AreaChart data={chartData} margin={{ top: 8, right: 12, left: masked ? 16 : 0, bottom: 0 }}>
+    <div className="h-[196px] w-full">
+      <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={170}>
+        <AreaChart data={chartData} margin={{ top: 6, right: 12, left: masked ? 16 : 0, bottom: 0 }}>
           <defs>
             <linearGradient id={nwGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--ui-accent-solid)" stopOpacity={0.18} />
-              <stop offset="100%" stopColor="var(--ui-accent-solid)" stopOpacity={0.01} />
+              <stop offset="0%" stopColor="var(--ui-identity-lake)" stopOpacity={0.16} />
+              <stop offset="100%" stopColor="var(--ui-identity-lake)" stopOpacity={0.01} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.85} vertical={false} />
+          <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.9} vertical={false} />
           <XAxis
             dataKey="label"
-            tick={{ fill: 'var(--ui-text-muted)', fontSize: 12 }}
+            tick={{ fill: 'var(--ui-text-muted)', fontSize: 11.5 }}
             axisLine={false}
             tickLine={false}
           />
@@ -375,7 +377,7 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
             tickLine={false}
             tickCount={4}
             allowDecimals={false}
-            width={masked ? 4 : 52}
+            width={masked ? 4 : 48}
             tickFormatter={(v: number) => {
               const abs = Math.abs(v);
               const sign = v < 0 ? '−' : '';
@@ -390,14 +392,12 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
               const point = payload[0]?.payload as NetWorthPoint | undefined;
               if (!point) return null;
               return (
-                <div className="warm-float rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
-                  <div className="mb-1 font-semibold text-[var(--ui-text-primary)]">{label}</div>
+                <div className="mono-popover rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
+                  <div className="mb-1 font-medium text-[var(--ui-text-primary)]">{label}</div>
                   <div className="flex items-center justify-between gap-4">
                     <span className="text-[var(--ui-text-muted)]">净资产</span>
-                    <span className="num font-semibold text-[var(--ui-text-primary)]">
-                      {masked
-                        ? '••••'
-                        : formatMoney(point.net_assets, { sign: 'auto' })}
+                    <span className="num font-medium text-[var(--ui-text-primary)]">
+                      {masked ? '••••' : formatMoney(point.net_assets, { sign: 'auto' })}
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-4">
@@ -424,10 +424,10 @@ export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked =
             type="monotone"
             dataKey="net_assets"
             name="净资产"
-            stroke="var(--ui-accent-solid)"
-            strokeWidth={1.75}
+            stroke="var(--ui-identity-lake)"
+            strokeWidth={1.6}
             fill={`url(#${nwGradId})`}
-            activeDot={{ r: 3.5, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--ui-accent-solid)' }}
+            activeDot={{ r: 3.2, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--ui-identity-lake)' }}
             isAnimationActive={false}
           />
         </AreaChart>

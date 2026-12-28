@@ -11,7 +11,7 @@ async function unlock(page: import('@playwright/test').Page) {
   await expect(page.getByRole('heading', { name: '账目流水' })).toBeVisible();
 }
 
-test('full workspace smoke, v0.4.0 metrics, and core ledger flow', async ({ page, isMobile }) => {
+test('full workspace smoke, v2.0.0 mono metrics, and core ledger flow', async ({ page, isMobile }) => {
   const runtimeErrors: string[] = [];
   page.on('pageerror', (err) => runtimeErrors.push(`pageerror: ${err.message}`));
   page.on('console', (msg) => {
@@ -21,7 +21,7 @@ test('full workspace smoke, v0.4.0 metrics, and core ledger flow', async ({ page
   await unlock(page);
 
   // Verify no horizontal overflow on critical breakpoint edges
-  for (const width of isMobile ? [390, 320] : [1440, 1280, 840]) {
+  for (const width of isMobile ? [390, 320] : [1440, 1280, 1024, 840]) {
     await page.setViewportSize({ width, height: isMobile ? 844 : 800 });
     const ok = await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth
@@ -31,20 +31,26 @@ test('full workspace smoke, v0.4.0 metrics, and core ledger flow', async ({ page
   await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1280, height: 800 });
 
   if (!isMobile) {
-    // Verify independent rounded desktop workspace contour (.ui-design v0.4.0 02 §1)
+    // Verify independent rounded desktop workspace contour (.ui-design v2.0.0 02 §2)
     const workspace = await page.evaluate(() => {
       const el = document.querySelector('.desktop-workspace');
       if (!el) return null;
       const cs = getComputedStyle(el);
       return {
         radius: cs.borderRadius,
-        borderTopWidth: cs.borderTopWidth,
+        theme: document.documentElement.dataset.theme,
       };
     });
-    expect(workspace).not.toBeNull();
-    expect(workspace?.radius).toBe('12px');
+    expect(workspace).toEqual({
+      radius: '12px',
+      theme: 'mono',
+    });
 
-    // Verify segmented switcher v0.4.0 geometry (outer 28px, item 24px, radii 8/6px)
+    // Verify zero visible shortcut characters / <kbd> elements
+    const kbdCount = await page.locator('kbd').count();
+    expect(kbdCount).toBe(0);
+
+    // Verify segmented switcher v2.0.0 geometry (outer 28px, item 24px, radii 8/6px)
     const switcher = await page.evaluate(() => {
       const rail = document.querySelector('[aria-label="账单类型筛选"]');
       const item = rail?.querySelector('[role="tab"]');
@@ -66,7 +72,7 @@ test('full workspace smoke, v0.4.0 metrics, and core ledger flow', async ({ page
       thumbRadius: '6px',
     });
 
-    // Verify toolbar search box respects 280px cap (.ui-design v0.4.0 02 §5)
+    // Verify toolbar search box respects 280px cap
     const searchRect = await page.getByLabel('搜索账单').boundingBox();
     expect(searchRect?.height).toBeCloseTo(28, 0);
     expect((searchRect?.width ?? 999) <= 281).toBe(true);

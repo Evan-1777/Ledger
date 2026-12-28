@@ -429,9 +429,56 @@ export const SubscriptionsPage: FC = () => {
     return () => setMobilePrimaryAction(null);
   }, [setMobilePrimaryAction]);
 
+  const statusTabs = (
+    <CapsuleTabs
+      value={filter}
+      onChange={setFilter}
+      ariaLabel="订阅状态筛选"
+      fullWidth={isMobile}
+      pageLevel={isMobile}
+      options={[
+        { value: 'all', label: '全部', count: subscriptions.length },
+        {
+          value: 'active',
+          label: '使用中',
+          count: subscriptions.filter((s) => s.status !== 'paused').length,
+        },
+        {
+          value: 'paused',
+          label: '已暂停',
+          count: subscriptions.filter((s) => s.status === 'paused').length,
+        },
+      ]}
+    />
+  );
+
   return (
-    <div className="flex flex-col gap-5">
-      <PageHeader title="订阅开支" />
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title="订阅开支"
+        center={!isMobile ? statusTabs : undefined}
+        actions={
+          !isMobile ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => openGroupSheet()}>
+                <FolderPlusIcon size={14} />
+                新建分组
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => openCreateSub()}>
+                <PlusIcon size={14} />
+                添加订阅
+              </Button>
+            </>
+          ) : undefined
+        }
+        mobileAction={
+          <IconButton label="新建分组" size={36} onClick={() => openGroupSheet()}>
+            <FolderPlusIcon size={17} />
+          </IconButton>
+        }
+      />
+
+      {isMobile ? statusTabs : null}
 
       {subscriptionsError && !subscriptionsLoaded ? (
         <ErrorState message={subscriptionsError} onRetry={() => void refreshSubscriptions()} />
@@ -510,44 +557,6 @@ export const SubscriptionsPage: FC = () => {
             }
           />
 
-          {/* Workspace Control Bar: 28px Status Filter with counts + Actions (.ui-design v0.4.0 01 §7–8) */}
-          <div className="flex min-h-[40px] flex-wrap items-center justify-between gap-4">
-            <CapsuleTabs
-              value={filter}
-              onChange={setFilter}
-              ariaLabel="订阅状态筛选"
-              options={[
-                { value: 'all', label: '全部', count: subscriptions.length },
-                {
-                  value: 'active',
-                  label: '使用中',
-                  count: subscriptions.filter((s) => s.status !== 'paused').length,
-                },
-                {
-                  value: 'paused',
-                  label: '已暂停',
-                  count: subscriptions.filter((s) => s.status === 'paused').length,
-                },
-              ]}
-            />
-            {isMobile ? (
-              <IconButton label="新建分组" size={28} showTooltip onClick={() => openGroupSheet()}>
-                <FolderPlusIcon size={16} />
-              </IconButton>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={() => openGroupSheet()}>
-                  <FolderPlusIcon size={14} />
-                  新建分组
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => openCreateSub()}>
-                  <PlusIcon size={14} />
-                  添加订阅
-                </Button>
-              </div>
-            )}
-          </div>
-
           {/* Subscription Sections */}
           {sections.length === 0 ? (
             <EmptyState
@@ -606,7 +615,7 @@ export const SubscriptionsPage: FC = () => {
                     }
                     trailing={
                       <div className="flex items-center gap-2">
-                        <span className="num text-[13px] font-semibold text-[var(--ui-text-secondary)]">
+                        <span className="num text-[12.5px] font-medium text-[var(--ui-text-secondary)]">
                           {filter === 'paused' || section.activeCount === 0
                             ? '—'
                             : `¥${formatMoney(section.monthlyCents / 100, {
@@ -666,7 +675,7 @@ export const SubscriptionsPage: FC = () => {
                         </Button>
                       </div>
                     ) : (
-                      <ul className="warm-list">
+                      <ul className="mono-list">
                         {section.items.map((sub, itemIdx) => {
                           const cycle = sub.billing_cycle ?? 'monthly';
                           const nextDate = nextRenewalDate(
@@ -746,7 +755,7 @@ export const SubscriptionsPage: FC = () => {
                               </button>
 
                               <div className="flex shrink-0 flex-col items-end">
-                                <span className="num text-[15px] font-semibold text-[var(--ui-text-primary)] whitespace-nowrap">
+                                <span className="num text-[14px] font-medium text-[var(--ui-text-primary)] whitespace-nowrap">
                                   {formatMoney(sub.amount_cents / 100, {
                                     sign: 'none',
                                     currency: sub.currency,
@@ -759,21 +768,21 @@ export const SubscriptionsPage: FC = () => {
                                 ) : null}
                               </div>
 
-                              <div className="flex shrink-0 items-center gap-0.5">
+                              <div className="row-actions-reveal flex shrink-0 items-center gap-0.5">
                                 <span className="hidden min-[600px]:inline-flex">
                                   <IconButton
                                     label={`入账：${sub.name}`}
-                                    size={30}
+                                    size={28}
                                     showTooltip
-                                    className="text-[var(--ui-text-muted)] hover:text-[var(--ui-accent-text)]"
+                                    className="text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)]"
                                     onClick={() => openRecordSheet(sub)}
                                   >
-                                    <ReceiptIcon size={15} />
+                                    <ReceiptIcon size={14} />
                                   </IconButton>
                                 </span>
                                 <OverflowMenu
                                   label={`操作：${sub.name}`}
-                                  size={32}
+                                  size={28}
                                   items={[
                                     {
                                       label: '入账到流水',
@@ -852,10 +861,10 @@ export const SubscriptionsPage: FC = () => {
         busy={subBusy}
         footer={
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => setSubSheetOpen(false)} disabled={subBusy}>
+            <Button variant="ghost" size="sm" onClick={() => setSubSheetOpen(false)} disabled={subBusy}>
               取消
             </Button>
-            <Button variant="primary" loading={subBusy} onClick={() => void handleSaveSub()}>
+            <Button variant="primary" size="sm" loading={subBusy} onClick={() => void handleSaveSub()}>
               {editingSub ? '保存' : '添加订阅'}
             </Button>
           </div>
@@ -876,7 +885,7 @@ export const SubscriptionsPage: FC = () => {
                 setSubName(e.target.value);
                 setSubErrors((p) => ({ ...p, name: '' }));
               }}
-              className="warm-input"
+              className="mono-input"
             />
             {subErrors.name ? (
               <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{subErrors.name}</p>
@@ -901,7 +910,7 @@ export const SubscriptionsPage: FC = () => {
                     setSubErrors((p) => ({ ...p, amount: '' }));
                   }
                 }}
-                className="warm-input num"
+                className="mono-input num"
               />
               {subErrors.amount ? (
                 <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{subErrors.amount}</p>
@@ -989,7 +998,7 @@ export const SubscriptionsPage: FC = () => {
                   max={31}
                   value={subBillingDay}
                   onChange={(e) => setSubBillingDay(e.target.value)}
-                  className="warm-input num"
+                  className="mono-input num"
                 />
               )}
               {subErrors.billingDay ? (
@@ -1092,10 +1101,10 @@ export const SubscriptionsPage: FC = () => {
         busy={recBusy}
         footer={
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => setRecordTarget(null)} disabled={recBusy}>
+            <Button variant="ghost" size="sm" onClick={() => setRecordTarget(null)} disabled={recBusy}>
               取消
             </Button>
-            <Button variant="primary" loading={recBusy} onClick={() => void handleRecordToStream()}>
+            <Button variant="primary" size="sm" loading={recBusy} onClick={() => void handleRecordToStream()}>
               确认入账
             </Button>
           </div>
@@ -1161,7 +1170,7 @@ export const SubscriptionsPage: FC = () => {
               type="text"
               value={recDesc}
               onChange={(e) => setRecDesc(e.target.value)}
-              className="warm-input"
+              className="mono-input"
             />
           </div>
         </div>
@@ -1176,10 +1185,10 @@ export const SubscriptionsPage: FC = () => {
         busy={groupBusy}
         footer={
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => setGroupSheetOpen(false)} disabled={groupBusy}>
+            <Button variant="ghost" size="sm" onClick={() => setGroupSheetOpen(false)} disabled={groupBusy}>
               取消
             </Button>
-            <Button variant="primary" loading={groupBusy} onClick={() => void handleSaveGroup()}>
+            <Button variant="primary" size="sm" loading={groupBusy} onClick={() => void handleSaveGroup()}>
               保存
             </Button>
           </div>
@@ -1199,7 +1208,7 @@ export const SubscriptionsPage: FC = () => {
               setGroupName(e.target.value);
               setGroupError('');
             }}
-            className="warm-input"
+            className="mono-input"
           />
           {groupError ? (
             <p className="text-[12px] text-[var(--ui-status-danger-fg)]">{groupError}</p>

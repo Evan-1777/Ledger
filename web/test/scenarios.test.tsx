@@ -120,8 +120,8 @@ describe('End-to-end App journeys', () => {
     render(<App />);
     expect(await screen.findByText('牛肉面午餐')).toBeInTheDocument();
 
-    // Verify warm theme root attribute
-    expect(document.documentElement.dataset.theme).toBe('warm');
+    // Verify mono theme root attribute
+    expect(document.documentElement.dataset.theme).toBe('mono');
 
     // Navigate to Stats (lazy-loaded)
     await user.click(screen.getAllByRole('button', { name: '统计' })[0]);
