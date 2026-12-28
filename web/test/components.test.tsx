@@ -8,7 +8,9 @@ import {
   Button,
   CapsuleTabs,
   ConfirmDialog,
+  MobileHeaderSlotContext,
   OverflowMenu,
+  PageHeader,
   SheetDialog,
 } from '../src/components/primitives';
 import { DonutChart, TrendChart } from '../src/components/Charts';
@@ -158,7 +160,7 @@ describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
-  test('Button renders distinct v0.4.0 solid/danger classes and 28px toolbar size', () => {
+  test('Button renders distinct v2.0.0 solid/danger variants and 28px toolbar size', () => {
     render(
       <div>
         <Button variant="primary">主操作</Button>
@@ -166,11 +168,11 @@ describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
         <Button variant="secondary" size="sm">筛选</Button>
       </div>
     );
-    expect(screen.getByRole('button', { name: '主操作' }).className).toContain('ui-btn-solid');
+    expect(screen.getByRole('button', { name: '主操作' })).toHaveAttribute('data-variant', 'solid');
     const dangerBtn = screen.getByRole('button', { name: '删除项' });
-    expect(dangerBtn.className).toContain('ui-btn-danger');
+    expect(dangerBtn).toHaveAttribute('data-variant', 'danger');
     expect(dangerBtn.className).not.toContain('opacity-90');
-    expect(screen.getByRole('button', { name: '筛选' }).className).toContain('!h-7');
+    expect(screen.getByRole('button', { name: '筛选' })).toHaveAttribute('data-size', 'sm');
   });
 
   test('Button and Badge render without wrap regressions', () => {
@@ -223,6 +225,56 @@ describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
     expect(screen.getByText('账单已保存')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '关闭通知' }));
     expect(onDismiss).toHaveBeenCalledWith('t1');
+  });
+
+  test('CapsuleTabs stays stable across re-renders with inline options arrays', () => {
+    function InlineOptionsHarness() {
+      const [tab, setTab] = useState<'a' | 'b'>('a');
+      return (
+        <CapsuleTabs
+          value={tab}
+          onChange={setTab}
+          ariaLabel="内联切换"
+          options={[
+            { value: 'a', label: '支出' },
+            { value: 'b', label: '收入' },
+          ]}
+        />
+      );
+    }
+    render(<InlineOptionsHarness />);
+    fireEvent.click(screen.getByRole('tab', { name: '收入' }));
+    expect(screen.getByRole('tab', { name: '收入' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('PageHeader renders mobileAction into Portal host without re-render loops', () => {
+    function MobileHeaderHarness() {
+      const [title, setTitle] = useState('');
+      const [host, setHost] = useState<HTMLDivElement | null>(null);
+      const [count, setCount] = useState(0);
+      return (
+        <MobileHeaderSlotContext.Provider value={{ isMobile: true, setTitle, actionHost: host }}>
+          <div>
+            <h1>{title}</h1>
+            <div ref={setHost} data-testid="action-host" />
+            <PageHeader
+              title="账目流水"
+              mobileAction={
+                <button type="button" onClick={() => setCount((c) => c + 1)}>
+                  批量({count})
+                </button>
+              }
+            />
+          </div>
+        </MobileHeaderSlotContext.Provider>
+      );
+    }
+    render(<MobileHeaderHarness />);
+    expect(screen.getByRole('heading', { name: '账目流水' })).toBeInTheDocument();
+    const actionBtn = screen.getByRole('button', { name: '批量(0)' });
+    expect(screen.getByTestId('action-host')).toContainElement(actionBtn);
+    fireEvent.click(actionBtn);
+    expect(screen.getByRole('button', { name: '批量(1)' })).toBeInTheDocument();
   });
 });
 

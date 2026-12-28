@@ -1,6 +1,6 @@
 ---
 name: mygo-automation
-description: Drive a running MyGo app from the shell. Read the elements of its native UI as compact text with short refs, press, fill, click, type, send keys and wheel events, choose application menu items, evaluate scripts in windows showing a web page, wait for the UI to settle and read what changed, save screenshots.
+description: Drive a running MyGo app from the shell. Read the elements of its native UI as compact text with short refs, press, fill, click, type, send keys and wheel events, inspect and click application or tray menu items, evaluate scripts in windows showing a web page, wait for the UI to settle and read what changed, save screenshots.
 ---
 
 # mygo-automation
@@ -31,34 +31,42 @@ mygo-automation close
 
 ## The app
 
-The app must link the plugin and be started with `MYGO_AUTOMATION`, the
-path of the socket it listens on. A file of the app's, kept out of its
-release by a build tag:
+The app must import the plugin. Release builds of `mygo build` (and
+`go build -tags mygo_noinspector`) leave it out automatically, so the
+import needs no build tag.
 
 ```go
-//go:build e2e
-
-package main
-
 import _ "github.com/egoist/mygo/plugins/automation"
 ```
 
 ```sh
-go build -tags e2e -o /tmp/app . && MYGO_AUTOMATION=/tmp/app.sock /tmp/app &
+go build -o /tmp/app .
+/tmp/app &
+mygo-automation list
+mygo-automation open --pid 1234 # use the PID from list
 ```
 
-Any way of starting it works if the variable reaches it; `mygo dev`
-passes its environment to the app. Builds without the inspector
-(`-tags mygo_noinspector`, release builds of `mygo build` without
-`-debug`) leave the plugin out: they say so on standard error and never
-listen. The socket is the user's alone. Pick a path in a directory only
-the user can write to; nothing else is needed to connect, and there is
-no discovery: the path is the one you gave `MYGO_AUTOMATION`.
+A desktop app started by hand works too. It listens on a private socket
+once ready. Builds without the inspector (`-tags mygo_noinspector`,
+release builds of `mygo build` without `-debug` or `MYGO_INSPECTOR=1`)
+never listen.
+
+For an isolated test, start the app with `MYGO_AUTOMATION=/tmp/app.sock`
+and use `open --socket /tmp/app.sock`. Use a directory only you can write
+to. Explicit sockets stay out of discovery. Phones need an explicit
+address too.
 
 ## Sessions
 
-- `open [--socket <path>]` attaches a session to the app and lists its
-  windows. Without `--socket` it takes `$MYGO_AUTOMATION`. Opening again
+- `list [--json]` shows running desktop instances by PID, app name,
+  working directory, executable and start time. Check the directory when
+  several worktrees run the same app.
+- `open --pid <pid>` attaches a session to a listed instance and lists its
+  windows. `open --socket <path>` connects directly. With neither option,
+  `open` takes `$MYGO_AUTOMATION`. An app that
+  listens on a port (`MYGO_AUTOMATION=tcp::9000`, a phone on a cable)
+  takes `--socket tcp:<host>:<port>`, as `tcp:[fd00::1]:9000`, or
+  `tcp:localhost:9000` through `adb forward`. Opening again
   keeps the session's name but forgets what it saw: every ref given
   before goes stale.
 - `close` ends the session and forgets its refs. **The app keeps
@@ -72,6 +80,14 @@ no discovery: the path is the one you gave `MYGO_AUTOMATION`.
   of its own; run one command at a time in a session.
 
 ## Reading the UI
+
+`trays` lists active tray icons. `tray-menu` prints the selected tray's
+menu tree. `tray <label>...` invokes the tray icon when no labels are given,
+or a menu item by its labels when labels are given. Nested items use the same
+path convention as `menu`, for example `tray --id player Playback Next`.
+Select a tray with `--tray`, `--index`, `--id`, `--title` or `--tooltip` when
+more than one is active. Disabled items and separators return errors without
+invoking callbacks.
 
 `snapshot` prints the elements of a window of native UI, one per line, a
 child indented under the element shown above it, in tree order:
@@ -88,8 +104,10 @@ announced "Saved"
 A line is the element's ref, `[role]`, its label in quotes, then what
 it has of `value=`, `placeholder=` (when it has no label), `key=` (the
 app's own name for it), its states, `current=` (what it is the current
-one of, as the last crumb of a breadcrumb trail is the `page`) and
-`focused`. Empty fields are left
+one of, as the last crumb of a breadcrumb trail is the `page`),
+`autocomplete=` (what a field's suggestions complete as you type: `list`
+for a popup of them, `inline` for the text completed in place, or
+`both`), `haspopup=`, `roledescription=` and `focused`. Empty fields are left
 out, and so is `focusable`, which every control is. `webview` marks a web
 view inside native UI: its page has no elements here. `announced` lines
 are what the app announced to screen readers. Labels and values longer
@@ -103,7 +121,10 @@ on macOS, `"Ctrl+K"` elsewhere, several separated by spaces.
   on. Elements left out still get refs, and diffs show them.
 - `--full` adds placeholders, descriptions, ranges (`range=0..1
   step=0.1`), text selections (`selection=3,3`, in characters), levels,
-  positions in sets (`item=2/5`), actions, `bounds=x,y,wxh` and the full
+  positions in sets (`item=2/5`), the size of a table or a grid and
+  the place of a row or a cell in it as the app gave them
+  (`rowcount=10001 colcount=5`, `rowindex=4122 colindex=2`), the rows
+  and columns a cell covers (`colspan=2`), actions, `bounds=x,y,wxh` and the full
   element ID (`id=…`), and writes long text whole.
 - `--json` prints the plugin's answer as it is (IDs, keys, bounds, all
   fields) on one line. It still takes the window's elements for later
@@ -113,16 +134,21 @@ on macOS, `"Ctrl+K"` elsewhere, several separated by spaces.
 Roles are `group`, `text`, `heading`, `button`, `link`, `checkBox`,
 `radio`, `switch`, `slider`, `progress`, `meter`, `stepper`,
 `textField`, `comboBox`, `popUpButton`, `menuButton`, `toggleButton`,
-`image`, `list`, `listItem`, `table`, `row`, `cell`, `columnHeader`,
+`image`, `list`, `listItem`, `table`, `grid`, `treeGrid`, `row`, `cell`, `columnHeader`,
 `tree`, `treeItem`, `tabList`, `tab`, `scroll`, `dialog`, `alertDialog`,
 `popup`, `tooltip`, `splitter`, `status`, `toolbar`, `radioGroup`,
 `disclosure`, `colorWell`, `menu`, `menuBar`, `menuItem`,
-`menuItemCheckBox`, `menuItemRadio` and `navigation`. States are `disabled`, `checked`,
+`menuItemCheckBox`, `menuItemRadio`, `region`, `log`, `timer`, `alert`,
+`separator`, `rowHeader`, `search`, `article`, `navigation`, `deletion`,
+`insertion`, `tabPanel`, `main`, `banner`, `contentInfo`, `complementary`
+and `form`. States are `disabled`, `checked`,
 `mixed`, `selected`, `expanded`, `expandable`, `multiline`, `password`,
 `readOnly`, `selectable`, `multiselectable`, `offscreen`, `segment`,
-`search`, `invalid`, `sortAscending`, `sortDescending`, `vertical` and
-`busy`. `current=` is `true`, `page`, `step`, `location`, `date` or
-`time`.
+`search`, `invalid`, `sortAscending`, `sortDescending`, `sortOther`,
+`vertical`, `horizontal` and `busy`. `current=` is `true`, `page`, `step`, `location`,
+`date` or `time`; `haspopup=` the kind of popup the element opens
+(`menu`, `listbox`, `tree`, `grid` or `dialog`), and `roledescription=`
+what the app calls its role.
 Only what assistive technology reads is there: rows and columns that
 only lay out others have no line.
 
@@ -133,13 +159,14 @@ Commands that act on an element take one of:
 | Selector | Names |
 | --- | --- |
 | `@e7` (or `e7`) | the element a snapshot or diff gave that ref, in its window |
-| `key=<key>` | the one element of the window whose key the app set (`Element.Key`, `Context.Key`) |
+| `key=<key>` | the one element of the window whose key the app set (`Element.Key`), or the first element of the row of a `For` or a list with that key |
 | `id=<digits>` | the element with that ID, as `--full` and `--json` show |
 
 Write keys as lines show them: `key=add`, `key=7` (a number), `key=true`
 (a boolean), `key='"7"'` or `key='"two words"'` (strings that need JSON's
 quotes, quoted again for the shell). A key two elements share is refused:
 use a ref. Prefer keys when the app gives them; they last across runs.
+Rows keyed by pointers show no key: use a ref.
 
 ## Refs
 
@@ -255,8 +282,8 @@ wrong. Errors from the app start with its code:
 
 | Error | Means | Do |
 | --- | --- | --- |
-| `no session "<name>"` | no `open` for this session | `open --socket <path>` |
-| `cannot reach the app at <path>` | nothing listens: the app quit, never set `MYGO_AUTOMATION`, or lacks the plugin | start the app, then `open` |
+| `no session "<name>"` | no `open` for this session | `open --pid <pid>` or `open --socket <path>` |
+| `cannot reach the app at <path>` | the app quit, the path is wrong, or the plugin is missing | run `list` and `open --pid <pid>` or check the explicit path |
 | `stale ref @eN` | the ref's element or window is gone | `snapshot`, use a ref it gives |
 | `no_window` | no window has that ID, or the app has none | `windows` |
 | `no_element` | the window shows no such element or key | `snapshot` |
@@ -267,8 +294,9 @@ wrong. Errors from the app start with its code:
 
 ## Limits
 
-- Context menus, and the menus of the Dock and of tray icons, can't be
-  chosen: don't open a context menu with `click --button right`.
+- Context menus and Dock menus can't be chosen through this socket. Tray
+  icons and their menus are supported with `trays`, `tray-menu` and `tray`.
+  Don't open an unsupported context menu with `click --button right`.
 - Settling waits for frames asked for, not for timers the app set
   (`Context.After`) or work it does in the background: use `wait <sel>`
   or `wait --text` for those.

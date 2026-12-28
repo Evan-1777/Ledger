@@ -1,34 +1,33 @@
-# 05 非 React 平台参考指南
+# 05 原生与非 React 接入（Flutter / SwiftUI / React Native / 桌面原生）
 
-本规范面向 Flutter、React Native（Expo）、原生手机和桌面端（Qt / SwiftUI / AppKit / WinUI 等）项目。非 React 项目不强制绑定 Radix Themes 或 `lucide-react`，而是复用同一套语义 Token、布局秩序与交互准则。
+从 `tokens/tokens.json` 读取平台无关参数。使用目标平台原生的导航、按钮、列表、弹层与焦点系统，保持信息结构、视觉层级、边界轻盈度与交互恢复路径一致。
 
-## 1. 消费机器可读 Token
+## 1. 读取与换算【必须】
 
-从导出包的 `tokens/tokens.json` 读取结构化 JSON（包含 `base` 与所选主题的 `modes.light` / `modes.dark`）：
+| JSON 路径 | 使用方式 | 常见错误 |
+|---|---|---|
+| `themes` 选定 ID 的 `modes.light` / `modes.dark` | 在集中主题层将 OKLCH 转换为目标色域并保留透明度；显式外观优先于系统 | 在各页面散写近似 RGB，或暗色直接反相 |
+| `base.typography.*` | 联合读取 `family`、`weight`、`size`、`lineHeight` 并映射为平台字体与逻辑单位 | 只取字号，忽略行高与系统字号缩放 |
+| `base.layout` | 栏宽、行高与工具尺寸作为标准字号起点；`measure` 以当前正文字号计算 | 把 `38em` 当成 `38px`，或把容器宽度写成设备宽度 |
+| `base.motion`、`base.radius` | 映射到原生曲线、时长与连续圆角（SwiftUI `.continuous` / Compose `RoundedCornerShape`） | 直接将 CSS 字符串塞入原生 API |
+| 主题 `identity` 与 `status` | 身份色稳定映射人物或项目，状态色必须配形状与文字 | 用身份色表达警告/错误，排序后颜色漂移 |
 
-- **色彩空间**：主题色值以 OKLCH 字符串存储。目标框架不原生支持 OKLCH 时，在构建或主题映射层一次性转换为 sRGB / Hex / `Color.fromARGB`，严禁在业务组件内零散手写色值。
-- **表面层级**：保留 `surface.canvas` / `surface.panel` / `surface.elevated` / `surface.subtle` 四类角色，按当前模式读取实际明度，用于低边框分层；深色模式 `shadow.float` 为 `none`，改由明度抬升体现层次。
-- **基础标尺**：直接映射 `space`（4px 步进）、`radius`（`8/12/9999px` 统一柔和圆角）、`breakpoint`（MD3 5 档断点）、`touch.minTarget`（`44`）、`motion.duration`（`150/200ms`）与 `font.sans` / `font.mono`。
-- **覆写边界**：跨项目同样仅允许替换字体（`Google Sans Flex` + `HarmonyOS Sans SC` 回退或品牌字体）与可选强调色（`accent.*`），保持表面梯队与圆角一致。
+例如 `row`（13 字号 / 20 行高）：在 Flutter 中设为 `TextStyle(fontSize: 13, height: 20 / 13)`，在 React Native 中分别传 `fontSize: 13` 与 `lineHeight: 20`。系统字体放大导致行框超 `36` 时，随内容撑开行高，禁止裁字。
 
-## 2. 平台映射建议
+**字号缩放安全钳位【推荐】**（参考 `KettuAI/android` `KettuTheme.kt`）：若应用提供额外文字大小档位，应与系统 `fontScale` **相乘**而非覆盖，并限制有效倍率在 `[0.75, max(systemScale, 2.35)]` 区间内，既保留无障碍大字能力，又防止局部控件溢屏。
 
-| 规范概念 | Flutter | React Native (Expo) | 原生桌面端 |
-|---|---|---|---|
-| 主题切换 | `ThemeData` Light/Dark + `ThemeExtension` | `ThemeContext` / StyleSheet Token 表 | 系统外观监听 + 语义色资源 |
-| 独立工作区 | 外距与圆角 Material，内容沿轮廓裁切 | 外层留距，内层 `borderRadius` | 系统窗口内的独立内容面保留圆角，拖动边界可辨 |
-| 导航与悬浮材质 | 限定裁切范围的 `BackdropFilter` | 按需 `BlurView` | 系统原生材质 |
-| 精密调节的整体胶囊滑块 | `CustomPainter` 绘制轨道与填充 | 手势驱动圆角槽与内填充条 | 自绘槽内填充 |
-| 滑动分段切换器 | `AnimatedAlign` / 圆角矩形选中块 | `Animated.View` 位移滑块 + `Pressable` | 原生分段控件 |
-| 图标体系 | `lucide_icons` 或同风格线性图标 | `lucide-react-native` | 线性 SVG / SF Symbols |
+## 2. 桌面与移动端核心工艺映射
 
-## 3. 平台接入
+- **通用视觉底线（v2.0.0）【必须】**：中文密集列表与未读项保持 `400/500` 字重；非激活导航退让至 `secondary`；必要容器轮廓只保留单一 `0.5px` / `0.5pt` 半透明细边（禁外环、描边、高光与阴影叠加）；**严禁使用汉字/字母冒充头像或图标**；**严禁在可见 UI 文案上印刷快捷键字符**。
+- **高密度桌面布局【推荐】**：按实际窗口与子面板宽度分栏；同屏 `≤ 1` 个实心主按钮、`≥ 80%` 幽灵图标；裸图标 `14–16`，操作占位 `24–28`；有界指标（上下文/进度）使用紧凑圆环；双向滑块保留永久中央零点刻线。
+- **AppFlowy + Kettu 移动端映射【推荐】**：
+  - **顶栏与分诊卡片**：顶栏高 `52–58`（`16–20` 边距），右侧最多 `1` 个按钮或 `1` 组双图标胶囊；列表按时间分组并采用圆角柔底卡片（内距 `14–16`、`38` 矢量头像），禁止行尾堆叠双按钮；操作收进底部抽屉。
+  - **单开手风琴与条件胶囊**：待决审批收敛为单张圆角卡（`20–22` 圆角、行间 `0.5` 左缩进细线对齐文字轴），一次只展开 1 项；非审批页存在阻塞项时，在悬浮底栏上方浮现 `RequestBar` 胶囊（`48–50` 高、≤ 3 叠放头像）。
+  - **同心圆角 `ComposerTray`**：外层毛玻璃容器（`R_out = R_in + 5`）内缩 `5` 包裹编辑卡（`R_in = 20–25`、`0.5` 细边）；底部作用域栏在软键盘高度 `> 0` 时平滑折叠隐藏（Flutter 读 `MediaQuery.viewInsetsOf(context).bottom`，SwiftUI 监听键盘焦点，RN 结合 `KeyboardAvoidingView`）。
+  - **内容贴合 `FittedSheet`**：优先使用自适应内容高度 detent（SwiftUI `.height(total)` / Compose `ModalBottomSheet` 贴合内容 / Flutter `showModalBottomSheet(isScrollControlled: true)` 配最大高度约束），避免半屏空洞；内部滚动不误触发下滑关闭。
+  - **统一 Diff 与自适应时间**：窄屏 Diff 用等宽双行号 + 弱饱和语义底色 + 行首 `2` 宽竖条 + 折叠未变区间；列表与详情时间遵循 `spec/03-states-and-copy.md` §5 自适应格式。
+- **触控、底栏与回退【必须】**：iOS 以 `44×44 pt`、Android 以 `48×48 dp` 为最小触控目标；隐藏粗系统滚动条并在悬浮底栏上方做 ≥ `44` 平滑渐隐遮罩；不支持毛玻璃材质时回退至 `glass.fallbackSurface`；系统返回先关顶层弹层，再恢复列表选择与滚动位置；横扫操作必须同时提供按钮或菜单入口。
 
-1. 按平台逻辑单位映射 `spec/01-foundations.md` 的字号、圆角和控件标尺。按 `spec/02-layout.md` §1 区分独立工作区、通栏正文与系统边缘。使用 `LayoutBuilder` / `onLayout` 等响应局部宽度变化，按 02 §5 处理分段组宽，保留 01 §7 的轨道、内外圆角、项高、内距与选中轮廓。
-2. 通过平台安全区与命中测试 API 落实热区要求，检查实际可点范围。图标按 `spec/00-principles.md` §4 取舍，用 `semanticLabel` / `accessibilityLabel` 等提供无障碍名称。
-3. 以平台原生语义表达 `spec/03-states-and-copy.md` 中的状态、焦点和错误关联。
-4. **字体分发**：英文 `Google Sans Flex` 与中文 `HarmonyOS Sans SC` 按需子集加载，不无条件塞入超大未裁切字库导致包体膨胀。
-5. **导航与返回**。按 `spec/02-layout.md` §6 用滚动偏移收紧标题，内容经过时显示材质，回顶还原。手机多目的地使用悬浮底栏，每项保留自己的导航栈和滚动位置。系统返回手势与可见返回动作都回到原项。按安全区和键盘遮挡调整内容与输入区，恢复后末项仍可见。
-6. **外观与偏好**。显式局部外观优先，撤销后恢复父级或系统外观。映射 `glass.surface`、`glass.border` 和平台模糊材质。减少透明度、性能不足或无模糊能力时改用 `glass.fallbackSurface` 并停用模糊。减少动效时直接更新标题状态。保留按下、选中和焦点反馈。
-7. **控件与窗口**。以 01 §8 的角色映射原生控件，保留平台文字缩放、最小热区和默认焦点外观。按 01 §7 区分精密调节和播放定位。使用平台滑块时保留手势、辅助技术调节和当前值反馈。按 03 §1 成对映射按钮前景与背景。桌面使用窗口激活事件和系统标题区，按 02 §1 恢复选中与焦点。
-8. **手机页面**。按 02 §7 对应到平台导航栈、原生选择菜单、底部面板和键盘避让。把取消、交互式关闭和系统返回交给同一份草稿状态处理。为依赖手势的操作提供读屏和可见入口，例如拖动改期也可通过时间输入完成。
+## 3. 验收【必须】
+
+用同一组业务对象对照 `references/README.md` 与 `spec/06-checklist.md` 检查；切换浅深外观、长中英文混排、放大文字与窄屏宽度；交付报告中明确记录系统返回、软键盘顶起、触觉、惯性与真机色域的未验证项。

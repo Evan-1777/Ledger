@@ -55,7 +55,7 @@ export const StatsPage: FC = () => {
     showToast,
   } = useLedger();
 
-  const { navigateToStreamWithFilter } = useAppShell();
+  const { navigateToStreamWithFilter, isMobile } = useAppShell();
   const { serverKey } = useSession();
   const queryClient = useQueryClient();
 
@@ -198,74 +198,112 @@ export const StatsPage: FC = () => {
     });
   };
 
+  const periodSwitcher = (
+    <CapsuleTabs<StatsRangePreset>
+      value={preset === 'custom' ? 'month' : preset}
+      onChange={(next) => {
+        const r = resolveStatsRange(next);
+        setPreset(next);
+        setStatsQuery({
+          ...statsQuery,
+          start: r.start,
+          end: r.end,
+        });
+      }}
+      ariaLabel="统计周期"
+      options={PRESET_OPTIONS.filter((p) => p.value !== 'custom')}
+      fullWidth={isMobile}
+    />
+  );
+
+  const perspectiveSwitcher = (
+    <CapsuleTabs
+      value={mode}
+      onChange={setMode}
+      ariaLabel="统计视角"
+      options={[
+        { value: 'expense', label: '支出' },
+        { value: 'income', label: '收入' },
+      ]}
+      fullWidth={isMobile}
+      pageLevel={isMobile}
+    />
+  );
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <PageHeader
         title="收支统计"
-        subtitle={`${statsRangeLabel(preset, activeRange)} · ${dimensionLabel}`}
+        subtitle={hasDimensionFilter || preset === 'custom' ? `${statsRangeLabel(preset, activeRange)} · ${dimensionLabel}` : undefined}
+        center={!isMobile ? periodSwitcher : undefined}
+        actions={
+          !isMobile ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={openFilter}>
+                <FilterIcon size={13} />
+                <span>筛选</span>
+                {hasDimensionFilter ? <Badge tone="accent">已筛</Badge> : null}
+              </Button>
+              {perspectiveSwitcher}
+            </>
+          ) : undefined
+        }
+        mobileAction={
+          <IconButton
+            label="口径与筛选"
+            active={hasDimensionFilter || preset === 'custom'}
+            size={36}
+            onClick={openFilter}
+          >
+            <FilterIcon size={17} />
+          </IconButton>
+        }
       />
 
-      {/* Unified 28px Workspace Control Bar: Period + Filter + Perspective (.ui-design v0.4.0 01 §8) */}
-      <div className="flex min-h-[40px] flex-wrap items-center justify-between gap-4">
-        <div className="no-scrollbar flex flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
-          <CapsuleTabs<StatsRangePreset>
-            value={preset === 'custom' ? 'month' : preset}
-            onChange={(next) => {
-              const r = resolveStatsRange(next);
-              setPreset(next);
-              setStatsQuery({
-                ...statsQuery,
-                start: r.start,
-                end: r.end,
-              });
+      {isMobile ? (
+        <div className="flex flex-col gap-2.5">
+          {perspectiveSwitcher}
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">{periodSwitcher}</div>
+            {preset === 'custom' ? (
+              <FilterChip
+                label="自定义"
+                active
+                onRemove={() => {
+                  const r = resolveStatsRange('month');
+                  setPreset('month');
+                  setStatsQuery({ ...statsQuery, start: r.start, end: r.end });
+                }}
+              />
+            ) : null}
+          </div>
+        </div>
+      ) : preset === 'custom' ? (
+        <div className="flex items-center gap-1.5">
+          <FilterChip
+            label={`自定义：${statsRangeLabel(preset, activeRange)}`}
+            active
+            onRemove={() => {
+              const r = resolveStatsRange('month');
+              setPreset('month');
+              setStatsQuery({ ...statsQuery, start: r.start, end: r.end });
             }}
-            ariaLabel="统计周期"
-            options={PRESET_OPTIONS.filter((p) => p.value !== 'custom')}
-          />
-          {preset === 'custom' ? (
-            <FilterChip
-              label="自定义区间"
-              active
-              onRemove={() => {
-                const r = resolveStatsRange('month');
-                setPreset('month');
-                setStatsQuery({ ...statsQuery, start: r.start, end: r.end });
-              }}
-            />
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={openFilter}>
-            <FilterIcon size={14} />
-            <span>口径与筛选</span>
-            {hasDimensionFilter ? <Badge tone="accent">已筛</Badge> : null}
-          </Button>
-          <CapsuleTabs
-            value={mode}
-            onChange={setMode}
-            ariaLabel="统计视角"
-            options={[
-              { value: 'expense', label: '支出' },
-              { value: 'income', label: '收入' },
-            ]}
           />
         </div>
-      </div>
+      ) : null}
 
       {rangeError && !rangeLoaded ? (
         <ErrorState message={rangeError} onRetry={() => void refreshRangeStats()} />
       ) : !rangeLoaded && rangeLoading ? (
         <div className="flex flex-col gap-4">
-          <Skeleton className="h-40 w-full rounded-[var(--ui-radius-card)]" />
+          <Skeleton className="h-36 w-full rounded-[var(--ui-radius-card)]" />
           <div className="grid grid-cols-1 gap-4 min-[840px]:grid-cols-2">
-            <Skeleton className="h-72 w-full rounded-[var(--ui-radius-card)]" />
-            <Skeleton className="h-72 w-full rounded-[var(--ui-radius-card)]" />
+            <Skeleton className="h-64 w-full rounded-[var(--ui-radius-card)]" />
+            <Skeleton className="h-64 w-full rounded-[var(--ui-radius-card)]" />
           </div>
         </div>
       ) : rangeStats ? (
         <>
-          {/* Hero Summary */}
           <HeroBand
             eyebrow={`${statsRangeLabel(preset, activeRange)}结余`}
             primary={
@@ -276,7 +314,9 @@ export const StatsPage: FC = () => {
                   <span className="hero-amount-sign">−</span>
                 ) : null}
                 <span className="hero-amount-currency">¥</span>
-                <span>{formatMoney(Math.abs(rangeStats.balance), { sign: 'none', withCurrency: false })}</span>
+                <span>
+                  {formatMoney(Math.abs(rangeStats.balance), { sign: 'none', withCurrency: false })}
+                </span>
               </>
             }
             primaryNote={
@@ -287,9 +327,9 @@ export const StatsPage: FC = () => {
               ) : rangeStats.income > 0 ? (
                 <span>
                   储蓄率{' '}
-                  <strong className="num font-semibold text-[var(--ui-text-primary)]">
+                  <span className="num font-medium text-[var(--ui-text-primary)]">
                     {formatPercent((rangeStats.balance / rangeStats.income) * 100)}
-                  </strong>
+                  </span>
                 </span>
               ) : null
             }
@@ -307,10 +347,7 @@ export const StatsPage: FC = () => {
               },
               {
                 label: '较上期',
-                value:
-                  mom === null
-                    ? '—'
-                    : `${mom >= 0 ? '+' : ''}${formatPercent(mom)}`,
+                value: mom === null ? '—' : `${mom >= 0 ? '+' : ''}${formatPercent(mom)}`,
                 sub:
                   previousTotal > 0
                     ? `上期 ¥${formatMoney(previousTotal, { sign: 'none', withCurrency: false })}`
@@ -320,8 +357,7 @@ export const StatsPage: FC = () => {
             ]}
           />
 
-          {/* 6:6 Equal-Height Charts Grid (Recharts) */}
-          <div className="grid grid-cols-1 gap-5 min-[840px]:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 min-[840px]:grid-cols-2">
             <GroupedCard title={mode === 'income' ? '收入构成' : '支出构成'} padded>
               <DonutChart
                 data={categoryDist}
@@ -336,31 +372,28 @@ export const StatsPage: FC = () => {
             </GroupedCard>
           </div>
 
-          {/* Monthly Budget Tracking (Expense perspective) */}
           {mode === 'expense' ? (
             <GroupedCard
               title="本月预算执行"
               trailing={
-                <Button variant="secondary" size="sm" onClick={() => openBudgetDialog()}>
-                  <PlusIcon size={14} />
+                <Button variant="ghost" size="xs" onClick={() => openBudgetDialog()}>
+                  <PlusIcon size={13} />
                   {budgets.length > 0 ? '管理预算' : '设置预算'}
                 </Button>
               }
               padded
             >
               {budgetsQuery.isError ? (
-                <div className="flex items-center justify-between gap-3 py-2 text-[13px] text-[var(--ui-status-danger-fg)]">
+                <div className="flex items-center justify-between gap-3 py-1 text-[13px] text-[var(--ui-status-danger-fg)]">
                   <span>预算加载失败</span>
-                  <Button variant="secondary" size="sm" onClick={() => void budgetsQuery.refetch()}>
+                  <Button variant="secondary" size="xs" onClick={() => void budgetsQuery.refetch()}>
                     重试
                   </Button>
                 </div>
               ) : budgets.length === 0 ? (
-                <p className="py-2 text-[13px] text-[var(--ui-text-muted)]">
-                  暂未设置月度预算
-                </p>
+                <p className="py-1 text-[13px] text-[var(--ui-text-muted)]">暂未设置月度预算</p>
               ) : (
-                <div className="grid grid-cols-1 gap-x-6 gap-y-4 min-[600px]:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-3.5 min-[600px]:grid-cols-2">
                   {budgets.map((item) => {
                     const barColor =
                       item.status === 'exceeded'
@@ -376,7 +409,12 @@ export const StatsPage: FC = () => {
                         className="flex flex-col gap-1.5 rounded-[var(--ui-radius-ctrl)] p-2 -m-2 text-left transition-colors hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2 text-[13px]">
-                          <div className="flex min-w-0 items-center gap-1.5">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: barColor }}
+                            />
                             <span className="truncate font-medium text-[var(--ui-text-primary)]">
                               {item.category_name}
                             </span>
@@ -386,19 +424,19 @@ export const StatsPage: FC = () => {
                               <Badge tone="warning">临近上限</Badge>
                             ) : null}
                           </div>
-                          <span className="num shrink-0 font-semibold text-[var(--ui-text-primary)]">
+                          <span className="num shrink-0 font-medium text-[var(--ui-text-primary)]">
                             {formatPercent(item.usage_rate)}
                           </span>
                         </div>
                         <ProgressRail
                           ratio={Math.min(100, item.usage_rate)}
                           color={barColor}
-                          height={6}
+                          height={4}
                           ariaLabel={`${item.category_name}预算进度`}
                         />
-                        <div className="flex items-center justify-between text-[12px] text-[var(--ui-text-muted)]">
+                        <div className="flex items-center justify-between text-[11.5px] text-[var(--ui-text-muted)]">
                           <span className="num">
-                            已用 ¥{formatMoney(item.spent, { sign: 'none', withCurrency: false })} / ¥
+                            ¥{formatMoney(item.spent, { sign: 'none', withCurrency: false })} / ¥
                             {formatMoney(item.amount, { sign: 'none', withCurrency: false })}
                           </span>
                           <span
@@ -411,7 +449,7 @@ export const StatsPage: FC = () => {
                           >
                             {item.remaining < 0
                               ? `超支 ¥${formatMoney(Math.abs(item.remaining), { sign: 'none', withCurrency: false })}`
-                              : `剩余 ¥${formatMoney(item.remaining, { sign: 'none', withCurrency: false })}`}
+                              : `余 ¥${formatMoney(item.remaining, { sign: 'none', withCurrency: false })}`}
                           </span>
                         </div>
                       </button>
@@ -422,17 +460,13 @@ export const StatsPage: FC = () => {
             </GroupedCard>
           ) : null}
 
-          {/* Payment Channel Distribution */}
-          <GroupedCard
-            title={mode === 'income' ? '收入账户分布' : '支付渠道分布'}
-            padded
-          >
+          <GroupedCard title={mode === 'income' ? '收入账户分布' : '支付渠道分布'} padded>
             {paymentDist.length === 0 ? (
-              <p className="py-6 text-center text-[13px] text-[var(--ui-text-muted)]">
+              <p className="py-5 text-center text-[13px] text-[var(--ui-text-muted)]">
                 当前区间暂无渠道记录
               </p>
             ) : (
-              <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3.5 min-[600px]:grid-cols-2">
                 {paymentDist.map((pm) => (
                   <div key={pm.id} className="flex flex-col gap-1.5">
                     <div className="flex items-baseline justify-between gap-2 text-[13px]">
@@ -440,10 +474,10 @@ export const StatsPage: FC = () => {
                         {pm.name}
                       </span>
                       <div className="flex shrink-0 items-baseline gap-2">
-                        <span className="num font-semibold text-[var(--ui-text-primary)]">
+                        <span className="num font-medium text-[var(--ui-text-primary)]">
                           ¥{formatMoney(pm.amount, { sign: 'none', withCurrency: false })}
                         </span>
-                        <span className="num w-[42px] text-right text-[12px] text-[var(--ui-text-muted)]">
+                        <span className="num w-[40px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
                           {formatPercent(pm.percentage)}
                         </span>
                       </div>
@@ -451,7 +485,7 @@ export const StatsPage: FC = () => {
                     <ProgressRail
                       ratio={pm.percentage}
                       color={mode === 'income' ? 'var(--fin-income)' : 'var(--ui-accent-solid)'}
-                      height={5}
+                      height={4}
                     />
                   </div>
                 ))}
@@ -461,7 +495,7 @@ export const StatsPage: FC = () => {
         </>
       ) : null}
 
-      {/* Range & Dimension Draft Filter Drawer */}
+      {/* Range & Dimension Filter Drawer */}
       <SheetDialog
         open={filterOpen}
         onClose={() => setFilterOpen(false)}
@@ -471,6 +505,7 @@ export const StatsPage: FC = () => {
           <div className="flex w-full items-center justify-between gap-2">
             <Button
               variant="ghost"
+              size="sm"
               disabled={draftPreset === 'month' && !draftCatId && !draftTagId}
               onClick={() => {
                 const m = resolveStatsRange('month');
@@ -484,10 +519,10 @@ export const StatsPage: FC = () => {
               重置
             </Button>
             <div className="flex items-center gap-2">
-              <Button variant="secondary" onClick={() => setFilterOpen(false)}>
+              <Button variant="ghost" size="sm" onClick={() => setFilterOpen(false)}>
                 取消
               </Button>
-              <Button variant="primary" onClick={applyFilter}>
+              <Button variant="primary" size="sm" onClick={applyFilter}>
                 应用
               </Button>
             </div>
@@ -496,7 +531,7 @@ export const StatsPage: FC = () => {
       >
         <div className="flex flex-col gap-5">
           <div>
-            <div className="mb-2 text-[12px] font-semibold text-[var(--ui-text-muted)]">时间范围</div>
+            <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">时间范围</div>
             <div className="flex flex-wrap gap-1.5">
               {PRESET_OPTIONS.map((opt) => (
                 <FilterChip
@@ -525,7 +560,7 @@ export const StatsPage: FC = () => {
                     type="date"
                     value={draftStart}
                     onChange={(e) => setDraftStart(e.target.value)}
-                    className="warm-input num"
+                    className="mono-input num"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
@@ -537,7 +572,7 @@ export const StatsPage: FC = () => {
                     type="date"
                     value={draftEnd}
                     onChange={(e) => setDraftEnd(e.target.value)}
-                    className="warm-input num"
+                    className="mono-input num"
                   />
                 </div>
               </div>
@@ -545,7 +580,7 @@ export const StatsPage: FC = () => {
           </div>
 
           <div>
-            <div className="mb-2 text-[12px] font-semibold text-[var(--ui-text-muted)]">按分类限定</div>
+            <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">按分类限定</div>
             <div className="flex flex-wrap gap-1.5">
               <FilterChip
                 label="全部维度"
@@ -571,8 +606,8 @@ export const StatsPage: FC = () => {
 
           {draftCategory && draftCategory.tags.length > 0 ? (
             <div>
-              <div className="mb-2 text-[12px] font-semibold text-[var(--ui-text-muted)]">
-                {draftCategory.name} · 细分标签
+              <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">
+                {draftCategory.name} · 标签
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <FilterChip
@@ -599,10 +634,10 @@ export const StatsPage: FC = () => {
         open={budgetOpen}
         onClose={() => setBudgetOpen(false)}
         title="月度预算设置"
-        maxWidthClass="min-[840px]:max-w-[440px]"
+        maxWidthClass="min-[840px]:max-w-[420px]"
         busy={budgetBusy}
         footer={
-          <Button variant="secondary" onClick={() => setBudgetOpen(false)} disabled={budgetBusy}>
+          <Button variant="ghost" size="sm" onClick={() => setBudgetOpen(false)} disabled={budgetBusy}>
             关闭
           </Button>
         }
@@ -647,27 +682,27 @@ export const StatsPage: FC = () => {
                   onChange={(e) => {
                     if (/^\d*\.?\d{0,2}$/.test(e.target.value)) setBudgetAmountInput(e.target.value);
                   }}
-                  className="warm-input num"
+                  className="mono-input num"
                 />
               </div>
-              <Button variant="primary" loading={budgetBusy} onClick={() => void handleSaveBudget()}>
+              <Button variant="primary" size="sm" loading={budgetBusy} onClick={() => void handleSaveBudget()}>
                 保存
               </Button>
             </div>
           </div>
 
           {budgets.length > 0 ? (
-            <div className="border-t border-[var(--ui-border-subtle)]/70 pt-3">
+            <div className="border-t border-[var(--ui-border-hairline)] pt-3">
               <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">已设预算</div>
-              <ul className="warm-list rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)]">
+              <ul className="mono-list rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)]">
                 {budgets.map((item) => (
                   <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2">
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13px] font-medium text-[var(--ui-text-primary)]">
                         {item.category_name}
                       </div>
-                      <div className="num text-[12px] text-[var(--ui-text-muted)]">
-                        限额 ¥{formatMoney(item.amount, { sign: 'none', withCurrency: false })}
+                      <div className="num text-[11.5px] text-[var(--ui-text-muted)]">
+                        ¥{formatMoney(item.amount, { sign: 'none', withCurrency: false })}
                       </div>
                     </div>
                     <IconButton

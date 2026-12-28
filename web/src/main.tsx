@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import '@radix-ui/themes/styles.css';
 import './styles/tokens.css';
+import './styles/primitives.css';
 import './index.css';
 import App from './App';
 

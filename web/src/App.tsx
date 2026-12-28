@@ -1,9 +1,9 @@
 import { Suspense, lazy } from 'react';
 import type { FC } from 'react';
-import { Theme } from '@radix-ui/themes';
+import { TooltipProvider } from './ui';
 import { OverlayStackProvider } from './components/OverlayStack';
 import { SessionProvider } from './state/SessionContext';
-import { PreferencesProvider, usePreferences } from './state/PreferencesContext';
+import { PreferencesProvider } from './state/PreferencesContext';
 import { LedgerProvider } from './state/LedgerContext';
 import { AuthGate } from './components/AuthGate';
 import { AppShell } from './components/AppShell';
@@ -26,9 +26,9 @@ const SettingsPage = lazy(() =>
 );
 
 const PageFallback: FC = () => (
-  <div className="flex flex-col gap-4">
-    <Skeleton className="h-8 w-36" />
-    <Skeleton className="h-36 w-full rounded-[var(--ui-radius-card)]" />
+  <div className="flex flex-col gap-4 p-5">
+    <Skeleton className="h-7 w-28" />
+    <Skeleton className="h-28 w-full rounded-[var(--ui-radius-card)]" />
     <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
   </div>
 );
@@ -64,40 +64,24 @@ function renderTabPage(tab: NavTab) {
   }
 }
 
-const ThemedRoot: FC = () => {
-  const { resolvedTheme } = usePreferences();
-
-  return (
-    <Theme
-      appearance={resolvedTheme}
-      grayColor="sand"
-      accentColor="bronze"
-      radius="medium"
-      scaling="100%"
-      panelBackground="solid"
-      data-theme="warm"
-    >
-      <TooltipReadyProvider>
-        <SessionProvider>
-          <AuthGate>
-            <LedgerProvider>
-              <AppShell
-                renderPage={renderTabPage}
-                renderRecordHost={() => <RecordSheet />}
-              />
-            </LedgerProvider>
-          </AuthGate>
-        </SessionProvider>
-      </TooltipReadyProvider>
-    </Theme>
-  );
-};
-
 export default function App() {
   return (
     <OverlayStackProvider>
       <PreferencesProvider>
-        <ThemedRoot />
+        <TooltipProvider delayDuration={350}>
+          <TooltipReadyProvider>
+            <SessionProvider>
+              <AuthGate>
+                <LedgerProvider>
+                  <AppShell
+                    renderPage={renderTabPage}
+                    renderRecordHost={() => <RecordSheet />}
+                  />
+                </LedgerProvider>
+              </AuthGate>
+            </SessionProvider>
+          </TooltipReadyProvider>
+        </TooltipProvider>
       </PreferencesProvider>
     </OverlayStackProvider>
   );

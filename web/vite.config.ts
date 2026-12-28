@@ -35,7 +35,7 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
           if (id.includes('recharts') || id.includes('d3-')) return 'vendor-recharts';
-          if (id.includes('@radix-ui')) return 'vendor-radix';
+          if (id.includes('radix-ui') || id.includes('@radix-ui')) return 'vendor-radix';
           if (id.includes('@tanstack/react-query')) return 'vendor-query';
           if (id.includes('/zod/')) return 'vendor-zod';
           if (id.includes('lucide-react')) return 'vendor-icons';
