@@ -1,50 +1,30 @@
 ---
-name: ui-design-warm
+name: ui-design-mono
 description: >-
-  用于新建界面、给现有产品增加功能、迁移旧规范、调整或审查页面（偏暖温润，v0.4.0）。
-  指导功能归属、渐进式披露、跨端布局、控件与文案一致性，提供 React Web 及原生平台接入规范。
+  指导任意复杂度桌面、Web 与移动端界面的信息架构、视觉工艺与交付评审（ChatGPT，v2.0.0）。
+  区分【必须】刚性底线、【推荐】通用模式与【参考】实机锚点，兼顾泛化性与强执行力。
 ---
 
-# UI 设计规范包（偏暖温润 / `warm` · v0.4.0）
+# UI 设计规范 · ChatGPT · v2.0.0
 
-**已有项目升级**。先在旧目录和自动发现路径之外单独解压新版，直接读取新版 `spec/07-migration.md`。先盘点旧接入、备份和本地差异，再替换受管文件。禁止直接解压覆盖。
+主题：`mono`。全部资产自包含。存量项目升级前先在外部解压新版并阅读 `spec/07-migration.md`。
 
-首次安装时，本规范包可解压至 `.agents/skills/ui-design-warm/` 作为 Agent Skill 自动加载，也可解压至项目 `.ui-spec/` 目录由项目规则文件显式引用。
+## 1. 先分辨三层规则强度（`spec/00-principles.md`）
 
-## 1. 开始设计
+- **【必须】刚性底线**：不可突破，覆盖主题色值与文字层次、深色递增层深、每元素单一边界信号、主题细边、三色分工、中文 `400/500` 字重、禁汉字图标与可见快捷键文案、触控查询隔离、键盘焦点与动效闸门。
+- **【推荐】通用模式**：按任务选择模式（连续核对 / 创作起草 / 精密调节 / 连续阅读 / 移动分诊 / 移动会话 / 移动审阅）与空间归属，偏离时说明任务理由。
+- **【参考】视觉锚点**：打开 `references/README.md` 查看桌面与三类移动端实机图，只学密度收纳、安静度、同心几何与呼吸感，**禁止照抄产品名、文案或页面骨架**。
 
-新建、局部修改和升级都先读 `spec/00-principles.md` §6。涉及界面外观或排布时，先读 `spec/01-foundations.md` §1–2、§8 的角色标尺与 `spec/02-layout.md` §1、§4–5 的工作区、热区与宽度规则。调整分段或滑块另读 01 §7。
+## 2. 核心执行清单
 
-- **新建**。确定任务与共用控件，按 03 §1 配对状态。手机导航和页面转换见 02 §6–7。
-- **局部修改**。核对现有任务、对象、频率、同类控件和入口。说明调整默认布局的实际限制、替代方式与验证结果。
-- **完整迁移**。从新版 `spec/07-migration.md` 盘点旧功能，按当前生效规则逐项核对页面和状态。移动端重组任务，未经确认不能裁剪功能。
+1. **安静度与主次分层**：每屏 **≤ 1 `solid`**、**≤ 2–3 `subtle`**，其余 **≥ 80% 为无框 `ghost`/裸图标**。次要工具收纳进统一 `+` 菜单或 Popover；上下文/进度等有界指标优先用**紧凑圆环**而非大段读数文字。
+2. **禁用汉字 icon 与可见快捷键文案【必须】**：头像统一用矢量人像图标或真实照片（禁用单汉字/字母圆标）；按钮、Tooltip、导航、条带与提示语**严禁写出 `⌘K`、`⌘N`、`⌘↵`、`J/K` 等快捷键字符**。
+3. **反厚重与同心几何**（`spec/01-foundations.md`）：每个元素最多一种边界信号。次按钮、输入框、建议胶囊使用 `1px` 主题细边，选中行和直方图只用底色；顶栏下方默认无线；分栏与分组内缩分隔线使用 **`0.5px`**；嵌套托盘与弹层遵循 `R_out = R_in + inset`。
+4. **平实色彩与三色分工**：`accent` 仅标当前选择与唯一主操作，`status` 配形状/文字，`identity` 稳定映射人员/标签/项目。
+5. **字重与微排版**：直接使用 `--ui-type-*`（原生读 `base.typography`）。中文密集列表与未读项保持 `400/500`，数字加 `tabular-nums`，正文加 `text-wrap: pretty`，仅编号/代码/Diff 用等宽。
+6. **跨端信息架构**（`spec/02-layout.md`）：桌面集合工具归列表栏、通高详情栏自带独立 `44px` 头；移动端采用 **AppFlowy + Kettu 三类范式**（分诊柔底卡片 / 会话去厚重气泡与同心 `ComposerTray` / 审阅单开手风琴与双行号 Diff + 条件 `RequestBar`），隐藏粗滚动条、底栏加 ≥ `44px` 渐隐遮罩并挂 `.ui-mobile-scroll-clearance`。
+7. **交互、动效与接入**（`spec/03-states-and-copy.md`、`04`、`05`）：高频切换零动画；浮层 `150–280ms` 使用 `--ui-motion-easing-out` 从触发源入场，禁 `ease-in`/`scale(0)`/`transition: all`。`Popover`/`Menu` 的 `trigger`（`asChild`）内严禁嵌套 `Tooltip`。React 按 `tokens/tokens.css` → `primitives/primitives.css` → 应用样式顺序导入，覆写仅限 `manifest.json` 白名单。
 
-按钮和菜单只用能说清动作的最短常用词。禁止生造词、生僻词和整句说明。歧义或风险动作保留对象，按平台规范提供可访问名称。
+## 3. 交付硬门槛（`spec/06-checklist.md`）
 
-按任务补读下表，所有色彩、圆角和间距取自包内语义 Token。
-
-| 涉及内容 | 读取 |
-|---|---|
-| 桌面窗口与密度、侧栏、手机悬浮底栏与动态顶栏、搜索、多选、编辑及底部面板 | `spec/02-layout.md` |
-| 共用控件尺寸与排版、图标、材质与降级、动效、精密滑块和分段切换 | `spec/01-foundations.md` |
-| 按钮前景与背景配对、状态反馈、短标签、校验与确认 | `spec/03-states-and-copy.md` |
-
-## 2. 平台接入
-
-- Flutter、React Native 与原生桌面端按 `spec/05-non-react-guide.md` 映射 `tokens/tokens.json`，不绑定 Web 组件库。
-- React Web（含 Capacitor、WebView 桌面端）使用 `lucide-react`（备选 `@phosphor-icons/react`，单项目只选一套）。无第三方 UI 库的轻量原型或沙箱可直接用 `tokens/tokens.css`。
-
-正式 React Web 交付按 `spec/04-react-radix.md` 接入 `@radix-ui/themes`，遵循以下导入顺序。
-
-```tsx
-import '@radix-ui/themes/styles.css';
-import './path/to/tokens/tokens.css';
-import './styles/app.css';
-```
-
-- 从 `tokens/radix-theme.json` 读取基线 `<Theme>` props（`warm`: gray=`sand` accent=`bronze`），并在根节点同步 `data-theme`、`data-appearance` 与 `.dark`。
-- **单一 CSS 覆写入口**：仅允许通过 `--ui-override-font-*` 与 `--ui-override-accent*` 调整字体和可选强调色；不要并行修改 Radix `accentColor` prop。
-
-## 3. 交付
-
-按 `spec/06-checklist.md` 实测适用场景。核对包版本、覆写白名单和文件摘要时查 `manifest.json`。
+按 100 分评审量表逐维打分，**≥ 88 分且无 P0 缺陷**方可交付；隔离全部演示控制台，核验浅深主题、多宽度零横溢、全部三类移动场景与三态并存可辨，并明确列出未覆盖的真机项。

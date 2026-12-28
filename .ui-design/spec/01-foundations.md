@@ -1,139 +1,99 @@
-# 01 视觉基础、低边框材质与控件标尺
+# 01 色彩、反厚重边界、字体与视觉编码
 
-在 `tokens/tokens.json` 中查基础标尺 `base` 和主题 `themes.<id>.modes.<appearance>`。`tokens/tokens.css` 中的语义变量按组内路径生成。各段从 `camelCase` 转为 `kebab-case`，用 `-` 连接并加 `--ui-` 前缀（如 `surface.interactiveHover` → `--ui-surface-interactive-hover`）。
+本规范提取自 Kettu（桌面端 `tokens.css` / `theme.css` / `scrollbars.css` 及移动端 `KettuAI/ios`、`KettuAI/android` 源码）、AppFlowy 移动端、Linear 2026 改版、Vercel Geist、Raycast、Claude 与 Radix Colors。所有颜色、尺寸、圆角与阴影统一读取 `tokens/tokens.css` 或 `tokens/tokens.json`【必须】。
 
-## 1. 排版与字体分发
+## 1. 字体组合与克制字重
 
-- **默认字体栈**（取自 `tokens/tokens.json` 的 `base.font`，主题不设 `font` 键）：
-  - 正文 `--ui-font-sans` 与标题 `--ui-font-display` 统一以 `"Google Sans Flex", "HarmonyOS Sans SC"` 为默认首选，附系统无衬线回退。
-  - 代码与等宽读数使用 `--ui-font-mono`（`"JetBrains Mono"` + 等宽回退）。
-- **字号、行高与字重阶梯**：
-  - 字号：`--ui-font-size-xs`（`12px`）、`--ui-font-size-sm`（`13px`）、`--ui-font-size-md`（`14px`）、`--ui-font-size-lg`（`16px`）、`--ui-font-size-xl`（`20px`）、`--ui-font-size-2xl`（`28px`）。
-  - 行高：`--ui-font-line-height-tight`（`1.2`）、`--ui-font-line-height-snug`（`1.35`）、`--ui-font-line-height-normal`（`1.5`）、`--ui-font-line-height-relaxed`（`1.65`）。
-  - 字重：`--ui-font-weight-regular`（`400`）、`--ui-font-weight-medium`（`500`）、`--ui-font-weight-semibold`（`600`）、`--ui-font-weight-bold`（`700`）。
-桌面共用文字按下表选取，数值依次为逻辑字号、字重、行高倍数，映射到上方标尺。同角色跨窗口复用。展示标题、代码、手机大标题与系统文字缩放按各自用途处理。
+密集桌面工具与中文界面中，过粗的 `600`/`700` 会让大量文字挤成黑块。全站优先用 **`400 / 500` 两档字重** 配合字号、明度与留白区分层级【必须】：
 
-| 文字角色 | 字号 | 字重 | 行高 |
-|---|---:|---:|---:|
-| 页面标题 | 20 | 600 | 1.35 |
-| 窗口、分组标题 | 16 | 600 | 1.35 |
-| 导航、列表正文、菜单、单行输入 | 14 | 400 | 1.5 |
-| 常规按钮 | 14 | 500 | 1.35 |
-| 分段标签、工具行按钮 | 13 | 500 | 1.35 |
-| 工具行搜索 | 13 | 400 | 1.5 |
-| 辅助信息 | 13 | 400 | 1.5 |
-| 紧凑计数 | 12 | 500 | 1.35 |
-
-- **等宽数字**。计数、读数、表格数值列、时间码与价格必须声明 `font-variant-numeric: tabular-nums`。
-- **字体覆写钩子**：仅允许通过以下 CSS 变量覆写默认字体：
-  - `--ui-override-font-sans`
-  - `--ui-override-font-display`
-  - `--ui-override-font-mono`
-- **工程加载策略（严禁内嵌整包二进制）**：
-  - 导出规范包不含字体二进制文件，避免数 MB 中文字体膨胀规范包。
-  - 下游项目按需加载：英文 `Google Sans Flex` 使用可变字体 `woff2`；中文 `HarmonyOS Sans SC` 必须采用按 `unicode-range` 切分的子集分包按需加载，并配置 `font-display: swap`，禁止整包直出阻塞个人 VPS 与移动端首屏。
-
-## 2. 统一圆角与间距刻度
-
-- **双风格共享圆角**：
-  - `--ui-radius-ctrl`：`8px`（按钮、输入框、菜单项、常规交互块）
-  - `--ui-radius-card`：`12px`（独立工作区、分组容器、卡片与浮层）
-  - `--ui-radius-pill`：`9999px`（精密滑块、开关、独立筛选标签）
-- **4px 基准间距**：`--ui-space-0`（`0px`）、`--ui-space-1`（`4px`）、`--ui-space-2`（`8px`）、`--ui-space-3`（`12px`）、`--ui-space-4`（`16px`）、`--ui-space-5`（`20px`）、`--ui-space-6`（`24px`）、`--ui-space-8`（`32px`）、`--ui-space-10`（`40px`）、`--ui-space-12`（`48px`）、`--ui-space-16`（`64px`）。
-
-## 3. 表面层级与结构线
-
-Mono 以微冷的石墨中性色区分层次，Warm 保留暖纸面、暖炭色与陶土强调色。按用途选表面，当前色值取自 `tokens/tokens.json` 中对应主题与外观。Web 直接引用语义变量，避免把示例中的明度或色相写入组件。
-
-1. **留白分层**：优先用 `--ui-space-*` 划分组内与组间距离。
-2. **表面明度差**：
-   - `--ui-surface-canvas`：页面底层画布。
-   - `--ui-surface-subtle`：轻度内嵌底色，用于无边框的次级分组。
-   - `--ui-surface-panel`：独立面板。栏位随所属表面取色，避免单独上色。
-   - `--ui-surface-elevated`：卡片、抬升表面与弹出层实底。
-   - `--ui-surface-interactive-hover` / `--ui-surface-interactive-active`：悬停与按压态反馈。
-3. **轻投影**：
-   - `--ui-shadow-none`：静置区块与深色模式默认无投影。
-   - `--ui-shadow-float`：仅浅色真正悬浮层使用轻投影，深色模式固定为 `none`。
-4. **克制结构线**：
-   - `--ui-border-subtle`：用于工作区边界、表头基准线或时间标尺等结构线。
-   - `--ui-border-default` / `--ui-border-strong`：用于输入控件轮廓或需要强化边缘的浮层。
-   - `--ui-border-focus`：键盘聚焦高亮。
-
-## 4. 文本、强调色与状态语义
-
-- **文本层级**：`--ui-text-primary`、`--ui-text-secondary`、`--ui-text-muted`、`--ui-text-inverse`。 正常文字与实际背景对比至少 4.5:1，必要的控件边界、焦点和状态标记至少 3:1。浅边线仅作分组。必须靠轮廓识别时使用强边线并核对相邻颜色。
-- **强调色与单一覆写入口**：
-  - 语义变量：`--ui-accent-solid`、`--ui-accent-hover`、`--ui-accent-soft`、`--ui-accent-text`、`--ui-accent-contrast`。
-  - 覆写钩子：`--ui-override-accent`（作用于 `solid`）、`--ui-override-accent-hover`、`--ui-override-accent-soft`、`--ui-override-accent-text`（未显式设置时回退至 `--ui-override-accent`）、`--ui-override-accent-contrast`。
-- **状态四色**（各含 `fg` / `bg` / `border`）：
-  - 成功：`--ui-status-success-fg` / `--ui-status-success-bg` / `--ui-status-success-border`
-  - 警告：`--ui-status-warning-fg` / `--ui-status-warning-bg` / `--ui-status-warning-border`
-  - 危险：`--ui-status-danger-fg` / `--ui-status-danger-bg` / `--ui-status-danger-border`
-  - 信息：`--ui-status-info-fg` / `--ui-status-info-bg` / `--ui-status-info-border`
-- **外观与局部反转**。在同一节点声明 `data-theme` 和显式 `data-appearance="light"` 或 `"dark"`。显式值优先于本节点和祖先的 `.dark` 及系统偏好。未指定外观时，带主题的节点在深色类作用域或系统深色下取深色，否则取浅色。跟随系统前移除显式值与手动深色类，检查祖先。无主题属性的根默认用包中第一个主题的浅色，不能代替系统跟随。
-  - 局部播放器等反转表面也要成套切换前景、背景与外观。同步组件库与自定义深色类，避免只改底色。
-  - 若项目在 `:root` 配置了浅色专属 `--ui-override-accent*`，须在该局部深色覆盖层选择器作用域内提供对应深色覆写，或将其置为 `initial`（触发 CSS 自定义属性无效值回退至深色默认色值），避免浅色覆写穿透继承且不误清全站深色覆写。
-
-## 5. 浮层通透材质与实底降级
-
-玻璃用于让悬浮控件与滚动内容保持可辨的前后关系。正文、编辑面、常驻侧栏保持实底，Warm 的纸面不加滤镜。一个位置只模糊一层。
-
-| 位置 | 默认组合 | 交互与边界 |
-|---|---|---|
-| 手机悬浮底栏 | 玻璃表面、背景模糊、细边，浅色加轻投影 | 深色靠表面明度和细边。选中项加不透明衬底与形态标记，不再模糊 |
-| 滚动顶栏 | 顶部与画布连续，内容经过时改用玻璃表面和背景模糊 | 默认无投影。背景接近时只补接触内容的一边 |
-| 独立悬浮按钮 | 如画布上的播放键，可用同款玻璃和轮廓 | 按压用交互态实底，焦点可见。栏内按钮复用栏的材质。高风险确认保留短标签与实底 |
-| 临时菜单、命令面板 | 有需要才用同款材质 | 与玻璃导航相叠时用实底，不叠加模糊 |
-
-取主题的 `--ui-glass-surface`（含透明度）、`--ui-glass-border`、`backdrop-filter: blur(var(--ui-glass-blur))` 与 `--ui-shadow-float`。不要降低整个容器的 opacity。用明暗内容穿过控件检查合成后的对比度。文字或图标不清楚就改用 `--ui-glass-fallback-surface`，停用滤镜。
-
-当浏览器匹配 `prefers-reduced-transparency: reduce` 或不支持 `backdrop-filter`，分发 CSS 将玻璃背景换为实底并将模糊半径归零。受限 WebView、宿主的减少透明度设置或滚动性能不足由应用主动选实底和 `backdrop-filter: none`。
-
-## 6. 动效、层级与图标
-
-- **动效**：过渡时长严格控制在 `--ui-motion-duration-fast`（`150ms`）与 `--ui-motion-duration-normal`（`200ms`），缓动统一使用 `--ui-motion-easing-standard`；尊重 `@media (prefers-reduced-motion: reduce)` 关闭非必要位移与过渡。
-- **层级**：`--ui-z-index-base`（`0`）、`--ui-z-index-sticky`（`100`）、`--ui-z-index-overlay`（`200`）、`--ui-z-index-modal`（`300`）、`--ui-z-index-popover`（`400`）、`--ui-z-index-tooltip`（`500`）。
-- **线性图标**：默认 `--ui-icon-size-md`（`16px`），小号 `--ui-icon-size-sm`（`14px`），大号 `--ui-icon-size-lg`（`20px`），描边 `--ui-icon-stroke-width`（`1.75`）。
-- **同角色一致**。跨页复用字号、图标、内距、圆角与状态反馈。图标与文字行框居中，文字和计数共用基线。外观按 §8 的任务密度选择，命中范围另按 `spec/02-layout.md` §4 补足。
-
-## 7. 滑块与滑动分段切换器
-
-先判断用户在调节参数还是定位内容。可操作的滑块都要能辨认当前位置、已调范围与焦点，提供可访问名称和当前值，保证触控命中与平台键盘操作。只读进度不显示拖动手柄。
-
-- **调节精密参数**。曝光、缩放等需要精确读数、步进或重置的操作，使用下方整体胶囊滑块。同类参数沿用相同的读数与重置方式。
-- **定位和连续控制**。播放定位需要看清当前位置与拖动目标，按需显示时间预览或可抓取的手柄。音量等连续控制可沿用平台惯用滑块。沿用主题轨道、填充与焦点角色，不为没有默认值的操作添加重置、零点或微刻度。
-
-### 整体胶囊滑块（PrecisionSlider）
-
-精密调节的轨道和填充保持完整的胶囊轮廓，不使用外凸旋钮。Web 可保留原生 `range` 的输入语义并定制可见轨道。
-
-- **视觉尺寸**：外胶囊凹槽高 `--ui-slider-capsule-height`（`12px`）、内边距 `--ui-slider-capsule-padding`（`2px`）、圆角 `--ui-slider-radius`（`9999px`），底色 `--ui-control-track`。
-- **填充条与微刻度**：槽内填充高 `--ui-slider-fill-height`（`8px`）、最小可见宽 `--ui-slider-fill-min-width`（`8px`），无外凸圆钮；支持单向（`0 → max`）与有符号双向零点填充（如 `-100 → 0 → +100`）。`--ui-control-detent` 微刻度必须与填充条置于 `padding: var(--ui-slider-capsule-padding)`（`2px`）内层的同一相对坐标系容器内，避免相对外槽定位产生 2px 偏移；当 `|value - defaultValue| < step / 2`（避免小数步长下如 `|0.2 - 0.3| < 0.1` 的 IEEE-754 浮点误判）时隐藏微刻度。
-- **排布与重置**：标签与等宽读数分居上方两端，轨道居下，随所属编辑列伸缩。支持双击或点击读数重置为默认值。
-- **聚焦**：键盘聚焦时外胶囊呈现 `--ui-control-focus-ring`。
-
-### 滑动分段切换器（CapsuleTabs）
-
-2–5 项局部视图或模式切换优先采用滑动分段切换器。手机一级目的地按 `spec/02-layout.md` §6 导航。
-
-- **轮廓**。图标、文字与图文混排统一为圆角矩形。轨道圆角 `--ui-capsule-switcher-rail-radius` 8px，四周 `--ui-capsule-switcher-padding` 2px。项与选中块同高 `--ui-capsule-switcher-item-height` 24px，圆角 `--ui-capsule-switcher-thumb-radius` 6px。外高 28px，内缩只计一次。组宽见 `spec/02-layout.md` §5。
-- **内容**。图标 16px。标签与计数按 §1 共用基线，间隔 4px，计数用 `--ui-text-secondary` 实色并保留 0。未选中项使用 `--ui-text-muted`，选中项使用 `--ui-text-primary`。切换时字号、字重、字距和内容位置保持稳定。
-- **选中**。轨道用 `--ui-control-switcher-track`。单个选中块浅色用 `--ui-surface-elevated`，深色用 `--ui-surface-interactive-active`。用 `--ui-control-switcher-outline` 绘制 1px 内轮廓，和两侧背景对比均至少 3:1。轻阴影只作辅助。取消选中横线，键盘焦点独立显示。强制颜色模式使用系统色，关闭阴影后仍能辨认选择。
-- **移动**。按项实际位置和宽度移动，使用 `--ui-capsule-switcher-slide-duration` 和 `--ui-motion-easing-standard`。重排后对齐首尾，减少动效时直接定位。
-
-## 8. 常用控件的默认尺寸
-
-下表以逻辑像素计，外高包含内距和边框。标准字级下，高密度工具栏、侧栏工具区和筛选行的分段、搜索、按钮（包括同行主按钮）和图标槽统一为 28，中心线一致。40 高工具行上下各留 6。组内间距 8，组间 16。常规表单和独立按钮保持 32。分段始终按 §7。触屏桌面沿用桌面外观，按 02 §4 单独留出热区。文字放大时先重排，必要时整行同步增高。原生控件保留平台度量，实际热区取平台和 `spec/02-layout.md` §4 的较大值。
-
-| 角色 | 键鼠工作区 | 手机与触控 | 共同规则 |
+| 变量（Web） / JSON 键 | 字号 / 行高 · 字重 | 职责 | 要点 |
 |---|---|---|---|
-| 主按钮、次按钮 | 常规 32，工具行 28 | 独立按钮高 44，栏内可保留紧凑外观 | 左右各 12，图文间距 8，圆角 8。同行等高，主次由颜色区分 |
-| 图标动作 | 常规 32 方形，工具行 28 方形，图标 16 | 热区至少 44 方形，手机独立图标 20 | 图标居中，重复行内动作默认透明。不要给每个图标加独立底块 |
-| 侧栏导航 | 高频工具行高 32，阅读与写作 40（02 §1），左右各 8 | 抽屉行高至少 44，左右各 16 | 图标、名称、尾部计数对齐，间距 8。选中用浅强调底、强调文字和短线或实心图标。手机底栏另见 02 §6 |
-| 菜单 | 单行高 32，左右各 8 | 行高至少 44，左右各 16 | 容器内边距 4，圆角 12。整组共用图标列，名称左对齐、快捷键或勾选靠末端。无图标时整组释放该列 |
-| 列表与设置 | 单行 36，双行 56 | 单行 48，双行 64 | 主标题与副文相隔 4，行首和正文对齐。尾部放当前值、开关或下钻指示，避免重复说明 |
-| 搜索与单行输入 | 常规高 32、字号 14，工具行高 28、字号 13 | 高 44，字号 16 | 左右各 12，圆角 8。标签独立可见，清除动作只在有内容时出现，错误贴近字段 |
-| 对话框 | 短确认宽约 400，内距 24 | 左右至少留 16，内距 16，长任务转整页 | 圆角 12，正文到动作区间距 20，按钮间距 8。文字放不下时纵排，沿用平台确认顺序 |
+| `--ui-type-display` | 26 / 34 · 500 | 独立创作或阅读主标题 | 轻微收紧字距，不用 600+ 粗黑体 |
+| `--ui-type-title` | 18 / 26 · 500 | 详情标题、移动页标题（中文建议 `20–24px`） | `text-wrap: balance`，允许完整折行 |
+| `--ui-type-heading` | 14 / 20 · 500 | 视图标题、面板节标题 | 相邻对象名不再加粗 |
+| `--ui-type-body` | 14 / 22 · 400 | 详情正文、长回复、编辑框 | `text-wrap: pretty`，桌面长段限宽 `28–38em` |
+| `--ui-type-row` | 13 / 20 · 400 | 侧栏导航、列表行、菜单项 | 悬停/选中禁止改字重防横向抖动 |
+| `--ui-type-label` | 12 / 18 · 500 | 按钮、分组名、属性标签 | 单行短词，不用作多行解释 |
+| `--ui-type-caption` | 12 / 18 · 400 | 时间、计数、次级标签 | 配 `tabular-nums` 等宽数字 |
+| `--ui-type-identifier` | 12 / 18 · 400 | 编号、PR 号、参数值、代码差异行号 | 仅此处使用等宽字体，禁用在中文长句 |
 
-行高指整行最小占用高度，不是文字行高。输入框、主按钮和菜单在同一产品中按角色复用。按压与焦点见 `spec/03-states-and-copy.md` §1。
+- **未读 / 已读层级【必须】**：未读用 `weight: 500` + `--ui-text-primary` + 切口圆点；已读退至 `weight: 400` + `--ui-text-secondary`。
+- **浏览器原生表面【必须】**：统一主题化 `::selection`（`--ui-accent-soft`）、`caret-color`（`--ui-accent-solid`）与细薄透明轨道滚动条；移动滚动主容器隐藏粗系统滚动条。
+- **跨平台中文固定字重与字号缩放【推荐】**：Web 可用 `@font-face` 将 `300–449 → Regular`、`450–549 → Medium`、`550–700 → Semibold` 钉死（参考 Kettu `theme.css`）；移动端应用内文字缩放档位应**乘算**系统字体缩放并设上下钳位（参考 Kettu Android `KettuTheme.kt`），避免覆盖系统无障碍大字偏好。
+
+## 2. 平实配色命名与三色职责【必须】
+
+两套配色取自 shadcn.io 的 OpenAI 与 Claude 设计文件。附件只提供部分暗面值，深色模式沿用相同的颜色关系。主题 ID 兼容已有项目。
+
+| 主题 | 浅色画布 / 文字 / 分隔线 | 深色画布 / 面板 | 主按钮及悬停色 |
+|---|---|---|---|
+| ChatGPT 风格 `mono` | `#FFFFFF` / `#000000` / `#E5E7EB` | `#1F1F1F` / `#292929` | 浅色黑底白字，悬停 `#303030`。深色浅灰底黑字，悬停 `#F1F1F1` |
+| Claude 风格 `warm` | `#FAF9F5` / `#141413` / `#E6DFD8` | `#181715` / `#252320` | `#CC785C` 配白字，悬停或按下为 `#A9583E`。浅色禁用态用 `#E6DFD8` 配 `#6C6A64` |
+
+### 常用组件
+
+| 用途 | ChatGPT 风格 | Claude 风格 |
+|---|---|---|
+| 标准文字按钮 | 高 36px，圆角 40px | 高 40px，圆角 8px |
+| 单行输入 | 高 40px，胶囊形 | 高 40px，圆角 8px，珊瑚色焦点 |
+| 内容卡片 / 多行创作框 | 圆角 6px / 24px | 圆角 12px / 16px |
+| 独立创作标题 | OpenAI Sans 或 Inter，28px / 500 | Copernicus 或 Tiempos Headline，中文回退宋体，28px / 400 |
+
+标准按钮左右各留 20px，文字 14px / 500。图标按钮保持正圆。建议项用 32px 高的描边胶囊，静态标签使用柔底。输入聚焦时边线变色，外侧增加 3px、15% 透明度的同色光环。校验错误优先显示错误色。主题形状取自 `shape.action`、`shape.content` 和 `shape.prompt`，创作标题读取 `headline.family` 与 `headline.weight`。保留紧凑工具栏、同心弹层和移动端触控尺寸。
+
+### 色彩职责三分法（严禁串用）【必须】
+
+- **`accent`（操作与选中）**：当前选中行、唯一主操作（`solid`）、键盘焦点环。禁止把强调色铺成大面积装饰背景。
+- **`status`（语义状态）**：`success` / `warning` / `danger` / `info` 必须同时配有文字或可区分的几何形状。代码差异行（新增绿、删除红）使用极浅语义底色配细边竖条，禁止饱和色块淹没代码文字。
+- **`identity`（稳定身份）**：`iris` / `lagoon` / `berry` / `copper` / `lake` 按稳定对象键映射成员、标签或项目，不随排序或主题漂移，也不能表达警告/错误。
+
+### 文字层次与深色层深【必须】
+
+- 主文字用于标题、正文与当前项，次文字用于副标签与非激活导航，辅助文字用于时间和计数。逐级降低强调，避免将辅助信息加黑。
+- 先核对参考色值，再检查实际背景。自动化检查以 3:1 为基线，覆盖正文、次文字、辅助文字、主按钮、危险提示及焦点。Claude 珊瑚底白字约为 3.28:1。对小字有更高可读性要求时，可通过强调色覆写改用深珊瑚底。
+- **深色正向层深严格递增**：`shell < canvas < subtle < panel < elevated < interactiveHover < interactiveActive`。禁止靠加黑阴影弥补层级混乱。
+
+## 3. 反厚重原则与同心几何【必须】
+
+界面发堵的根因是同一元素叠加了 `border` + `inset` 高光 + 外环 + 投影。所有控件与面板严格遵守「每元素最多一种边界信号」：
+
+| 表面 / 控件 | 合法边界信号 | 禁止叠加 |
+|---|---|---|
+| 次按钮、输入框、桌面创作框、建议胶囊 | 1px 主题细边 | 静止时不用额外投影 |
+| 文档图标、直方图底框 | 轻底色 | 无常驻描边或投影 |
+| 主按钮 `solid` | 纯填充色 | 禁外圈深边、斜边高光与厚投影 |
+| 列表选中行、导航激活项 | 纯色轻底（`accent.soft` / `interactiveActive`） | 禁 `inset` 描边、禁左侧粗彩条 |
+| 桌面内框画布、分组卡片、分栏接缝、弹窗与菜单、缩略图 | **`0.5px` 极细线**（`--ui-border-hairline` 或 `--ui-border-subtle`） | 禁 `1px` 实线与双层重叠阴影 |
+| 分组卡片内部行分隔线（移动端手风琴/列表） | **`0.5px` 内缩水平线**（左缩进与文字左轴对齐，不穿过头像列） | 禁通栏粗横线切碎卡片 |
+| 顶栏与详情头下缘 | **默认无线** | 仅内容滚过吸顶头时才显现磨砂轻底或 `0.5px` 底线 |
+| 同排不相关工具簇之间 | 可选 `14–16px` 高、`0.5px` 竖隔线 | 禁把每个图标/下拉各关进一个小盒子 |
+
+- **同心圆角公式【必须】**：`外圆角 R_out = 内圆角 R_in + 内边距 inset`。
+  - 桌面：托盘/弹层 `16px` 内嵌 `8px` 控件；分段轨 `8px` 内缩 `2px` 搭 `6px` 滑块。
+  - 移动端（吸收 Kettu `ComposerTray`）：外玻璃托盘 `25px` = 内输入卡 `20px` + `5px` 均匀内缩（大屏圆角按比例放大至 `30px / 25px`）。
+- **轻量标签节制【推荐】**：行内标签用微弱中性或低饱和 `10%–12%` 软底（无边框），每行同时展示 ≤ 2 个标签。
+
+## 4. 数据编码与精密控件细节
+
+- **优先级三档柱【推荐】**：紧急（红圆告警图标）→ 高（3 根琥珀实柱）→ 中（2 实柱 + 1 弱轨）→ 低（1 实柱 + 2 弱轨）。
+- **状态几何递进【推荐】**：待办（空圆）→ 进行中（点圆，琥珀）→ 评审中（虚线圆，蓝）→ 已完成（对勾圆，绿）。
+- **轻盈头像（禁汉字 icon）【必须】**：严禁使用单个汉字、字母或 Unicode 字符冒充头像或图标。人物头像一律采用**清爽矢量人像图标**（或真实照片）搭配稳定 `identity` 柔和底色（无外/内描边环）；未读圆点用 `box-shadow: 0 0 0 2px var(--ui-surface-canvas)` 切出干净白环；底栏待办胶囊内的叠放头像采用负间距（如 `-7px`）+ `0.5px` 细环，最多叠 3 枚。
+- **有界指标图形化【推荐】**：上下文容量、任务步骤完成度、存储占用等有界数值优先使用**紧凑圆环**（14–18px 细轨 + 进度弧，悬停或点击看明细）或极细进度条，不把大段读数文字散落在顶栏。
+- **禁用可见快捷键文案【必须】**：导航项、按钮、输入框托盘、Tooltip 与 Toast 文案中严禁写出 `⌘K`、`⌘N`、`⌘↵`、`J/K` 等快捷键字符；键盘快捷键在后台静默生效。快捷键键帽（`kbd`）仅允许出现在用户主动打开的独立帮助手册或命令对照文档中，不出现在默认产品界面。
+- **代码差异（Diff）视觉编码【推荐】**：统一采用双等宽行号列、弱饱和语义底色（增 `success` / 删 `danger` 约 8%–12% 透明度）、行首 `2px` 语义色竖条，以及行内变更词的更深一级底色高亮；未变更长区间默认折叠。
+- **双向滑块零点刻线【推荐】**：曝光/对比/色温等双向调节必须永久保留中央 `1px` 零点刻线（`data-origin="true"`）；默认值文字退回 `--ui-text-muted`，修改后升至 `--ui-text-primary`。
+- **单图标库【必须】**：全局只用单一等线宽图标集（Web 默认 `lucide-react`），尺寸限定 `14 / 16 / 18 / 20`、线宽 `1.5–1.8`，禁用 emoji/Unicode 冒充图标。
+
+## 5. 动效频率闸门【必须】
+
+| 频率 | 策略 | 参数 |
+|---|---|---|
+| 高频（100+ 次/天：快捷键、`J/K` 切行） | 零动画即时响应 | 无 transition |
+| 常规（数十次/天：悬停、按下、导航、手风琴展开） | 极短克制反馈 | `100–200ms`，按下 `scale(0.985)`，展开可用平滑 `ease-out` |
+| 偶发（菜单、Popover、弹窗、自适应底抽屉） | 触发源方向轻量入场 | `150–280ms`，`--ui-motion-easing-out` / `drawer`，从 `scale(0.95–0.97)` 起步 |
+
+严禁 `transition: all`、`ease-in` 与 `scale(0)`；`prefers-reduced-motion: reduce` 自动降级；悬停显露类样式限定在 `@media (hover: hover) and (pointer: fine)`。
+
+## 6. 唯一覆写白名单【必须】
+
+仅通过挂在文档根节点的以下 8 个变量覆写品牌字体与强调色，确保 Portal 弹层自动继承：`--ui-override-font-sans`、`--ui-override-font-display`、`--ui-override-font-mono`、`--ui-override-accent`、`--ui-override-accent-hover`、`--ui-override-accent-soft`、`--ui-override-accent-text`、`--ui-override-accent-contrast`。

@@ -1,8 +1,8 @@
 {
   "name": "ui-design-spec",
-  "version": "0.4.0",
-  "theme": "warm",
-  "exportedAt": "2026-12-24T13:15:24.528Z",
+  "version": "2.0.0",
+  "theme": "mono",
+  "exportedAt": "2026-12-28T13:49:13.373Z",
   "overrides": {
     "font": [
       "--ui-override-font-sans",
@@ -19,52 +19,160 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "3d0066c12d90091200f2e5f17331591021fb2c7efe6736a63529c79050486085",
-      "bytes": 3280
+      "sha256": "583fb575c65c60404dc49b5b476572ab8243a80b0794537e60982330f56690d0",
+      "bytes": 3667
+    },
+    "primitives/primitives.css": {
+      "sha256": "d144be5d4745801a1eeab193da2bd745fc944a8718711b427b348ecb5aa18db3",
+      "bytes": 41967
+    },
+    "primitives/react/Badge.tsx": {
+      "sha256": "d0693c3ca25044aec0701ed7b7e6a1767807ca091805867ceb6d585b67334625",
+      "bytes": 606
+    },
+    "primitives/react/Button.tsx": {
+      "sha256": "452ab8f40c485a836879dd30c65d0249e7fb91f73fac687be11a8c992104def7",
+      "bytes": 1364
+    },
+    "primitives/react/CommandPalette.tsx": {
+      "sha256": "bcad8c704749a41e03c0321c7ced8d982149c34817ad0be2b236144a76147fe4",
+      "bytes": 4965
+    },
+    "primitives/react/ComposerCard.tsx": {
+      "sha256": "576dcd1d3270eee12ea6ba2f59c6b85c8726713f0307550d91c29b89c92146a8",
+      "bytes": 997
+    },
+    "primitives/react/Dialog.tsx": {
+      "sha256": "915570f19c025a043b74305dfcdcd24267fb4e8f5145da94a6371b4299388c4a",
+      "bytes": 9314
+    },
+    "primitives/react/InlineTrigger.tsx": {
+      "sha256": "d768fd60e9f0c0098fad8d560f259e5726916513d5ed24a4ad17f710988891ea",
+      "bytes": 1292
+    },
+    "primitives/react/Input.tsx": {
+      "sha256": "7ea27dbe201ef4656487c562d58349f9e913a9e154d52bd2a6994fc0d8cb6b44",
+      "bytes": 1701
+    },
+    "primitives/react/Menu.tsx": {
+      "sha256": "dc06b6ee7d0f15425afb5c97e62ad144ead9d266b24f59db4261e7fc204e8cfb",
+      "bytes": 2264
+    },
+    "primitives/react/Popover.tsx": {
+      "sha256": "ab53088257e2cdc58a0f2000afcea01f3132051c44c813c69e44fa1acf73e4b0",
+      "bytes": 1136
+    },
+    "primitives/react/PrecisionList.tsx": {
+      "sha256": "83a907cc911e0aa3460d944852ac8f0ec8e82323f39e9b0b337b95d0e9ccac52",
+      "bytes": 2105
+    },
+    "primitives/react/PrecisionSlider.tsx": {
+      "sha256": "4824251976ce92ad6d08de89c700a7f56043ad0546ff2b4daac4b4f22a3ced36",
+      "bytes": 3084
+    },
+    "primitives/react/SegmentedControl.tsx": {
+      "sha256": "2ad68631bb2ac203ae95cb1e72b2d716a0be41f28b8c9e2db72c5770d6cf233e",
+      "bytes": 7402
+    },
+    "primitives/react/Tooltip.tsx": {
+      "sha256": "e1fbb0ebbbaf047ec653f6a3633b5f410b78be8998946b64d7ea6bea804f516b",
+      "bytes": 1059
+    },
+    "primitives/react/WorkspaceShell.tsx": {
+      "sha256": "73bbd7c9467fe691f45e67e60f4cbee036d72142e37813cdecf238c87f971198",
+      "bytes": 2987
+    },
+    "primitives/react/index.ts": {
+      "sha256": "c0252d3ee4c10d0a84e8b5ffa732ceb334020344e41d716d5aaa5c7f6e98fa8c",
+      "bytes": 1680
+    },
+    "references/README.md": {
+      "sha256": "1478526db62876fe7baf58eaaa5a68c55141eea621f017ec19f37074ab477fca",
+      "bytes": 5704
+    },
+    "references/focus-mono-light.webp": {
+      "sha256": "ffc323898c66eb80c68fe5deb759e254255a739831b1d87b8e07f5a5007d954f",
+      "bytes": 138204
+    },
+    "references/focus-warm-light.webp": {
+      "sha256": "c232ee2d6d4058138f6aa2ba28525d4116e5b8f3b836ad54bc875dc8ca888e40",
+      "bytes": 138344
+    },
+    "references/mobile-inbox-mono-light.webp": {
+      "sha256": "7759e1a561624c2b6f30af66cf74c53c0569afe23703e97a7568359695e5a816",
+      "bytes": 76054
+    },
+    "references/mobile-inbox-warm-dark.webp": {
+      "sha256": "b03033f624270086f7b22b269753f4098761345624fdf94bdff7fb9ad8d32d94",
+      "bytes": 77770
+    },
+    "references/mobile-review-mono-light.webp": {
+      "sha256": "be2f2de7cf44fc742adba65e1bdc14b0fe19565440bccba536bcfc6b3fe7880e",
+      "bytes": 100588
+    },
+    "references/mobile-review-warm-dark.webp": {
+      "sha256": "e0906c112011e2fa69ee9763fbba2332d421fedc00d1850bcc7763356dc4ab61",
+      "bytes": 100312
+    },
+    "references/mobile-session-mono-light.webp": {
+      "sha256": "125f03a124ceff663dd339be7e96dd167e732472a28370769185d8aba4ba5d76",
+      "bytes": 111868
+    },
+    "references/mobile-session-warm-dark.webp": {
+      "sha256": "afc3f40a2e87a4e5212248fd590ed51ce15d5e24d9d73f5f8dc95377b12f643e",
+      "bytes": 116416
+    },
+    "references/studio-mono-dark.webp": {
+      "sha256": "5b4663ce2ea0fd159065f01d252394127d97fe960279b9c39965c9c5bc221071",
+      "bytes": 138314
+    },
+    "references/workspace-mono-dark.webp": {
+      "sha256": "b781805c0f4550e6c844f0c3f1dcaf670cf80cd82e0317695ea025ab36d5c94d",
+      "bytes": 251198
+    },
+    "references/workspace-mono-light.webp": {
+      "sha256": "0ee8951697571405f30ff6ffd1f59d6cc7202699272264c5a94cad1ee8ad2b65",
+      "bytes": 256364
     },
     "spec/00-principles.md": {
-      "sha256": "ea51581b7487763f11c62ae0ec9b56dacbfe0a82c591be671731141072ae0d22",
-      "bytes": 6034
+      "sha256": "e6248b5c99c2eda8da570e741a0c640b5a18913156921fe30e72e5b02d9c05b4",
+      "bytes": 7717
     },
     "spec/01-foundations.md": {
-      "sha256": "de6c422be97d4306c65a6d9778909630015a17d8c2701f449e465e1c91daeec2",
-      "bytes": 14969
+      "sha256": "b081c33a23c302fe9fc60b13a0db1f295b56bd44c6deb328befce418302cd6e4",
+      "bytes": 10542
     },
     "spec/02-layout.md": {
-      "sha256": "b0d9be3cd24c7b59682b4f9d036f276b2a0bfc1df6a1f25f123192200a474936",
-      "bytes": 13789
+      "sha256": "4b8a28f96eeb2df896b48899ef4bc0b383b52c066f26ea96462bf14f6a8aa2b8",
+      "bytes": 8619
     },
     "spec/03-states-and-copy.md": {
-      "sha256": "d8f095401c04723a6364e122e84ed847d69b10a848be380198e71d29e0a757b7",
-      "bytes": 6045
+      "sha256": "66ea4148a6136fb082fadc3e7b536633d206c71c5dc3af8cb446163349608123",
+      "bytes": 6512
     },
-    "spec/04-react-radix.md": {
-      "sha256": "e0f249ec86147cb04db70d98568216bdbd1ab1860397a8c318cb2f577b0b0522",
-      "bytes": 6798
+    "spec/04-react-primitives.md": {
+      "sha256": "a1d91c0fe6beee36e657ea4bd439a8199f56172b5a91720ae28dd35748a224ae",
+      "bytes": 9431
     },
     "spec/05-non-react-guide.md": {
-      "sha256": "ede9cd9bcbdc8785da325cea8618da6d859c5018ed2b96312cb8acaa5a3fc635",
-      "bytes": 4501
+      "sha256": "d8982932d0f973f6fef6fa16b3eda4bbf24c172082a0af0ce672c1cce545e3b1",
+      "bytes": 4773
     },
     "spec/06-checklist.md": {
-      "sha256": "c614dbae874b965fe6e23a5cc958e94db25505614cea573b608f26ecb68a0bfb",
-      "bytes": 7630
+      "sha256": "be3001244af391cc32f0373a054ece4b0a25e43f79a55252b1c4f4a2b10707df",
+      "bytes": 5377
     },
     "spec/07-migration.md": {
-      "sha256": "3f4ff9e5079c9ebdd3b7505e26dca52eb719097433847664ae7e2baf757fabf2",
-      "bytes": 11720
-    },
-    "tokens/radix-theme.json": {
-      "sha256": "d65f721b33640628df0952586f86fdc4b53609ba9a347160b23b15649fb22f08",
-      "bytes": 403
+      "sha256": "f13cb12dedbef0695d94c181b11488be203910599867d068c906d08c9768f8f1",
+      "bytes": 6385
     },
     "tokens/tokens.css": {
-      "sha256": "d687643095e3a67b01db3799574ec30a00dfba88a95f32935f0bc038be429681",
-      "bytes": 12345
+      "sha256": "cccf46b1f0f0d3ac5402b354f8b804b7ca2bb404899d9e038b8f75f38f8cb7e6",
+      "bytes": 15632
     },
     "tokens/tokens.json": {
-      "sha256": "056cdacd6e2cc71c54674fdc4edf640d775a137c1386eb0a88ad542e56445a19",
-      "bytes": 8089
+      "sha256": "d4300e60956ed9aba77385e7d3d00184c7cc0f62d2a5ddc54b1889117cec7574",
+      "bytes": 12437
     }
   }
 }
