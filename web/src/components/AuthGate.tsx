@@ -92,8 +92,8 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
   };
 
   return (
-    <main className="flex min-h-[100dvh] items-center justify-center bg-[var(--ui-surface-shell)] px-4 py-12">
-      <div className="mono-card w-full max-w-[360px] p-6 min-[600px]:p-7">
+    <main className="flex h-full min-h-0 flex-col items-center overflow-y-auto bg-[var(--ui-surface-shell)] px-4 py-12 min-[840px]:min-h-[100dvh] min-[840px]:justify-center">
+      <div className="mono-card my-auto w-full max-w-[360px] p-6 min-[600px]:p-7">
         <div className="mb-6 flex items-center gap-2.5">
           <BrandMark size={28} />
           <div className="min-w-0">

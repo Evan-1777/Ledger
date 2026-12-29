@@ -16,6 +16,9 @@
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var root = document.documentElement;
           root.dataset.theme = 'mono';
+          if (window.__mygo || window.mygo || window.__LEDGER_MYGO_PREVIEW__) {
+            root.dataset.platform = 'mygo';
+          }
           var resolved = mode === 'dark' || (mode !== 'light' && prefersDark) ? 'dark' : 'light';
           if (mode === 'light' || mode === 'dark') {
             root.dataset.appearance = mode;

@@ -20,6 +20,13 @@ export function isMyGoPlatform(): boolean {
   }
 }
 
+export function applyMyGoPlatformDataset(): void {
+  if (typeof document === 'undefined') return;
+  if (isMyGoPlatform()) {
+    document.documentElement.dataset.platform = 'mygo';
+  }
+}
+
 export type DefaultEntryType = 'expense' | 'income' | 'transfer' | 'repayment';
 
 export interface MobileClientSettings {

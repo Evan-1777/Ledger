@@ -246,13 +246,23 @@ describe('AppShell navigation, shortcuts, and Android backButton arbitration', (
     const prevWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
     try {
-      renderShell();
+      const { container } = renderShell();
       await waitFor(() =>
         expect(screen.getByRole('heading', { name: '账目流水' })).toBeInTheDocument()
       );
 
+      const scroller = container.querySelector('.mobile-scroll-viewport') as HTMLDivElement | null;
+      expect(scroller).toBeInTheDocument();
+      if (scroller) {
+        scroller.scrollTop = 120;
+        expect(scroller.scrollTop).toBe(120);
+      }
+
       fireEvent.click(screen.getAllByRole('button', { name: '订阅' })[0]);
       expect(await screen.findByRole('heading', { name: '订阅开支' })).toBeInTheDocument();
+      if (scroller) {
+        expect(scroller.scrollTop).toBe(0);
+      }
 
       fireEvent.click(screen.getAllByRole('button', { name: '统计' })[0]);
       expect(await screen.findByRole('heading', { name: '统计' })).toBeInTheDocument();

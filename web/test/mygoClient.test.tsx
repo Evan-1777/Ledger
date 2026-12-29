@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { isMyGoPlatform, isNativePlatform } from '../src/native/platform';
-import { DEFAULT_MOBILE_SETTINGS, mygoBridge } from '../src/native/mygo';
+import {
+  applyMyGoPlatformDataset,
+  DEFAULT_MOBILE_SETTINGS,
+  mygoBridge,
+} from '../src/native/mygo';
 import type { MobileSyncStatus } from '../src/native/mygo';
 import { MobileClientProvider } from '../src/state/MobileClientContext';
 import { MobileClientSettings } from '../src/components/MobileClientSettings';
@@ -118,11 +122,20 @@ describe('MyGo Android native bridge and client settings', () => {
   afterEach(() => {
     delete (window as unknown as { mygo?: unknown }).mygo;
     delete document.documentElement.dataset.compactMobile;
+    delete document.documentElement.dataset.platform;
   });
 
-  it('detects MyGo runtime cleanly', () => {
+  it('detects MyGo runtime cleanly and stamps data-platform only on MyGo', () => {
     expect(isMyGoPlatform()).toBe(true);
     expect(isNativePlatform()).toBe(true);
+    applyMyGoPlatformDataset();
+    expect(document.documentElement.dataset.platform).toBe('mygo');
+
+    delete document.documentElement.dataset.platform;
+    delete (window as unknown as { mygo?: unknown }).mygo;
+    expect(isMyGoPlatform()).toBe(false);
+    applyMyGoPlatformDataset();
+    expect(document.documentElement.dataset.platform).toBeUndefined();
   });
 
   it('routes bridge status and settings calls through window.mygo.call', async () => {
