@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -201,6 +203,45 @@ func (b *MobileBridge) ExportLocalBackup() (string, error) {
 	return string(data), nil
 }
 
+// ShareLocalBackup writes a local JSON snapshot file and opens the native system share sheet.
+func (b *MobileBridge) ShareLocalBackup() error {
+	return b.ShareExport("json")
+}
+
+// ShareExport generates a local CSV, JSON, or SQLite backup file and opens the native Android share sheet.
+func (b *MobileBridge) ShareExport(kind string) error {
+	eng, err := b.engine()
+	if err != nil {
+		return err
+	}
+	var path, ext, prefix string
+	switch kind {
+	case "csv":
+		path, ext, prefix = "/api/export/transactions.csv", "csv", "ledger-transactions"
+	case "json":
+		path, ext, prefix = "/api/export/backup.json", "json", "ledger-backup"
+	case "db":
+		path, ext, prefix = "/api/export/backup.db", "db", "ledger-backup"
+	default:
+		return errors.New("不支持的导出格式")
+	}
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	eng.HTTPHandler().ServeHTTP(rec, req)
+	if rec.Code < 200 || rec.Code >= 300 {
+		return errors.New("生成导出文件失败")
+	}
+	filename := prefix + "-" + time.Now().Format("20060102") + "." + ext
+	tmpPath := filepath.Join(os.TempDir(), filename)
+	if err := os.WriteFile(tmpPath, rec.Body.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return mygo.Share(mygo.ShareOptions{
+		Files: []string{tmpPath},
+		Title: filename,
+	})
+}
+
 // ClearSyncLogs clears local sync diagnostic logs.
 func (b *MobileBridge) ClearSyncLogs() error {
 	eng, err := b.engine()
@@ -226,6 +267,24 @@ func (b *MobileBridge) ImpactSelection() {
 		return
 	}
 	mygo.Haptics.Selection()
+}
+
+// ImpactSuccess triggers success haptic feedback when enabled in client settings.
+func (b *MobileBridge) ImpactSuccess() {
+	eng, err := b.engine()
+	if err == nil && !eng.GetSettings().HapticsEnabled {
+		return
+	}
+	mygo.Haptics.Success()
+}
+
+// ImpactError triggers error haptic feedback when enabled in client settings.
+func (b *MobileBridge) ImpactError() {
+	eng, err := b.engine()
+	if err == nil && !eng.GetSettings().HapticsEnabled {
+		return
+	}
+	mygo.Haptics.Error()
 }
 
 // SetStatusBar updates Android system bar icon appearance and window canvas color.
@@ -260,7 +319,7 @@ func initMobileEngine(dataDir string) (*mobileengine.Engine, error) {
 	}
 	version := mygo.App.Version()
 	if version == "" {
-		version = "1.1.0beta1"
+		version = "1.1.0beta2"
 	}
 	return mobileengine.New(mobileengine.Options{
 		DBPath:     filepath.Join(dataDir, "ledger_mobile.db"),

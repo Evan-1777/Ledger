@@ -33,3 +33,11 @@ if (typeof window !== 'undefined') {
     value: () => {},
   });
 }
+
+if (typeof globalThis.ResizeObserver !== 'function') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}

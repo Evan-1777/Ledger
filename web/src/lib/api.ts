@@ -5,6 +5,7 @@ import {
   setHttpAuthToken,
   setHttpServerUrl,
 } from '../native/http';
+import { isMyGoPlatform, mygoBridge } from '../native/mygo';
 import { serverUrlStorage, tokenStorage } from '../native/storage';
 
 export { ApiError, onUnauthorized, setHttpAuthToken, setHttpServerUrl };
@@ -736,6 +737,14 @@ export const api = {
       db: { path: '/api/export/backup.db', ext: 'db', prefix: 'ledger-backup' },
     } as const;
     const cfg = pathMap[kind];
+    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const filename = `${cfg.prefix}-${dateTag}.${cfg.ext}`;
+
+    if (isMyGoPlatform()) {
+      const shared = await mygoBridge.shareExport(kind).catch(() => false);
+      if (shared) return filename;
+    }
+
     const token = await tokenStorage.getToken();
     const base = (await serverUrlStorage.getServerUrl())?.replace(/\/+$/, '') ?? '';
     const res = await fetch(`${base}${cfg.path}`, {
@@ -748,8 +757,6 @@ export const api = {
       });
     }
     const blob = await res.blob();
-    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const filename = `${cfg.prefix}-${dateTag}.${cfg.ext}`;
     const url = URL.createObjectURL(blob);
     try {
       const a = document.createElement('a');

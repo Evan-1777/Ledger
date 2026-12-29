@@ -162,3 +162,21 @@ func TestValidateServerURLPolicy(t *testing.T) {
 		t.Fatalf("public default HTTPS mismatch: u=%q lan=%v err=%v", u, lan, err)
 	}
 }
+
+func TestShouldQueueMutation(t *testing.T) {
+	if !shouldQueueMutation(http.MethodPost, "/api/transactions") {
+		t.Fatalf("expected POST /api/transactions to queue")
+	}
+	if !shouldQueueMutation(http.MethodPut, "/api/budgets") {
+		t.Fatalf("expected PUT /api/budgets to queue")
+	}
+	if shouldQueueMutation(http.MethodPost, "/api/import/transactions.csv?dry_run=1") {
+		t.Fatalf("expected CSV dry_run preview not to queue into outbox")
+	}
+	if shouldQueueMutation(http.MethodPost, "/api/mobile/sync") {
+		t.Fatalf("expected /api/mobile/* not to queue")
+	}
+	if shouldQueueMutation(http.MethodGet, "/api/transactions") {
+		t.Fatalf("expected GET not to queue")
+	}
+}

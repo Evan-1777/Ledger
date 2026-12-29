@@ -259,6 +259,20 @@ export const mygoBridge = {
     return res.text();
   },
 
+  async shareLocalBackup(): Promise<boolean> {
+    const rt = getMyGoRuntime();
+    if (!rt) return false;
+    await rt.call('MobileBridge.ShareLocalBackup');
+    return true;
+  },
+
+  async shareExport(kind: 'csv' | 'json' | 'db'): Promise<boolean> {
+    const rt = getMyGoRuntime();
+    if (!rt) return false;
+    await rt.call('MobileBridge.ShareExport', kind);
+    return true;
+  },
+
   impactLight(): void {
     const rt = getMyGoRuntime();
     if (rt) {
@@ -270,6 +284,20 @@ export const mygoBridge = {
     const rt = getMyGoRuntime();
     if (rt) {
       void rt.call('MobileBridge.ImpactSelection').catch(() => {});
+    }
+  },
+
+  impactSuccess(): void {
+    const rt = getMyGoRuntime();
+    if (rt) {
+      void rt.call('MobileBridge.ImpactSuccess').catch(() => {});
+    }
+  },
+
+  impactError(): void {
+    const rt = getMyGoRuntime();
+    if (rt) {
+      void rt.call('MobileBridge.ImpactError').catch(() => {});
     }
   },
 

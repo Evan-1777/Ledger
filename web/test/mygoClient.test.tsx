@@ -7,6 +7,7 @@ import {
   mygoBridge,
 } from '../src/native/mygo';
 import type { MobileSyncStatus } from '../src/native/mygo';
+import { OverlayStackProvider } from '../src/components/OverlayStack';
 import { MobileClientProvider } from '../src/state/MobileClientContext';
 import { MobileClientSettings } from '../src/components/MobileClientSettings';
 
@@ -32,7 +33,7 @@ vi.mock('../src/state/LedgerContext', () => ({
 
 const sampleStatus: MobileSyncStatus = {
   platform: 'mygo-android',
-  app_version: '1.1.0beta1',
+  app_version: '1.1.0beta2',
   connected: true,
   server_url: 'http://192.168.1.10:8080',
   insecure_local: true,
@@ -49,7 +50,7 @@ const sampleStatus: MobileSyncStatus = {
   transaction_rows: 42,
 };
 
-describe('MyGo Android native bridge and client settings', () => {
+describe('MyGo Android native bridge and redesigned client settings', () => {
   const mockCall = vi.fn();
   const mockOn = vi.fn(() => () => {});
 
@@ -113,6 +114,8 @@ describe('MyGo Android native bridge and client settings', () => {
           };
         case 'MobileBridge.ExportLocalBackup':
           return '{"revision":4,"transactions":[]}';
+        case 'MobileBridge.ShareLocalBackup':
+          return null;
         default:
           return null;
       }
@@ -138,29 +141,46 @@ describe('MyGo Android native bridge and client settings', () => {
     expect(document.documentElement.dataset.platform).toBeUndefined();
   });
 
-  it('routes bridge status and settings calls through window.mygo.call', async () => {
+  it('routes bridge status, haptics, and share backup calls through window.mygo.call', async () => {
     const st = await mygoBridge.getStatus();
     expect(st.platform).toBe('mygo-android');
     expect(mockCall).toHaveBeenCalledWith('MobileBridge.GetStatus');
+
+    mygoBridge.impactSuccess();
+    expect(mockCall).toHaveBeenCalledWith('MobileBridge.ImpactSuccess');
+
+    const shared = await mygoBridge.shareLocalBackup();
+    expect(shared).toBe(true);
+    expect(mockCall).toHaveBeenCalledWith('MobileBridge.ShareLocalBackup');
   });
 
-  it('renders sync overview, outbox queue, and updates Android-specific settings', async () => {
+  it('renders grouped MyGo client settings and updates sync & UX preferences via sub-sheets', async () => {
     render(
-      <MobileClientProvider>
-        <MobileClientSettings />
-      </MobileClientProvider>
+      <OverlayStackProvider>
+        <MobileClientProvider>
+          <MobileClientSettings />
+        </MobileClientProvider>
+      </OverlayStackProvider>
     );
 
     await waitFor(() => {
-      expect(screen.getByText('待同步 1 项')).toBeInTheDocument();
+      expect(screen.getByText('已绑定同步服务器')).toBeInTheDocument();
     });
-    expect(screen.getByText('局域网明文连接')).toBeInTheDocument();
-    expect(screen.getByText('离线变更队列 (1)')).toBeInTheDocument();
-    expect(screen.getByText('新增账单')).toBeInTheDocument();
+    expect(screen.getByText('局域网')).toBeInTheDocument();
+    expect(screen.getByText('待同步 1')).toBeInTheDocument();
 
-    // Toggle Wi-Fi only sync
-    const wifiSwitch = screen.getByRole('switch', { name: '仅在 Wi-Fi 下自动同步' });
-    fireEvent.click(wifiSwitch);
+    // Open sync sheet and test connection + toggle Wi-Fi only
+    fireEvent.click(screen.getByRole('button', { name: /云端服务器与同步/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '测速' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '测速' }));
+    await waitFor(() => {
+      expect(screen.getByText(/延迟 14ms/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('switch', { name: '仅在 Wi-Fi 下自动同步' }));
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith(
         'MobileBridge.UpdateSettings',
@@ -168,23 +188,20 @@ describe('MyGo Android native bridge and client settings', () => {
       );
     });
 
-    // Toggle compact mobile density and verify DOM attribute updates
-    const compactSwitch = screen.getByRole('switch', { name: '紧凑流水列表' });
-    fireEvent.click(compactSwitch);
-    await waitFor(() => {
-      expect(document.documentElement.dataset.compactMobile).toBe('true');
-    });
-
-    // Trigger manual sync
     fireEvent.click(screen.getByRole('button', { name: '立即同步' }));
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith('MobileBridge.SyncNow', false);
     });
 
-    // Trigger connection ping
-    fireEvent.click(screen.getByRole('button', { name: '测速' }));
+    // Close sync sheet and open UX sheet to toggle compact density
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    fireEvent.click(screen.getByRole('button', { name: /记账偏好与触觉/ }));
     await waitFor(() => {
-      expect(screen.getByText('最近检测：连通 · 14 ms')).toBeInTheDocument();
+      expect(screen.getByRole('switch', { name: /紧凑流水密度/ })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('switch', { name: /紧凑流水密度/ }));
+    await waitFor(() => {
+      expect(document.documentElement.dataset.compactMobile).toBe('true');
     });
   });
 });

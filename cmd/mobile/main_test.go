@@ -57,6 +57,14 @@ func TestMobileBridgeHeadless(t *testing.T) {
 	// Verify haptics & system bars do not panic in headless apptest mode (with and without window)
 	bridge.ImpactLight()
 	bridge.ImpactSelection()
+	bridge.ImpactSuccess()
+	bridge.ImpactError()
+	if backup, err := bridge.ExportLocalBackup(); err != nil || len(backup) == 0 {
+		t.Fatalf("ExportLocalBackup failed: err=%v len=%d", err, len(backup))
+	}
+	if err := bridge.ShareExport("invalid"); err == nil {
+		t.Fatalf("expected ShareExport with invalid kind to return error")
+	}
 	bridge.SetStatusBar("dark")
 	bridge.SetStatusBar("light")
 	bridge.SetStatusBar("system")

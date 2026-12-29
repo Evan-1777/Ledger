@@ -236,12 +236,14 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
   const showToast = useCallback(
     (type: ToastMessage['type'], message: string) => {
       if (!message) return;
+      for (const timer of toastTimersRef.current.values()) clearTimeout(timer);
+      toastTimersRef.current.clear();
       const id = `toast-${++toastSeqRef.current}`;
-      setToasts((prev) => [...prev.slice(-2), { id, type, message }]);
+      setToasts([{ id, type, message }]);
       const timer = setTimeout(() => {
         toastTimersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3600);
+      }, 3200);
       toastTimersRef.current.set(id, timer);
     },
     []

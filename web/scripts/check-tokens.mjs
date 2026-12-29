@@ -13,7 +13,7 @@ function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-// 1. Verify tokens.css & primitives.css match .ui-design v2.0.0
+// 1. Verify tokens.css & primitives.css match .ui-design v3.3.0
 const syncedFiles = [
   ['.ui-design/tokens/tokens.css', 'src/styles/tokens.css'],
   ['.ui-design/primitives/primitives.css', 'src/styles/primitives.css'],
@@ -109,4 +109,4 @@ if (errors.length > 0) {
   for (const err of errors) console.error(`  - ${err}`);
   process.exit(1);
 }
-console.log(`Token & spec static check passed (${allFiles.length} files verified against .ui-design v2.0.0).`);
+console.log(`Token & spec static check passed (${allFiles.length} files verified against .ui-design v3.3.0).`);
