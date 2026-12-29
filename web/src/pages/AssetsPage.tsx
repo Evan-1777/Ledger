@@ -1,50 +1,57 @@
 import { useMemo, useState } from 'react';
-import type { FC } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { FC, FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ArrowDownUp,
+  ArrowLeftRight,
+  ArrowUpRight,
+  CreditCard,
+  Eye,
+  EyeOff,
+  Landmark,
+  Pencil,
+  Plus,
+  Scale,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
+import { Button, SegmentedControl } from '../ui';
+import type { SegmentedOption } from '../ui';
 import { api } from '../lib/api';
-import type { NetWorthPoint } from '../lib/api';
+import type { AssetChannelStat, LiabilityChannelStat, NetWorthPoint, PaymentMethod } from '../lib/api';
 import { formatMoney, formatPercent } from '../lib/format';
+import { lifecycle } from '../native/lifecycle';
+import { deriveAssets } from './assetsUtils';
+import { useLedger } from '../state/LedgerContext';
+import { usePreferences } from '../state/PreferencesContext';
+import { useSession } from '../state/SessionContext';
 import { useAppShell } from '../components/AppShell';
 import { NetWorthTrendChart } from '../components/Charts';
-import { donutColor } from '../lib/palette';
 import {
-  BankIcon,
-  ChevronRightIcon,
-  CreditCardIcon,
-  EditIcon,
-  EyeIcon,
-  EyeOffIcon,
-  WarningIcon,
-} from '../components/Icons';
-import {
-  Badge,
-  Button,
+  ConfirmDialog,
   EmptyState,
   ErrorState,
-  GroupedCard,
-  HeroBand,
-  IconButton,
-  PageHeader,
-  ProgressRail,
-  SheetDialog,
+  FittedSheet,
+  MobileHeader,
+  ProgressBar,
+  SectionLabel,
   Skeleton,
 } from '../components/primitives';
-import { useLedger } from '../state/LedgerContext';
-import { useSession } from '../state/SessionContext';
-import { usePreferences } from '../state/PreferencesContext';
-import { deriveAssets } from './assetsUtils';
 
-const MASK = '••••';
+const ACCOUNT_TYPE_OPTIONS: readonly SegmentedOption<'asset' | 'liability'>[] = [
+  { id: 'asset', label: '资产账户' },
+  { id: 'liability', label: '信用/负债' },
+];
 
-interface CalibrateTarget {
-  id: number;
-  name: string;
-  type: 'asset' | 'liability';
-  currentValue: number;
-}
+type SelectedAccount =
+  | { kind: 'asset'; stat: AssetChannelStat; pm: PaymentMethod | null }
+  | { kind: 'liability'; stat: LiabilityChannelStat; pm: PaymentMethod | null };
 
 export const AssetsPage: FC = () => {
+  const { serverKey } = useSession();
+  const { assetsHidden, toggleAssetsHidden } = usePreferences();
   const {
+    paymentMethods,
     statsSummary,
     statsLoading,
     statsLoaded,
@@ -53,563 +60,580 @@ export const AssetsPage: FC = () => {
     onConfigMutated,
     showToast,
   } = useLedger();
-  const { assetsHidden, toggleAssetsHidden } = usePreferences();
-  const { navigateToSettings, isMobile } = useAppShell();
-  const { serverKey } = useSession();
-  const queryClient = useQueryClient();
-
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [calibrateTarget, setCalibrateTarget] = useState<CalibrateTarget | null>(null);
-  const [calibrateInput, setCalibrateInput] = useState('');
-  const [calibrateError, setCalibrateError] = useState('');
-  const [calibrating, setCalibrating] = useState(false);
+  const { scrolled, openCreateRecord, jumpToStream } = useAppShell();
 
   const trendQuery = useQuery<NetWorthPoint[]>({
     queryKey: ['ledger', serverKey, 'netWorthTrend'],
     queryFn: () => api.getNetWorthTrend(),
   });
-  const trendData = useMemo(() => trendQuery.data ?? [], [trendQuery.data]);
 
   const derived = useMemo(
     () => (statsSummary ? deriveAssets(statsSummary.asset_summary) : null),
     [statsSummary]
   );
 
-  const sixMonthDelta = useMemo(() => {
-    if (trendData.length < 2) return null;
-    return trendData[trendData.length - 1].net_assets - trendData[0].net_assets;
-  }, [trendData]);
+  // Selected account action sheet + calibration
+  const [selected, setSelected] = useState<SelectedAccount | null>(null);
+  const [calibrateMode, setCalibrateMode] = useState(false);
+  const [targetBalanceStr, setTargetBalanceStr] = useState('');
+  const [calibrating, setCalibrating] = useState(false);
 
-  const renderMoney = (value: number, opts?: { sign?: 'auto' | 'none'; withCurrency?: boolean }) =>
-    assetsHidden
-      ? MASK
-      : formatMoney(value, { sign: opts?.sign ?? 'none', withCurrency: opts?.withCurrency ?? false });
+  // Add / Edit account sheet
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [editingPm, setEditingPm] = useState<PaymentMethod | null>(null);
+  const [accName, setAccName] = useState('');
+  const [accType, setAccType] = useState<'asset' | 'liability'>('asset');
+  const [accInitial, setAccInitial] = useState('');
+  const [accLimit, setAccLimit] = useState('');
+  const [accSaving, setAccSaving] = useState(false);
 
-  const openCalibrate = (target: CalibrateTarget) => {
-    setCalibrateTarget(target);
-    setCalibrateInput(target.currentValue.toFixed(2));
-    setCalibrateError('');
+  // Delete confirm
+  const [deleteTarget, setDeleteTarget] = useState<PaymentMethod | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const mask = (value: number, sign: 'auto' | 'none' = 'none') =>
+    assetsHidden ? '••••••' : formatMoney(value, { sign });
+
+  const openCreateAccount = () => {
+    setEditingPm(null);
+    setAccName('');
+    setAccType('asset');
+    setAccInitial('0');
+    setAccLimit('0');
+    setAccountSheetOpen(true);
   };
 
-  const parsedTarget = useMemo(() => {
-    const trimmed = calibrateInput.trim();
-    if (!trimmed || trimmed === '-' || trimmed === '.' || trimmed === '-.') return null;
-    const n = Number(trimmed);
-    return Number.isFinite(n) ? n : null;
-  }, [calibrateInput]);
+  const openEditAccount = (pm: PaymentMethod) => {
+    setEditingPm(pm);
+    setAccName(pm.name);
+    setAccType(pm.type);
+    setAccInitial(String(pm.initial_balance));
+    setAccLimit(String(pm.credit_limit));
+    setSelected(null);
+    setAccountSheetOpen(true);
+  };
 
-  const previewDelta =
-    calibrateTarget && parsedTarget !== null ? parsedTarget - calibrateTarget.currentValue : null;
-
-  const handleConfirmCalibrate = async () => {
-    if (!calibrateTarget) return;
-    if (parsedTarget === null) {
-      setCalibrateError('请输入有效金额');
-      document.getElementById('calibrate-amount')?.focus();
+  const handleSaveAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = accName.trim();
+    if (!trimmed) {
+      showToast('error', '请输入账户名称');
       return;
     }
-    if (calibrateTarget.type === 'liability' && parsedTarget < 0) {
-      setCalibrateError('负债欠款不能为负数');
-      document.getElementById('calibrate-amount')?.focus();
+    const initVal = Number(accInitial.trim() || '0');
+    const limitVal = accType === 'liability' ? Number(accLimit.trim() || '0') : 0;
+    if (!Number.isFinite(initVal) || !Number.isFinite(limitVal) || limitVal < 0) {
+      showToast('error', '请输入有效金额');
+      return;
+    }
+
+    setAccSaving(true);
+    try {
+      if (editingPm) {
+        await api.updatePaymentMethod(
+          editingPm.id,
+          trimmed,
+          editingPm.sort_order,
+          accType,
+          initVal,
+          limitVal
+        );
+        showToast('success', '账户已更新');
+      } else {
+        await api.createPaymentMethod(
+          trimmed,
+          paymentMethods.length + 1,
+          accType,
+          initVal,
+          limitVal
+        );
+        showToast('success', '账户已添加');
+      }
+      await onConfigMutated();
+      setAccountSheetOpen(false);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '保存账户失败');
+    } finally {
+      setAccSaving(false);
+    }
+  };
+
+  const handleCalibrate = async () => {
+    if (!selected || calibrating) return;
+    const val = Number(targetBalanceStr.trim());
+    if (!Number.isFinite(val)) {
+      showToast('error', '请输入有效的目标金额');
       return;
     }
     setCalibrating(true);
     try {
-      const res = await api.calibratePaymentMethod(calibrateTarget.id, parsedTarget);
-      setCalibrateTarget(null);
-      showToast(
-        'success',
-        `${calibrateTarget.name}已校准（${res.delta >= 0 ? '+' : '−'}¥${formatMoney(
-          Math.abs(res.delta),
-          { sign: 'none', withCurrency: false }
-        )}）`
-      );
-      await Promise.all([
-        onConfigMutated(),
-        queryClient.invalidateQueries({ queryKey: ['ledger', serverKey, 'netWorthTrend'] }),
-      ]);
+      const res = await api.calibratePaymentMethod(selected.stat.id, Math.round(val * 100) / 100);
+      lifecycle.impactLight();
+      showToast('success', `已校准（调整 ${formatMoney(res.delta)}）`);
+      setCalibrateMode(false);
+      setSelected(null);
+      await onConfigMutated();
     } catch (err) {
-      setCalibrateError(err instanceof Error ? err.message : '校准失败');
+      showToast('error', err instanceof Error ? err.message : '余额校准失败');
     } finally {
       setCalibrating(false);
     }
   };
 
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await api.deletePaymentMethod(deleteTarget.id);
+      showToast('success', `已删除账户「${deleteTarget.name}」`);
+      setDeleteTarget(null);
+      setSelected(null);
+      await onConfigMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '该账户已有账单引用，无法删除');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="资产概览"
+    <div className="mobile-dock-clearance">
+      <MobileHeader
+        title="资产"
+        scrolled={scrolled}
         actions={
-          !isMobile ? (
-            <>
-              <IconButton
-                label={assetsHidden ? '显示金额' : '隐藏金额'}
-                showTooltip
-                size={28}
-                onClick={toggleAssetsHidden}
-              >
-                {assetsHidden ? <EyeOffIcon size={15} /> : <EyeIcon size={15} />}
-              </IconButton>
-              <Button variant="ghost" size="sm" onClick={() => navigateToSettings('channels')}>
-                管理渠道
-                <ChevronRightIcon size={13} />
-              </Button>
-            </>
-          ) : undefined
-        }
-        mobileAction={
-          <IconButton
-            label={assetsHidden ? '显示金额' : '隐藏金额'}
-            size={36}
-            onClick={toggleAssetsHidden}
-          >
-            {assetsHidden ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
-          </IconButton>
-        }
-      />
-
-      {statsError && !statsLoaded ? (
-        <ErrorState message={statsError} onRetry={() => void refreshStatsSummary()} />
-      ) : !statsLoaded && statsLoading ? (
-        <div className="flex flex-col gap-4">
-          <Skeleton className="h-36 w-full rounded-[var(--ui-radius-card)]" />
-          <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
-          <div className="grid grid-cols-1 gap-4 min-[840px]:grid-cols-2">
-            <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
-            <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
-          </div>
-        </div>
-      ) : derived ? (
-        <>
-          <HeroBand
-            eyebrow="净资产"
-            primary={
-              assetsHidden ? (
-                MASK
-              ) : (
-                <>
-                  {derived.netAssets < 0 ? <span className="hero-amount-sign">−</span> : null}
-                  <span className="hero-amount-currency">¥</span>
-                  <span>
-                    {formatMoney(Math.abs(derived.netAssets), {
-                      sign: 'none',
-                      withCurrency: false,
-                    })}
-                  </span>
-                </>
-              )
-            }
-            metrics={[
-              {
-                label: '资产总计',
-                value: assetsHidden ? MASK : `¥${renderMoney(derived.totalAssets)}`,
-                tone: 'income',
-              },
-              {
-                label: '负债总计',
-                value: assetsHidden ? MASK : `¥${renderMoney(derived.totalLiabilities)}`,
-                tone: derived.totalLiabilities > 0 ? 'expense' : 'default',
-              },
-              {
-                label: '资产负债率',
-                value: assetsHidden
-                  ? MASK
-                  : derived.debtRatio === null
-                    ? '—'
-                    : formatPercent(derived.debtRatio),
-                tone: 'muted',
-              },
-            ]}
-            footer={
-              derived.assets.some((a) => a.share > 0) ? (
-                <div
-                  aria-label="正余额资产分布"
-                  className="flex h-1.5 w-full overflow-hidden rounded-[var(--ui-radius-pill)] bg-[var(--ui-control-track)]"
-                >
-                  {derived.assets.map((ch, idx) =>
-                    ch.share > 0 ? (
-                      <div
-                        key={ch.id}
-                        style={{
-                          width: `${ch.share}%`,
-                          backgroundColor: donutColor(idx),
-                          opacity: activeIndex !== null && activeIndex !== idx ? 0.25 : 1,
-                        }}
-                        className="h-full transition-opacity duration-150"
-                      />
-                    ) : null
-                  )}
-                </div>
-              ) : null
-            }
-          />
-
-          {trendQuery.isError ? (
-            <GroupedCard title="近 6 个月净资产趋势" padded>
-              <div className="flex items-center justify-between gap-3 py-1 text-[13px] text-[var(--ui-status-danger-fg)]">
-                <span>趋势数据加载失败</span>
-                <Button variant="secondary" size="xs" onClick={() => void trendQuery.refetch()}>
-                  重试
-                </Button>
-              </div>
-            </GroupedCard>
-          ) : trendData.length > 0 ? (
-            <GroupedCard
-              title="近 6 个月净资产趋势"
-              trailing={
-                sixMonthDelta !== null && !assetsHidden ? (
-                  <Badge tone={sixMonthDelta >= 0 ? 'success' : 'danger'}>
-                    近 6 月 {sixMonthDelta >= 0 ? '+' : '−'}¥
-                    {formatMoney(Math.abs(sixMonthDelta), { sign: 'none', withCurrency: false })}
-                  </Badge>
-                ) : null
-              }
-              padded
-            >
-              <NetWorthTrendChart data={trendData} masked={assetsHidden} />
-            </GroupedCard>
-          ) : null}
-
-          {derived.assets.length === 0 && derived.liabilities.length === 0 ? (
-            <EmptyState
-              icon={<BankIcon size={20} />}
-              title="暂无资产或负债渠道"
-              action={
-                <Button variant="primary" size="sm" onClick={() => navigateToSettings('channels')}>
-                  添加渠道
-                </Button>
-              }
-            />
-          ) : (
-            <div className="grid grid-cols-1 gap-4 min-[840px]:grid-cols-2">
-              {/* Asset Channels */}
-              <GroupedCard
-                title={
-                  <span className="inline-flex items-center gap-2">
-                    <BankIcon size={14} className="text-[var(--ui-text-muted)]" />
-                    资产渠道
-                  </span>
-                }
-                trailing={
-                  <span className="num text-[12.5px] font-medium text-[var(--ui-text-secondary)]">
-                    {assetsHidden ? MASK : `¥${renderMoney(derived.totalAssets)}`}
-                  </span>
-                }
-              >
-                {derived.assets.length === 0 ? (
-                  <p className="px-4 py-7 text-center text-[13px] text-[var(--ui-text-muted)]">
-                    暂无资产渠道
-                  </p>
-                ) : (
-                  <ul className="mono-list">
-                    {derived.assets.map((ch, idx) => {
-                      const canHighlight = ch.share > 0;
-                      const isOverdrawn = ch.remaining_balance < 0;
-                      return (
-                        <li
-                          key={ch.id}
-                          onMouseEnter={() => canHighlight && setActiveIndex(idx)}
-                          onMouseLeave={() => setActiveIndex(null)}
-                          className="flex items-center justify-between gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--ui-surface-interactive-hover)]"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                            <span
-                              aria-hidden="true"
-                              className="h-2 w-2 shrink-0 rounded-full"
-                              style={{
-                                backgroundColor: canHighlight
-                                  ? donutColor(idx)
-                                  : 'var(--ui-border-strong)',
-                              }}
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-[13.5px] font-medium text-[var(--ui-text-primary)]">
-                                {ch.name}
-                              </div>
-                              {canHighlight ? (
-                                <div className="num text-[11.5px] text-[var(--ui-text-muted)]">
-                                  占比 {formatPercent(ch.share)}
-                                </div>
-                              ) : isOverdrawn ? (
-                                <div className="text-[11.5px] text-[var(--ui-status-danger-fg)]">
-                                  已透支
-                                </div>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span
-                              className="num text-[14px] font-medium"
-                              style={{
-                                color: isOverdrawn
-                                  ? 'var(--ui-status-danger-fg)'
-                                  : 'var(--ui-text-primary)',
-                              }}
-                            >
-                              {assetsHidden ? (
-                                MASK
-                              ) : (
-                                <>
-                                  {isOverdrawn ? '−' : ''}
-                                  <span className="mr-0.5 text-[11.5px] text-[var(--ui-text-muted)]">
-                                    ¥
-                                  </span>
-                                  {formatMoney(Math.abs(ch.remaining_balance), {
-                                    sign: 'none',
-                                    withCurrency: false,
-                                  })}
-                                </>
-                              )}
-                            </span>
-                            <div className="row-actions-reveal">
-                              <IconButton
-                                label={`校准余额：${ch.name}`}
-                                size={26}
-                                showTooltip
-                                className="text-[var(--ui-text-muted)]"
-                                onClick={() =>
-                                  openCalibrate({
-                                    id: ch.id,
-                                    name: ch.name,
-                                    type: 'asset',
-                                    currentValue: ch.remaining_balance,
-                                  })
-                                }
-                              >
-                                <EditIcon size={13} />
-                              </IconButton>
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </GroupedCard>
-
-              {/* Liability Channels */}
-              <GroupedCard
-                title={
-                  <span className="inline-flex items-center gap-2">
-                    <CreditCardIcon size={14} className="text-[var(--ui-text-muted)]" />
-                    负债渠道
-                  </span>
-                }
-                trailing={
-                  <span className="num text-[12.5px] font-medium text-[var(--ui-text-secondary)]">
-                    {assetsHidden ? MASK : `¥${renderMoney(derived.totalLiabilities)}`}
-                  </span>
-                }
-              >
-                {derived.liabilities.length === 0 ? (
-                  <p className="px-4 py-7 text-center text-[13px] text-[var(--ui-text-muted)]">
-                    暂无负债渠道
-                  </p>
-                ) : (
-                  <ul className="mono-list">
-                    {derived.liabilities.map((ch) => {
-                      const highUsage = ch.credit_limit > 0 && ch.usage_rate >= 80;
-                      return (
-                        <li key={ch.id} className="flex flex-col gap-2 px-4 py-3">
-                          <div className="flex items-center justify-between gap-2.5">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className="truncate text-[13.5px] font-medium text-[var(--ui-text-primary)]">
-                                {ch.name}
-                              </span>
-                              {highUsage ? (
-                                <Badge tone="danger">
-                                  <WarningIcon size={11} />
-                                  高使用率
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <span
-                                className="num text-[14px] font-medium"
-                                style={{
-                                  color:
-                                    ch.current_debt > 0
-                                      ? 'var(--fin-expense)'
-                                      : 'var(--ui-text-primary)',
-                                }}
-                              >
-                                {assetsHidden ? (
-                                  MASK
-                                ) : (
-                                  <>
-                                    <span className="mr-0.5 text-[11.5px] opacity-70">¥</span>
-                                    {formatMoney(ch.current_debt, {
-                                      sign: 'none',
-                                      withCurrency: false,
-                                    })}
-                                  </>
-                                )}
-                              </span>
-                              <div className="row-actions-reveal">
-                                <IconButton
-                                  label={`校准欠款：${ch.name}`}
-                                  size={26}
-                                  showTooltip
-                                  className="text-[var(--ui-text-muted)]"
-                                  onClick={() =>
-                                    openCalibrate({
-                                      id: ch.id,
-                                      name: ch.name,
-                                      type: 'liability',
-                                      currentValue: ch.current_debt,
-                                    })
-                                  }
-                                >
-                                  <EditIcon size={13} />
-                                </IconButton>
-                              </div>
-                            </div>
-                          </div>
-
-                          {ch.credit_limit > 0 ? (
-                            <div className="flex flex-col gap-1.5">
-                              <ProgressRail
-                                ratio={ch.usage_rate}
-                                color={
-                                  highUsage
-                                    ? 'var(--ui-status-danger-fg)'
-                                    : 'var(--ui-accent-solid)'
-                                }
-                                height={4}
-                                ariaLabel={`${ch.name} 信用额度使用率`}
-                              />
-                              <div className="num flex items-center justify-between text-[11.5px] text-[var(--ui-text-muted)]">
-                                <span>
-                                  可用 {assetsHidden ? MASK : `¥${renderMoney(ch.remaining_credit)}`}
-                                </span>
-                                <span>
-                                  额度 {assetsHidden ? MASK : `¥${renderMoney(ch.credit_limit)}`} ·{' '}
-                                  {formatPercent(ch.usage_rate)}
-                                </span>
-                              </div>
-                            </div>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </GroupedCard>
-            </div>
-          )}
-
-          {isMobile && (derived.assets.length > 0 || derived.liabilities.length > 0) ? (
-            <div className="flex justify-center pt-1">
-              <Button variant="ghost" size="sm" onClick={() => navigateToSettings('channels')}>
-                管理渠道
-                <ChevronRightIcon size={13} />
-              </Button>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-
-      {/* Balance / Debt Calibration Dialog */}
-      <SheetDialog
-        open={Boolean(calibrateTarget)}
-        onClose={() => setCalibrateTarget(null)}
-        title={
-          calibrateTarget
-            ? `${calibrateTarget.name} · ${calibrateTarget.type === 'liability' ? '欠款校准' : '余额校准'}`
-            : '余额校准'
-        }
-        maxWidthClass="min-[840px]:max-w-[388px]"
-        busy={calibrating}
-        footer={
-          <div className="flex items-center gap-2">
+          <>
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setCalibrateTarget(null)}
-              disabled={calibrating}
+              iconOnly
+              aria-label={assetsHidden ? '显示金额' : '隐藏金额'}
+              onClick={() => {
+                lifecycle.impactLight();
+                toggleAssetsHidden();
+              }}
+            >
+              {assetsHidden ? (
+                <EyeOff size={17} strokeWidth={1.65} aria-hidden="true" />
+              ) : (
+                <Eye size={17} strokeWidth={1.65} aria-hidden="true" />
+              )}
+            </Button>
+            <Button variant="subtle" size="sm" onClick={openCreateAccount}>
+              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+              账户
+            </Button>
+          </>
+        }
+      />
+
+      {!statsLoaded && statsLoading ? (
+        <div className="flex flex-col gap-4 px-4 pt-2">
+          <Skeleton className="h-28 w-full rounded-[14px]" />
+          <Skeleton className="h-32 w-full rounded-[14px]" />
+          <Skeleton className="h-44 w-full rounded-[14px]" />
+        </div>
+      ) : statsError && !derived ? (
+        <ErrorState message={statsError} onRetry={() => void refreshStatsSummary()} />
+      ) : derived ? (
+        <div className="flex flex-col gap-6 px-4">
+          {/* Net Worth Hero */}
+          <section aria-label="净资产概览" className="pt-1 pb-4 hairline-b">
+            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">净资产</span>
+            <div className="mt-1 font-[var(--ui-font-display)] text-[30px] font-medium leading-9 tracking-tight tabular-nums text-[var(--ui-text-primary)]">
+              {mask(derived.netAssets, derived.netAssets < 0 ? 'auto' : 'none')}
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 pt-3 hairline-t">
+              <div className="flex flex-col">
+                <span className="text-[11px] text-[var(--ui-text-muted)]">总资产</span>
+                <span className="mt-0.5 text-[14px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+                  {mask(derived.totalAssets)}
+                </span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[11px] text-[var(--ui-text-muted)]">总负债</span>
+                <span className="mt-0.5 text-[14px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+                  {mask(derived.totalLiabilities)}
+                </span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[11px] text-[var(--ui-text-muted)]">负债率</span>
+                <span className="mt-0.5 text-[14px] font-medium tabular-nums text-[var(--ui-text-secondary)]">
+                  {assetsHidden
+                    ? '••%'
+                    : derived.debtRatio !== null
+                      ? formatPercent(derived.debtRatio)
+                      : '0.0%'}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* 6-Month Net Worth Curve */}
+          {trendQuery.data && trendQuery.data.length > 0 && (
+            <section aria-label="净资产走势">
+              <SectionLabel title="近 6 个月净资产" />
+              <NetWorthTrendChart data={trendQuery.data} hidden={assetsHidden} />
+            </section>
+          )}
+
+          {/* Asset Accounts */}
+          <section aria-label="资产账户">
+            <SectionLabel
+              title="资产账户"
+              trailing={
+                <span className="text-[12px] tabular-nums text-[var(--ui-text-muted)]">
+                  {derived.assets.length} 个
+                </span>
+              }
+            />
+            {derived.assets.length === 0 ? (
+              <EmptyState
+                title="暂无资产账户"
+                action={
+                  <Button variant="subtle" size="sm" onClick={openCreateAccount}>
+                    添加账户
+                  </Button>
+                }
+                className="py-6"
+              />
+            ) : (
+              <div className="surface-group">
+                {derived.assets.map((ch) => {
+                  const pm = paymentMethods.find((p) => p.id === ch.id) ?? null;
+                  const Icon = /银行|卡|储蓄/.test(ch.name) ? Landmark : Wallet;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        setCalibrateMode(false);
+                        setTargetBalanceStr(ch.remaining_balance.toFixed(2));
+                        setSelected({ kind: 'asset', stat: ch, pm });
+                      }}
+                      className="group-row-divider flex w-full items-center gap-3 px-4 py-3 text-left active:bg-[var(--ui-surface-interactive-hover)]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ui-surface-panel)] text-[var(--ui-text-secondary)]"
+                      >
+                        <Icon size={16} strokeWidth={1.65} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[15px] font-medium leading-5 text-[var(--ui-text-primary)]">
+                          {ch.name}
+                        </div>
+                        <div className="mt-0.5 text-[12px] tabular-nums text-[var(--ui-text-muted)]">
+                          占比 {assetsHidden ? '••%' : formatPercent(ch.share)}
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[15px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+                        {mask(ch.remaining_balance)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Liability & Credit Accounts */}
+          <section aria-label="信用与负债">
+            <SectionLabel
+              title="信用与负债"
+              trailing={
+                derived.credit && (
+                  <span className="text-[12px] tabular-nums text-[var(--ui-text-muted)]">
+                    额度使用 {assetsHidden ? '••%' : formatPercent(derived.credit.usage)}
+                  </span>
+                )
+              }
+            />
+            {derived.liabilities.length === 0 ? (
+              <div className="surface-panel px-4 py-3 text-[13px] text-[var(--ui-text-muted)]">
+                暂无信用或负债账户
+              </div>
+            ) : (
+              <div className="surface-group">
+                {derived.liabilities.map((ch) => {
+                  const pm = paymentMethods.find((p) => p.id === ch.id) ?? null;
+                  const tone =
+                    ch.usage_rate >= 80
+                      ? 'danger'
+                      : ch.usage_rate >= 50
+                        ? 'warning'
+                        : 'default';
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        setCalibrateMode(false);
+                        setTargetBalanceStr(ch.current_debt.toFixed(2));
+                        setSelected({ kind: 'liability', stat: ch, pm });
+                      }}
+                      className="group-row-divider flex w-full items-center gap-3 px-4 py-3 text-left active:bg-[var(--ui-surface-interactive-hover)]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ui-surface-panel)] text-[var(--ui-identity-lake)]"
+                      >
+                        <CreditCard size={16} strokeWidth={1.65} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-[15px] font-medium leading-5 text-[var(--ui-text-primary)]">
+                            {ch.name}
+                          </span>
+                          <span className="shrink-0 text-[15px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+                            {mask(ch.current_debt)}
+                          </span>
+                        </div>
+                        {ch.credit_limit > 0 && (
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <div className="flex-1">
+                              <ProgressBar percent={ch.usage_rate} tone={tone} height={3} />
+                            </div>
+                            <span className="shrink-0 text-[11px] tabular-nums text-[var(--ui-text-muted)]">
+                              可用 {mask(ch.remaining_credit)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : null}
+
+      {/* Account Action & Calibration Sheet */}
+      <FittedSheet
+        open={selected !== null}
+        onClose={() => {
+          setSelected(null);
+          setCalibrateMode(false);
+        }}
+        title={selected?.stat.name ?? '账户操作'}
+      >
+        {selected && (
+          <div className="flex flex-col gap-4 pb-2">
+            <div className="surface-group divide-y divide-[var(--ui-border-hairline)] text-[14px]">
+              <div className="flex justify-between px-4 py-2.5">
+                <span className="text-[var(--ui-text-muted)]">
+                  {selected.kind === 'asset' ? '当前余额' : '当前待还'}
+                </span>
+                <span className="font-medium tabular-nums">
+                  {formatMoney(
+                    selected.kind === 'asset'
+                      ? selected.stat.remaining_balance
+                      : selected.stat.current_debt,
+                    { sign: 'none' }
+                  )}
+                </span>
+              </div>
+              {selected.kind === 'liability' && selected.stat.credit_limit > 0 && (
+                <div className="flex justify-between px-4 py-2.5">
+                  <span className="text-[var(--ui-text-muted)]">授信额度</span>
+                  <span className="font-medium tabular-nums">
+                    {formatMoney(selected.stat.credit_limit, { sign: 'none' })}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {calibrateMode && (
+              <div className="flex flex-col gap-2 rounded-[14px] bg-[var(--ui-surface-subtle)] p-3">
+                <span className="text-[12px] text-[var(--ui-text-secondary)]">
+                  输入实际{selected.kind === 'asset' ? '余额' : '欠款'}（自动调整初始余额，不计入收支统计）
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={targetBalanceStr}
+                    onChange={(e) => setTargetBalanceStr(e.target.value.replace(/[^\d.-]/g, ''))}
+                    className="mobile-input !min-h-[38px] flex-1 tabular-nums"
+                  />
+                  <Button
+                    variant="solid"
+                    size="sm"
+                    loading={calibrating}
+                    onClick={() => void handleCalibrate()}
+                  >
+                    确认校准
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {selected.kind === 'liability' ? (
+                <Button
+                  variant="solid"
+                  size="md"
+                  onClick={() => {
+                    const id = selected.stat.id;
+                    setSelected(null);
+                    openCreateRecord({ type: 'repayment', paymentMethodId: id });
+                  }}
+                >
+                  <ArrowDownUp size={15} aria-hidden="true" />
+                  立即还款
+                </Button>
+              ) : (
+                <Button
+                  variant="solid"
+                  size="md"
+                  onClick={() => {
+                    const id = selected.stat.id;
+                    setSelected(null);
+                    openCreateRecord({ type: 'transfer', sourcePaymentMethodId: id });
+                  }}
+                >
+                  <ArrowLeftRight size={15} aria-hidden="true" />
+                  转出资金
+                </Button>
+              )}
+
+              <Button
+                variant="subtle"
+                size="md"
+                onClick={() => setCalibrateMode((v) => !v)}
+              >
+                <Scale size={15} aria-hidden="true" />
+                余额校准
+              </Button>
+
+              <Button
+                variant="subtle"
+                size="md"
+                onClick={() => {
+                  const id = selected.stat.id;
+                  setSelected(null);
+                  jumpToStream({ paymentMethodId: id });
+                }}
+              >
+                <ArrowUpRight size={15} aria-hidden="true" />
+                查看流水
+              </Button>
+
+              {selected.pm && (
+                <Button
+                  variant="subtle"
+                  size="md"
+                  onClick={() => openEditAccount(selected.pm!)}
+                >
+                  <Pencil size={15} aria-hidden="true" />
+                  编辑账户
+                </Button>
+              )}
+
+              {selected.pm && (
+                <Button
+                  variant="danger"
+                  size="md"
+                  onClick={() => setDeleteTarget(selected.pm)}
+                  className="col-span-2"
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  删除账户
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </FittedSheet>
+
+      {/* Add / Edit Account Sheet */}
+      <FittedSheet
+        open={accountSheetOpen}
+        onClose={() => setAccountSheetOpen(false)}
+        title={editingPm ? '编辑账户' : '添加账户'}
+        locked={accSaving}
+      >
+        <form onSubmit={(e) => void handleSaveAccount(e)} className="flex flex-col gap-3.5 pb-2">
+          <SegmentedControl
+            ariaLabel="账户类型"
+            options={ACCOUNT_TYPE_OPTIONS}
+            value={accType}
+            onValueChange={setAccType}
+            pageLevel
+            size="sm"
+          />
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">账户名称</label>
+            <input
+              type="text"
+              placeholder={accType === 'asset' ? '例如 招商储蓄卡、支付宝' : '例如 招行信用卡、花呗'}
+              value={accName}
+              onChange={(e) => setAccName(e.target.value)}
+              className="mobile-input"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+              {accType === 'asset' ? '初始余额（元）' : '初始欠款（元）'}
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={accInitial}
+              onChange={(e) => setAccInitial(e.target.value.replace(/[^\d.-]/g, ''))}
+              className="mobile-input tabular-nums"
+            />
+          </div>
+
+          {accType === 'liability' && (
+            <div className="flex flex-col gap-1">
+              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                信用额度（元，无则填 0）
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={accLimit}
+                onChange={(e) => setAccLimit(e.target.value.replace(/[^\d.]/g, ''))}
+                className="mobile-input tabular-nums"
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 hairline-t">
+            <Button
+              type="button"
+              variant="subtle"
+              size="md"
+              onClick={() => setAccountSheetOpen(false)}
             >
               取消
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={calibrating}
-              onClick={() => void handleConfirmCalibrate()}
-            >
-              确认校准
+            <Button type="submit" variant="solid" size="md" loading={accSaving}>
+              保存
             </Button>
           </div>
+        </form>
+      </FittedSheet>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除账户"
+        description={
+          deleteTarget
+            ? `删除账户「${deleteTarget.name}」？若已被历史账单引用，系统将拒绝删除以保护数据完整性。`
+            : ''
         }
-      >
-        {calibrateTarget ? (
-          <div className="flex flex-col gap-3.5">
-            <div className="flex items-center justify-between rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] px-3.5 py-2.5 text-[12.5px]">
-              <span className="text-[var(--ui-text-muted)]">
-                {calibrateTarget.type === 'liability' ? '当前账面欠款' : '当前账面余额'}
-              </span>
-              <span className="num font-medium text-[var(--ui-text-primary)]">
-                ¥{formatMoney(calibrateTarget.currentValue, { sign: 'none', withCurrency: false })}
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor="calibrate-amount"
-                className="text-[12px] font-medium text-[var(--ui-text-muted)]"
-              >
-                {calibrateTarget.type === 'liability' ? '实际当前欠款（元）' : '实际当前余额（元）'}
-              </label>
-              <input
-                id="calibrate-amount"
-                type="text"
-                inputMode="decimal"
-                value={calibrateInput}
-                aria-invalid={Boolean(calibrateError)}
-                aria-describedby={calibrateError ? 'calibrate-amount-err' : undefined}
-                onChange={(e) => {
-                  const re =
-                    calibrateTarget.type === 'liability'
-                      ? /^\d*\.?\d{0,2}$/
-                      : /^-?\d*\.?\d{0,2}$/;
-                  if (re.test(e.target.value)) {
-                    setCalibrateInput(e.target.value);
-                    setCalibrateError('');
-                  }
-                }}
-                className="mono-input num text-[15px] font-medium"
-              />
-            </div>
-
-            {previewDelta !== null && Math.abs(previewDelta) >= 0.005 ? (
-              <div className="flex items-center justify-between text-[12px] text-[var(--ui-text-secondary)]">
-                <span>校准差额 · 不计收支</span>
-                <span
-                  className="num font-medium"
-                  style={{
-                    color:
-                      calibrateTarget.type === 'liability'
-                        ? previewDelta > 0
-                          ? 'var(--fin-expense)'
-                          : 'var(--fin-income)'
-                        : previewDelta >= 0
-                          ? 'var(--fin-income)'
-                          : 'var(--fin-expense)',
-                  }}
-                >
-                  {previewDelta >= 0 ? '+' : '−'}¥
-                  {formatMoney(Math.abs(previewDelta), { sign: 'none', withCurrency: false })}
-                </span>
-              </div>
-            ) : null}
-
-            {calibrateError ? (
-              <p id="calibrate-amount-err" className="text-[12px] text-[var(--ui-status-danger-fg)]">
-                {calibrateError}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-      </SheetDialog>
+        confirmLabel="删除"
+        danger
+        busy={deleting}
+        onConfirm={() => void handleDeleteConfirm()}
+        onClose={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };

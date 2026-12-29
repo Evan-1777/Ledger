@@ -113,6 +113,22 @@ export const lifecycle = {
     void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
   },
 
+  impactSuccess(): void {
+    if (isMyGoPlatform()) {
+      mygoBridge.impactSuccess();
+      return;
+    }
+    if (!shouldUseCapacitorLifecycle()) return;
+    void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+  },
+
+  impactError(): void {
+    if (isMyGoPlatform()) {
+      mygoBridge.impactError();
+      return;
+    }
+  },
+
   async syncStatusBar(theme: 'light' | 'dark'): Promise<void> {
     if (isMyGoPlatform()) {
       mygoBridge.setStatusBar(theme);

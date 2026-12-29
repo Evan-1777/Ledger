@@ -1,41 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
+import {
+  Check,
+  CheckSquare,
+  Cloud,
+  CloudOff,
+  Copy,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { Button, SegmentedControl } from '../ui';
+import type { SegmentedOption } from '../ui';
 import { api } from '../lib/api';
 import type { Transaction, TransactionQuery } from '../lib/api';
-import { formatMoney } from '../lib/format';
-import { useAppShell } from '../components/AppShell';
-import {
-  CheckSquareIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  CloseIcon,
-  EditIcon,
-  FilterIcon,
-  PlusIcon,
-  ReceiptIcon,
-  RefundIcon,
-  SearchIcon,
-  TrashIcon,
-} from '../components/Icons';
-import {
-  AmountText,
-  Badge,
-  Button,
-  CapsuleTabs,
-  CircularProgressRing,
-  ConfirmDialog,
-  EmptyState,
-  ErrorState,
-  FilterChip,
-  IconButton,
-  OverflowMenu,
-  PageHeader,
-  ProgressRail,
-  SelectField,
-  SheetDialog,
-  Skeleton,
-} from '../components/primitives';
-import { useLedger } from '../state/LedgerContext';
+import { formatAmount, formatMoney } from '../lib/format';
+import { lifecycle } from '../native/lifecycle';
 import {
   buildMetaParts,
   buildQuerySummary,
@@ -48,44 +32,82 @@ import {
   isPartiallyRefunded,
   isRefunded,
   isUnfilteredQuery,
+  toLocalDateKey,
 } from './streamUtils';
-import { parsePositiveAmount } from './recordRules';
+import { useLedger } from '../state/LedgerContext';
+import { useMobileClient } from '../state/MobileClientContext';
+import { useAppShell } from '../components/AppShell';
+import {
+  CategoryAvatar,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  FittedSheet,
+  MobileHeader,
+  Skeleton,
+} from '../components/primitives';
 
-const TYPE_OPTIONS: Array<{ value: NonNullable<TransactionQuery['type']>; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'expense', label: '支出' },
-  { value: 'income', label: '收入' },
-  { value: 'transfer', label: '转账' },
-  { value: 'repayment', label: '还款' },
+const FILTER_TYPE_OPTIONS: readonly SegmentedOption<NonNullable<TransactionQuery['type']>>[] = [
+  { id: 'all', label: '全部' },
+  { id: 'expense', label: '支出' },
+  { id: 'income', label: '收入' },
+  { id: 'transfer', label: '转账' },
+  { id: 'repayment', label: '还款' },
 ];
 
-const TYPE_LABELS: Record<string, string> = {
+const TYPE_NAME: Record<Transaction['type'], string> = {
   expense: '支出',
   income: '收入',
   transfer: '转账',
   repayment: '还款',
 };
 
-function typeDotColor(type: string): string {
-  switch (type) {
-    case 'income':
-      return 'var(--fin-income)';
-    case 'transfer':
-      return 'var(--fin-transfer)';
-    case 'repayment':
-      return 'var(--fin-repay)';
-    default:
-      return 'var(--fin-expense)';
+/** 7-day compact spark bars computed directly from recent transactions */
+function buildRecent7DayBars(
+  transactions: Transaction[],
+  excludedCategoryIds: ReadonlySet<number>,
+  kind: 'expense' | 'income'
+): number[] {
+  const now = new Date();
+  const keys: string[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    keys.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
   }
+  const totals = new Map<string, number>(keys.map((k) => [k, 0]));
+  for (const tx of transactions) {
+    if (tx.type !== kind) continue;
+    if (excludedCategoryIds.has(tx.category_id)) continue;
+    const key = toLocalDateKey(tx.transacted_at);
+    if (!totals.has(key)) continue;
+    const net = getNetEffectiveAmount(tx);
+    if (net > 0) totals.set(key, (totals.get(key) ?? 0) + net);
+  }
+  return keys.map((k) => totals.get(k) ?? 0);
 }
 
-function formatFullDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+const MiniSparkBars: FC<{ values: number[]; color: string }> = ({ values, color }) => {
+  const max = Math.max(...values, 1);
+  return (
+    <div className="mt-2 flex h-[22px] items-end gap-[4px]" aria-hidden="true">
+      {values.map((v, i) => {
+        const pct = v <= 0 ? 12 : Math.max(18, Math.round((v / max) * 100));
+        return (
+          <span
+            key={i}
+            className="flex-1 rounded-[3px]"
+            style={{
+              height: `${pct}%`,
+              background: v <= 0 ? 'var(--ui-surface-panel)' : color,
+              opacity: v <= 0 ? 1 : i === values.length - 1 ? 1 : 0.72,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+};
 
 export const StreamPage: FC = () => {
   const {
@@ -107,72 +129,114 @@ export const StreamPage: FC = () => {
     showToast,
   } = useLedger();
 
-  const { openNewRecord, openEditRecord, streamSearchInputRef, isMobile, setMobileDockHidden } =
-    useAppShell();
+  const {
+    scrolled,
+    setActiveTab,
+    openCreateRecord,
+    openEditRecord,
+    openDuplicateRecord,
+    setFabHidden,
+  } = useAppShell();
 
-  // Desktop wide-viewport inspector detection (>= 1200px shows full-height right detail pane)
-  const [isWideDesktop, setIsWideDesktop] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1200 : false
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResize = () => setIsWideDesktop(window.innerWidth >= 1200);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+  const mobileClient = useMobileClient();
 
-  const [selectedTxId, setSelectedTxId] = useState<number | null>(null);
-
-  // Debounced search input
+  // Search with 300ms debounce
   const [searchInput, setSearchInput] = useState(transactionQuery.q ?? '');
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     setSearchInput(transactionQuery.q ?? '');
   }, [transactionQuery.q]);
 
-  useEffect(() => {
-    const trimmed = searchInput.trim();
-    const current = (transactionQuery.q ?? '').trim();
-    if (trimmed === current) return;
-    const timer = setTimeout(() => {
-      setTransactionQuery({ ...transactionQuery, q: trimmed || undefined });
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      setTransactionQuery({ ...transactionQuery, q: value.trim() || undefined });
     }, 300);
-    return () => clearTimeout(timer);
-  }, [searchInput, transactionQuery, setTransactionQuery]);
+  };
 
-  // 5D Draft Filter Drawer
+  const clearSearch = () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setSearchInput('');
+    setTransactionQuery({ ...transactionQuery, q: undefined });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  // Filter sheet draft state
   const [filterOpen, setFilterOpen] = useState(false);
-  const [draftFilter, setDraftFilter] = useState<TransactionQuery>(transactionQuery);
+  const [draftQuery, setDraftQuery] = useState<TransactionQuery>(transactionQuery);
 
-  const openFilterDrawer = () => {
-    setDraftFilter({ ...transactionQuery });
+  const openFilterSheet = () => {
+    setDraftQuery({ ...transactionQuery });
     setFilterOpen(true);
   };
 
-  // Single Delete Confirmation
-  const [pendingDelete, setPendingDelete] = useState<Transaction | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const applyFilter = () => {
+    setTransactionQuery({ ...draftQuery, q: searchInput.trim() || undefined });
+    setFilterOpen(false);
+  };
 
-  // Partial / Full Refund Dialog
-  const [refundTarget, setRefundTarget] = useState<Transaction | null>(null);
-  const [refundInput, setRefundInput] = useState('');
-  const [refundSubmitting, setRefundSubmitting] = useState(false);
-  const [refundError, setRefundError] = useState('');
+  const resetFilter = () => {
+    const next: TransactionQuery = { type: 'all', q: searchInput.trim() || undefined };
+    setDraftQuery(next);
+    setTransactionQuery(next);
+    setFilterOpen(false);
+  };
 
-  // Batch Selection Mode
+  const clearAllFilters = () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setSearchInput('');
+    setTransactionQuery({ type: 'all' });
+  };
+
+  // Detail sheet state
+  const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [refundMode, setRefundMode] = useState(false);
+  const [refundAmountStr, setRefundAmountStr] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+
+  // Sync selectedTx with fresh list data
+  useEffect(() => {
+    if (!selectedTx) return;
+    const fresh = transactions.find((t) => t.id === selectedTx.id);
+    if (fresh) {
+      setSelectedTx(fresh);
+    }
+  }, [transactions, selectedTx]);
+
+  // Batch select mode
   const [batchMode, setBatchMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [batchEditOpen, setBatchEditOpen] = useState(false);
+  const [batchConfirmDelete, setBatchConfirmDelete] = useState(false);
+  const [batchCategoryId, setBatchCategoryId] = useState<number>(0);
+  const [batchTagId, setBatchTagId] = useState<number>(0);
+  const [batchPaymentMethodId, setBatchPaymentMethodId] = useState<number>(0);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   useEffect(() => {
-    setMobileDockHidden(batchMode);
-    return () => setMobileDockHidden(false);
-  }, [batchMode, setMobileDockHidden]);
+    setFabHidden(batchMode);
+    return () => setFabHidden(false);
+  }, [batchMode, setFabHidden]);
 
-  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
-  const [batchEditOpen, setBatchEditOpen] = useState(false);
-  const [batchCatId, setBatchCatId] = useState<number | ''>('');
-  const [batchTagId, setBatchTagId] = useState<number | ''>('');
-  const [batchPmId, setBatchPmId] = useState<number | ''>('');
-  const [batchBusy, setBatchBusy] = useState(false);
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setSelectedIds([]);
+  };
+
+  const toggleSelectTx = (id: number) => {
+    lifecycle.impactLight();
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const excludedCategoryIds = useMemo(
     () => new Set(categories.filter((c) => c.exclude_from_stats).map((c) => c.id)),
@@ -184,160 +248,98 @@ export const StreamPage: FC = () => {
     [transactions, excludedCategoryIds]
   );
 
-  const flatOrderedIds = useMemo(
-    () => dayGroups.flatMap((g) => g.items.map((t) => t.id)),
-    [dayGroups]
-  );
-
-  const activeTx = useMemo(
-    () => (selectedTxId !== null ? transactions.find((t) => t.id === selectedTxId) ?? null : null),
-    [transactions, selectedTxId]
-  );
-
-  const activeTxIndex = useMemo(
-    () => (activeTx ? flatOrderedIds.indexOf(activeTx.id) : -1),
-    [activeTx, flatOrderedIds]
-  );
-
-  const querySummary = useMemo(
+  const unfiltered = isUnfilteredQuery(transactionQuery);
+  const activeSummaryChips = useMemo(
     () => buildQuerySummary(transactionQuery, categories, paymentMethods),
     [transactionQuery, categories, paymentMethods]
   );
 
-  const unfiltered = isUnfilteredQuery(transactionQuery);
-  const activeFilterCount =
-    (transactionQuery.type && transactionQuery.type !== 'all' ? 1 : 0) +
-    (transactionQuery.categoryId ? 1 : 0) +
-    (transactionQuery.tagId ? 1 : 0) +
-    (transactionQuery.paymentMethodId ? 1 : 0);
+  const activeFilterCount = useMemo(() => {
+    let n = 0;
+    if (transactionQuery.type && transactionQuery.type !== 'all') n += 1;
+    if (transactionQuery.categoryId) n += 1;
+    if (transactionQuery.paymentMethodId) n += 1;
+    return n;
+  }, [transactionQuery]);
 
-  const draftCategories = useMemo(() => {
-    if (draftFilter.type === 'expense' || draftFilter.type === 'income') {
-      return categories.filter((c) => c.type === draftFilter.type);
-    }
-    return categories.filter((c) => c.type !== 'system');
-  }, [categories, draftFilter.type]);
-
-  const draftSelectedCategory = useMemo(
-    () => draftCategories.find((c) => c.id === draftFilter.categoryId) ?? null,
-    [draftCategories, draftFilter.categoryId]
+  const expenseBars = useMemo(
+    () => buildRecent7DayBars(transactions, excludedCategoryIds, 'expense'),
+    [transactions, excludedCategoryIds]
+  );
+  const incomeBars = useMemo(
+    () => buildRecent7DayBars(transactions, excludedCategoryIds, 'income'),
+    [transactions, excludedCategoryIds]
   );
 
-  const selectedTransactions = useMemo(
-    () => transactions.filter((t) => selectedIds.has(t.id)),
-    [transactions, selectedIds]
-  );
-
-  const batchCommonType = useMemo(() => {
-    if (selectedTransactions.length === 0) return null;
-    const first = selectedTransactions[0].type;
-    return selectedTransactions.every((t) => t.type === first) ? first : 'mixed';
-  }, [selectedTransactions]);
-
-  const batchEditableCategories = useMemo(() => {
-    if (batchCommonType === 'expense' || batchCommonType === 'income') {
-      return categories.filter((c) => c.type === batchCommonType && c.tags.length > 0);
-    }
-    return [];
-  }, [categories, batchCommonType]);
-
-  const toggleSelect = (id: number) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const exitBatchMode = () => {
-    setBatchMode(false);
-    setSelectedIds(new Set());
-  };
-
-  const handleDelete = async () => {
-    if (!pendingDelete) return;
-    setDeleting(true);
-    try {
-      const deletedId = pendingDelete.id;
-      await api.deleteTransaction(deletedId);
-      setPendingDelete(null);
-      if (selectedTxId === deletedId) {
-        const nextIdx =
-          activeTxIndex >= 0 && activeTxIndex + 1 < flatOrderedIds.length
-            ? activeTxIndex + 1
-            : activeTxIndex > 0
-              ? activeTxIndex - 1
-              : -1;
-        setSelectedTxId(nextIdx >= 0 ? flatOrderedIds[nextIdx] : null);
+  // Refund handlers
+  const handleRefundSubmit = async () => {
+    if (!selectedTx || actionBusy) return;
+    const raw = refundAmountStr.trim();
+    const maxAmt = Math.abs(selectedTx.amount);
+    let amount: number | undefined;
+    if (raw) {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0 || n > maxAmt + 0.001) {
+        showToast('error', `退款金额需在 0.01 至 ${maxAmt.toFixed(2)} 元之间`);
+        return;
       }
-      showToast('success', '已删除账单');
-      await onTransactionMutated();
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '删除失败');
-    } finally {
-      setDeleting(false);
+      amount = Math.round(n * 100) / 100;
     }
-  };
 
-  const openRefundDialog = (tx: Transaction) => {
-    setRefundTarget(tx);
-    const existingRefund = getRefundAmount(tx);
-    setRefundInput(
-      existingRefund > 0 ? existingRefund.toFixed(2) : Math.abs(tx.amount).toFixed(2)
-    );
-    setRefundError('');
-  };
-
-  const handleConfirmRefund = async () => {
-    if (!refundTarget) return;
-    const parsed = parsePositiveAmount(refundInput);
-    const maxAmt = Math.abs(refundTarget.amount);
-    if (!parsed) {
-      setRefundError('请输入大于 0 的退款金额');
-      return;
-    }
-    if (parsed > maxAmt + 0.0001) {
-      setRefundError(`退款金额不能超过原金额 ¥${maxAmt.toFixed(2)}`);
-      return;
-    }
-    setRefundSubmitting(true);
+    setActionBusy(true);
     try {
-      await api.refundTransaction(refundTarget.id, parsed);
-      setRefundTarget(null);
-      showToast(
-        'success',
-        Math.abs(parsed - maxAmt) < 0.005
-          ? '已标记全额退款'
-          : `已记录部分退款 ¥${parsed.toFixed(2)}`
-      );
+      const updated = await api.refundTransaction(selectedTx.id, amount);
+      setSelectedTx(updated);
+      setRefundMode(false);
+      setRefundAmountStr('');
+      showToast('success', '已记录退款');
       await onTransactionMutated();
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '退款操作失败');
+      showToast('error', err instanceof Error ? err.message : '退款失败');
     } finally {
-      setRefundSubmitting(false);
+      setActionBusy(false);
     }
   };
 
   const handleCancelRefund = async (tx: Transaction) => {
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
-      await api.cancelRefundTransaction(tx.id);
+      const updated = await api.cancelRefundTransaction(tx.id);
+      setSelectedTx(updated);
       showToast('success', '已撤销退款');
       await onTransactionMutated();
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '撤销退款失败');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await api.deleteTransaction(deleteTarget.id);
+      showToast('success', '账单已删除');
+      setDeleteTarget(null);
+      setSelectedTx(null);
+      await onTransactionMutated();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '删除失败');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleBatchDelete = async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
+    if (selectedIds.length === 0 || batchBusy) return;
     setBatchBusy(true);
     try {
-      const res = await api.batchDeleteTransactions(ids);
-      setBatchDeleteOpen(false);
-      exitBatchMode();
+      const res = await api.batchDeleteTransactions(selectedIds);
       showToast('success', `已删除 ${res.deleted} 笔账单`);
+      setBatchConfirmDelete(false);
+      exitBatchMode();
       await onTransactionMutated();
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '批量删除失败');
@@ -347,1170 +349,844 @@ export const StreamPage: FC = () => {
   };
 
   const handleBatchUpdate = async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    const payload: {
-      ids: number[];
-      category_id?: number;
-      tag_id?: number;
-      payment_method_id?: number;
-    } = { ids };
-    if (batchCatId !== '' && batchTagId !== '') {
-      payload.category_id = Number(batchCatId);
-      payload.tag_id = Number(batchTagId);
-    }
-    if (batchPmId !== '') {
-      payload.payment_method_id = Number(batchPmId);
-    }
-    if (!payload.category_id && !payload.payment_method_id) {
+    if (selectedIds.length === 0 || batchBusy) return;
+    if (!batchCategoryId && !batchPaymentMethodId) {
       showToast('error', '请至少选择一项要修改的属性');
       return;
     }
     setBatchBusy(true);
     try {
+      const payload: {
+        ids: number[];
+        category_id?: number;
+        tag_id?: number;
+        payment_method_id?: number;
+      } = { ids: selectedIds };
+      if (batchCategoryId) {
+        payload.category_id = batchCategoryId;
+        if (batchTagId) payload.tag_id = batchTagId;
+      }
+      if (batchPaymentMethodId) {
+        payload.payment_method_id = batchPaymentMethodId;
+      }
       const res = await api.batchUpdateTransactions(payload);
-      setBatchEditOpen(false);
-      exitBatchMode();
       showToast('success', `已更新 ${res.updated} 笔账单`);
+      setBatchEditOpen(false);
+      setBatchCategoryId(0);
+      setBatchTagId(0);
+      setBatchPaymentMethodId(0);
+      exitBatchMode();
       await onTransactionMutated();
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '批量更新失败');
+      showToast('error', err instanceof Error ? err.message : '批量修改失败');
     } finally {
       setBatchBusy(false);
     }
   };
 
-  const monthExpense = statsSummary?.month_expense ?? 0;
-  const monthIncome = statsSummary?.month_income ?? 0;
-  const monthBalance = statsSummary?.month_balance ?? monthIncome - monthExpense;
-  const monthTotal = monthExpense + monthIncome;
-  const expenseRatio = monthTotal > 0 ? (monthExpense / monthTotal) * 100 : 0;
+  // MyGo topbar sync pill
+  const renderSyncPill = () => {
+    if (!mobileClient.enabled || !mobileClient.settings.show_sync_badge || !mobileClient.status) {
+      return null;
+    }
+    const st = mobileClient.status;
+    let label: string;
+    let tone: 'default' | 'success' | 'warning' | 'danger' = 'default';
+    let Icon: typeof Cloud;
 
-  const showDesktopInspector = isWideDesktop && !isMobile && activeTx !== null && !batchMode;
-
-  const renderTransactionRow = (tx: Transaction) => {
-    const txTime = tx.transacted_at ? formatTime(tx.transacted_at) : '';
-    const metaWithoutTime = buildMetaParts({ ...tx, transacted_at: null });
-    const refunded = isRefunded(tx);
-    const fullRefund = isFullyRefunded(tx);
-    const partialRefund = isPartiallyRefunded(tx);
-    const refundAmt = getRefundAmount(tx);
-    const netAmt = getNetEffectiveAmount(tx);
-    const canRefund = tx.type === 'expense' || tx.type === 'income';
-    const isBatchSelected = selectedIds.has(tx.id);
-    const isInspectorSelected = showDesktopInspector && activeTx?.id === tx.id;
-
-    const menuItems = [
-      {
-        label: '编辑',
-        icon: <EditIcon size={14} />,
-        onSelect: () => openEditRecord(tx),
-      },
-      ...(canRefund
-        ? [
-            {
-              label: refunded ? '调整退款金额' : '退款',
-              icon: <RefundIcon size={14} />,
-              onSelect: () => openRefundDialog(tx),
-            },
-            ...(refunded
-              ? [
-                  {
-                    label: '撤销退款',
-                    icon: <RefundIcon size={14} />,
-                    onSelect: () => void handleCancelRefund(tx),
-                  },
-                ]
-              : []),
-          ]
-        : []),
-      {
-        label: '删除',
-        icon: <TrashIcon size={14} />,
-        danger: true,
-        onSelect: () => setPendingDelete(tx),
-      },
-    ];
-
-    const handleRowPrimaryClick = () => {
-      if (batchMode) {
-        toggleSelect(tx.id);
-        return;
-      }
-      if (isWideDesktop && !isMobile) {
-        setSelectedTxId((prev) => (prev === tx.id ? null : tx.id));
-        return;
-      }
-      openEditRecord(tx);
-    };
+    if (mobileClient.syncing) {
+      label = '同步中';
+      Icon = RefreshCw;
+    } else if (st.failed_ops > 0) {
+      label = `失败 ${st.failed_ops}`;
+      tone = 'danger';
+      Icon = CloudOff;
+    } else if (!st.connected) {
+      label = '仅本地';
+      Icon = CloudOff;
+    } else if (st.pending_ops > 0) {
+      label = `待同步 ${st.pending_ops}`;
+      tone = 'warning';
+      Icon = Cloud;
+    } else if (!st.online) {
+      label = '无网络';
+      tone = 'warning';
+      Icon = CloudOff;
+    } else {
+      label = '已同步';
+      tone = 'success';
+      Icon = Cloud;
+    }
 
     return (
-      <li
-        key={tx.id}
-        data-selected={isBatchSelected || isInspectorSelected ? 'true' : undefined}
-        className={`flex items-center gap-2.5 rounded-[var(--ui-radius-ctrl)] px-2.5 py-2 transition-colors duration-150 ${
-          isBatchSelected || isInspectorSelected
-            ? 'bg-[var(--ui-accent-soft)]'
-            : 'hover:bg-[var(--ui-surface-interactive-hover)]'
-        }`}
+      <button
+        type="button"
+        onClick={() => {
+          if (st.connected && !mobileClient.syncing) {
+            void mobileClient.syncNow(false).catch(() => {});
+          } else {
+            setActiveTab('settings');
+          }
+        }}
+        aria-label={`同步状态：${label}`}
+        className="soft-tag cursor-pointer !py-1 !px-2"
+        data-tone={tone === 'default' ? undefined : tone}
       >
-        {batchMode ? (
-          <input
-            type="checkbox"
-            aria-label={`选择 ${tx.description}`}
-            checked={isBatchSelected}
-            onChange={() => toggleSelect(tx.id)}
-            className="h-4 w-4 shrink-0 accent-[var(--ui-accent-solid)] cursor-pointer"
-          />
-        ) : (
-          <span
-            aria-hidden="true"
-            className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{ backgroundColor: typeDotColor(tx.type) }}
-          />
-        )}
-
-        <button
-          type="button"
-          onClick={handleRowPrimaryClick}
-          className="min-w-0 flex-1 rounded-[6px] text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ui-border-focus)]"
-        >
-          <div className="flex items-center gap-2">
-            <span className="truncate text-[13.5px] font-medium text-[var(--ui-text-primary)]">
-              {tx.description}
-            </span>
-            {excludedCategoryIds.has(tx.category_id) ? (
-              <Badge tone="neutral">不计统计</Badge>
-            ) : null}
-          </div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] text-[var(--ui-text-muted)]">
-            <span className="min-w-0 truncate">{metaWithoutTime.join(' · ')}</span>
-            {txTime ? (
-              <span className="num shrink-0 whitespace-nowrap">
-                {metaWithoutTime.length > 0 ? `· ${txTime}` : txTime}
-              </span>
-            ) : null}
-          </div>
-        </button>
-
-        <div className="flex shrink-0 flex-col items-end">
-          {partialRefund ? (
-            <>
-              <AmountText
-                amount={tx.type === 'expense' ? -netAmt : netAmt}
-                type={tx.type}
-                className="text-[14px]"
-              />
-              <div className="mt-0.5 flex items-center gap-1.5">
-                <span className="num hidden text-[11px] text-[var(--ui-text-muted)] line-through min-[600px]:inline">
-                  ¥{formatMoney(Math.abs(tx.amount), { sign: 'none', withCurrency: false })}
-                </span>
-                <Badge tone="warning">
-                  已退 ¥{formatMoney(refundAmt, { sign: 'none', withCurrency: false })}
-                </Badge>
-              </div>
-            </>
-          ) : (
-            <>
-              <AmountText
-                amount={tx.amount}
-                type={tx.type}
-                amountCents={tx.amount_cents}
-                strikethrough={fullRefund}
-                className="text-[14px]"
-              />
-              {fullRefund ? (
-                <Badge tone="neutral" className="mt-0.5">
-                  已退款
-                </Badge>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        {!batchMode ? (
-          <div className="row-actions-reveal shrink-0">
-            <OverflowMenu label={`更多操作：${tx.description}`} items={menuItems} size={28} />
-          </div>
-        ) : null}
-      </li>
+        <Icon
+          size={12}
+          strokeWidth={1.8}
+          className={mobileClient.syncing ? 'animate-spin' : undefined}
+          aria-hidden="true"
+        />
+        <span>{label}</span>
+      </button>
     );
   };
 
+  const draftCategories = useMemo(() => {
+    if (draftQuery.type === 'expense') return categories.filter((c) => c.type === 'expense');
+    if (draftQuery.type === 'income') return categories.filter((c) => c.type === 'income');
+    return categories.filter((c) => c.type !== 'system');
+  }, [categories, draftQuery.type]);
+
+  const draftSelectedCategory = useMemo(
+    () => draftCategories.find((c) => c.id === draftQuery.categoryId) ?? null,
+    [draftCategories, draftQuery.categoryId]
+  );
+
+  const batchEditableCategories = useMemo(
+    () => categories.filter((c) => c.type !== 'system'),
+    [categories]
+  );
+  const batchSelectedCategory = useMemo(
+    () => batchEditableCategories.find((c) => c.id === batchCategoryId) ?? null,
+    [batchEditableCategories, batchCategoryId]
+  );
+
   return (
-    <div className={isMobile ? 'flex flex-col gap-3.5' : 'flex min-h-0 flex-1'}>
-      {/* Main List Column */}
-      <div
-        className={
-          isMobile
-            ? 'flex flex-col gap-3.5'
-            : 'flex min-w-0 flex-1 flex-col'
+    <div className="mobile-dock-clearance--fab">
+      <MobileHeader
+        title="账目流水"
+        scrolled={scrolled}
+        actions={
+          <>
+            {renderSyncPill()}
+            <Button
+              variant={batchMode ? 'solid' : 'ghost'}
+              size="sm"
+              iconOnly
+              aria-label={batchMode ? '退出批量选择' : '批量选择'}
+              onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
+            >
+              <CheckSquare size={17} strokeWidth={1.65} aria-hidden="true" />
+            </Button>
+          </>
         }
-      >
-        {/* Desktop 44px Co-linear Collection Toolbar (spans ONLY list column per .ui-design 02 §2) */}
-        {!isMobile ? (
-          <div className="workspace-toolbar justify-between">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h1 className="truncate text-[15px] font-medium leading-[20px] tracking-[-0.01em] text-[var(--ui-text-primary)]">
-                账目流水
-              </h1>
-              {transactionsLoaded ? (
-                <span className="num text-[12px] text-[var(--ui-text-muted)]">
-                  {transactions.length}
-                </span>
-              ) : null}
-            </div>
+      />
 
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="relative w-[196px] min-[1100px]:w-[228px] max-w-[260px]">
-                <SearchIcon
-                  size={13}
-                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
-                />
-                <input
-                  ref={streamSearchInputRef}
-                  type="search"
-                  aria-label="搜索账单"
-                  placeholder="搜索账单"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  className="mono-input mono-input-toolbar !bg-[var(--ui-surface-subtle)] !border-transparent focus:!bg-[var(--ui-surface-elevated)] focus:!border-[var(--ui-border-focus)] pl-7 pr-7"
-                />
-                {searchInput ? (
-                  <button
-                    type="button"
-                    aria-label="清除搜索"
-                    onClick={() => {
-                      setSearchInput('');
-                      setTransactionQuery({ ...transactionQuery, q: undefined });
-                    }}
-                    className="touch-target absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
-                  >
-                    <CloseIcon size={12} />
-                  </button>
-                ) : null}
-              </div>
-
-              <CapsuleTabs<NonNullable<TransactionQuery['type']>>
-                value={transactionQuery.type ?? 'all'}
-                onChange={(next) => setTransactionQuery({ ...transactionQuery, type: next })}
-                ariaLabel="账单类型筛选"
-                options={TYPE_OPTIONS}
-              />
-
-              <button
-                type="button"
-                aria-label="筛选"
-                onClick={openFilterDrawer}
-                className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--ui-radius-ctrl)] px-2.5 text-[12.5px] font-medium transition-colors duration-150 cursor-pointer ${
-                  activeFilterCount > 0
-                    ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
-                    : 'text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)]'
-                }`}
-              >
-                <FilterIcon size={13} />
-                <span>筛选</span>
-                {activeFilterCount > 0 ? (
-                  <span
-                    aria-hidden="true"
-                    className="num inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] px-1 text-[10px] font-medium leading-none text-[var(--ui-accent-contrast)]"
-                  >
-                    {activeFilterCount}
-                  </span>
-                ) : null}
-              </button>
-
-              <IconButton
-                label={batchMode ? '退出批量选择' : '批量管理'}
-                active={batchMode}
-                showTooltip
-                size={28}
-                onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
-              >
-                <CheckSquareIcon size={14} />
-              </IconButton>
-            </div>
-          </div>
-        ) : (
-          <PageHeader
-            title="账目流水"
-            mobileAction={
-              <IconButton
-                label={batchMode ? '退出批量选择' : '批量管理'}
-                active={batchMode}
-                size={36}
-                onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
-              >
-                <CheckSquareIcon size={17} />
-              </IconButton>
-            }
-          />
-        )}
-
-        <div
-          className={
-            isMobile
-              ? 'flex flex-col gap-3.5'
-              : 'mx-auto flex w-full max-w-[920px] flex-1 flex-col gap-4 px-5 pt-2 pb-10'
-          }
+      {/* Monthly Dual-Metric Summary (clean canvas strip, baseline-aligned across 320–430px) */}
+      {unfiltered && statsSummary && (
+        <section
+          aria-label="本月收支概览"
+          className="px-4 pt-1 pb-3.5 hairline-b"
         >
-          {/* Compact Month Metric Strip */}
-          <section className={isMobile ? 'mono-mobile-card p-3.5' : 'mono-subtle-card px-4 py-3'}>
-            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
-              <div className="grid flex-1 grid-cols-2 gap-3 min-[360px]:grid-cols-3 min-[360px]:gap-4">
-                <div className="min-w-0">
-                  <div className="text-[11.5px] text-[var(--ui-text-muted)]">本月支出</div>
-                  <div
-                    className="num mt-0.5 truncate text-[15px] font-medium min-[600px]:text-[16px]"
-                    style={{ color: 'var(--fin-expense)' }}
-                  >
-                    ¥{formatMoney(monthExpense, { sign: 'none', withCurrency: false })}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11.5px] text-[var(--ui-text-muted)]">本月收入</div>
-                  <div
-                    className="num mt-0.5 truncate text-[15px] font-medium min-[600px]:text-[16px]"
-                    style={{ color: 'var(--fin-income)' }}
-                  >
-                    ¥{formatMoney(monthIncome, { sign: 'none', withCurrency: false })}
-                  </div>
-                </div>
-                <div className="col-span-2 min-w-0 border-t border-[var(--ui-border-hairline)] pt-2 min-[360px]:col-span-1 min-[360px]:border-t-0 min-[360px]:pt-0">
-                  <div className="text-[11.5px] text-[var(--ui-text-muted)]">本月结余</div>
-                  <div className="num mt-0.5 truncate text-[15px] font-medium text-[var(--ui-text-primary)] min-[600px]:text-[16px]">
-                    {formatMoney(monthBalance)}
-                  </div>
-                </div>
-              </div>
+          <div className="grid grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('stats')}
+              className="flex min-w-0 flex-col pr-3.5 text-left hairline-r active:opacity-80"
+            >
+              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--ui-text-muted)]">
+                本月支出
+              </span>
+              <span className="mt-1 truncate font-[var(--ui-font-display)] text-[20px] min-[360px]:text-[22px] font-medium leading-7 tracking-tight text-[var(--ui-text-primary)] tabular-nums">
+                {formatMoney(statsSummary.month_expense, { sign: 'none' })}
+              </span>
+              <MiniSparkBars values={expenseBars} color="var(--ui-text-primary)" />
+            </button>
 
-              {monthTotal > 0 && !isMobile ? (
-                <div
-                  className="hidden shrink-0 items-center gap-2 min-[720px]:flex"
-                  title={`本月支出占收支总额 ${Math.round(expenseRatio)}%`}
-                >
-                  <CircularProgressRing
-                    ratio={expenseRatio}
-                    size={22}
-                    strokeWidth={2.4}
-                    color="var(--fin-expense)"
-                    ariaLabel="本月支出与收入占比"
-                  />
-                  <div className="flex flex-col leading-tight">
-                    <span className="text-[10.5px] text-[var(--ui-text-muted)]">支出比</span>
-                    <span className="num text-[12px] font-medium text-[var(--ui-text-secondary)]">
-                      {Math.round(expenseRatio)}%
-                    </span>
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('stats')}
+              className="flex min-w-0 flex-col pl-3.5 text-left active:opacity-80"
+            >
+              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--ui-text-muted)]">
+                本月收入
+              </span>
+              <span className="mt-1 truncate font-[var(--ui-font-display)] text-[20px] min-[360px]:text-[22px] font-medium leading-7 tracking-tight text-[var(--fin-income)] tabular-nums">
+                {formatMoney(statsSummary.month_income, { sign: 'none' })}
+              </span>
+              <MiniSparkBars values={incomeBars} color="var(--fin-income)" />
+            </button>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] text-[var(--ui-text-muted)] tabular-nums">
+            <span>本月结余 {formatMoney(statsSummary.month_balance)}</span>
+            {statsSummary.month_income > 0 && (
+              <span>储蓄率 {statsSummary.savings_rate.toFixed(1)}%</span>
+            )}
+          </div>
+        </section>
+      )}
 
-            {monthTotal > 0 && isMobile ? (
-              <div className="mt-3">
-                <ProgressRail
-                  ratio={expenseRatio}
-                  color="var(--fin-expense)"
-                  secondaryColor="var(--fin-income)"
-                  height={3.5}
-                  ariaLabel="本月支出与收入占比"
-                />
-              </div>
-            ) : null}
-          </section>
+      {/* Compact Search & Filter Row */}
+      <div className="px-4 pt-3 pb-2 flex items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search
+            size={15}
+            strokeWidth={1.7}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            aria-label="搜索账单"
+            value={searchInput}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            placeholder="搜索用途、分类、账户"
+            className="mobile-input !min-h-[38px] !rounded-full !pl-9 !pr-8 !py-1.5 !bg-[var(--ui-surface-subtle)] !border-transparent"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              aria-label="清空搜索"
+              onClick={clearSearch}
+              className="touch-target absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--ui-text-muted)]"
+            >
+              <X size={14} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+        </div>
 
-          {/* Mobile Search & Relaxed Type Segmented Control */}
-          {isMobile ? (
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center gap-2">
-                <div className="relative min-w-0 flex-1">
-                  <SearchIcon
-                    size={14}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
-                  />
-                  <input
-                    ref={streamSearchInputRef}
-                    type="search"
-                    aria-label="搜索账单"
-                    placeholder="搜索备注或分类"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    className="mono-input !bg-[var(--ui-surface-subtle)] !border-transparent focus:!bg-[var(--ui-surface-elevated)] focus:!border-[var(--ui-border-focus)] pl-9 pr-8"
-                  />
-                  {searchInput ? (
-                    <button
-                      type="button"
-                      aria-label="清除搜索"
-                      onClick={() => {
-                        setSearchInput('');
-                        setTransactionQuery({ ...transactionQuery, q: undefined });
-                      }}
-                      className="touch-target absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ui-text-muted)] cursor-pointer"
-                    >
-                      <CloseIcon size={13} />
-                    </button>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  aria-label="筛选"
-                  onClick={openFilterDrawer}
-                  className={`relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ui-radius-ctrl)] transition-colors cursor-pointer ${
-                    activeFilterCount > 0
-                      ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-accent-text)]'
-                      : 'bg-[var(--ui-surface-subtle)] text-[var(--ui-text-secondary)]'
-                  }`}
-                >
-                  <FilterIcon size={16} />
-                  {activeFilterCount > 0 ? (
-                    <span
-                      aria-hidden="true"
-                      className="num absolute right-1.5 top-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] px-1 text-[10px] font-medium leading-none text-[var(--ui-accent-contrast)]"
-                    >
-                      {activeFilterCount}
-                    </span>
-                  ) : null}
-                </button>
-              </div>
+        <button
+          type="button"
+          aria-label="筛选账单"
+          onClick={openFilterSheet}
+          data-active={activeFilterCount > 0 ? 'true' : 'false'}
+          className="chip-pill !min-h-[38px] shrink-0 !px-3"
+        >
+          <SlidersHorizontal size={14} strokeWidth={1.7} aria-hidden="true" />
+          <span>筛选</span>
+          {activeFilterCount > 0 && (
+            <span className="tabular-nums text-[11px] opacity-85">{activeFilterCount}</span>
+          )}
+        </button>
+      </div>
 
-              <CapsuleTabs<NonNullable<TransactionQuery['type']>>
-                value={transactionQuery.type ?? 'all'}
-                onChange={(next) => setTransactionQuery({ ...transactionQuery, type: next })}
-                ariaLabel="账单类型筛选"
-                options={TYPE_OPTIONS}
-                fullWidth
-                pageLevel
-              />
-            </div>
-          ) : null}
+      {/* Active filter summary pills */}
+      {!unfiltered && (
+        <div className="px-4 pb-2 flex flex-wrap items-center gap-1.5">
+          {activeSummaryChips.map((chip) => (
+            <span key={chip} className="soft-tag">
+              {chip}
+            </span>
+          ))}
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="text-[12px] font-medium text-[var(--ui-text-muted)] underline underline-offset-2 px-1"
+          >
+            清除筛选
+          </button>
+        </div>
+      )}
 
-          {/* Active Query Chips */}
-          {querySummary.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {querySummary.map((label, idx) => (
-                <FilterChip key={idx} label={label} active />
-              ))}
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => {
-                  setSearchInput('');
-                  setTransactionQuery({ type: 'all' });
-                }}
-              >
+      {/* Main Transaction List */}
+      {!transactionsLoaded && transactionsLoading ? (
+        <div className="flex flex-col gap-3 px-4 pt-3">
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+        </div>
+      ) : transactionsError && transactions.length === 0 ? (
+        <ErrorState message={transactionsError} onRetry={() => void refreshTransactions()} />
+      ) : dayGroups.length === 0 ? (
+        <EmptyState
+          title={unfiltered ? '还没有账单记录' : '没有匹配的账单'}
+          action={
+            unfiltered ? (
+              <Button variant="solid" size="sm" onClick={() => openCreateRecord()}>
+                记第一笔
+              </Button>
+            ) : (
+              <Button variant="subtle" size="sm" onClick={clearAllFilters}>
                 清除筛选
               </Button>
-            </div>
-          ) : null}
-
-          {/* Batch Action Bar */}
-          {batchMode ? (
-            isMobile ? (
-              <div
-                style={{ bottom: 'calc(var(--safe-bottom) + 12px)' }}
-                className="mobile-batch-dock mono-glass fixed left-3 right-3 z-[130] flex h-[54px] items-center justify-between gap-2 rounded-[var(--ui-radius-pill)] px-3 transition-[opacity,transform] duration-150 ease-out min-[360px]:left-4 min-[360px]:right-4"
-              >
-                <div className="flex min-w-0 items-center gap-2 pl-1 text-[13px] font-medium text-[var(--ui-text-primary)]">
-                  <span className="num whitespace-nowrap">已选 {selectedIds.size}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (selectedIds.size === transactions.length) {
-                        setSelectedIds(new Set());
-                      } else {
-                        setSelectedIds(new Set(transactions.map((t) => t.id)));
-                      }
-                    }}
-                    className="whitespace-nowrap text-[12px] text-[var(--ui-text-secondary)] cursor-pointer"
-                  >
-                    {selectedIds.size === transactions.length && transactions.length > 0
-                      ? '取消'
-                      : '全选'}
-                  </button>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <IconButton
-                    label="批量修改"
-                    disabled={selectedIds.size === 0}
-                    size={36}
-                    onClick={() => {
-                      setBatchCatId('');
-                      setBatchTagId('');
-                      setBatchPmId('');
-                      setBatchEditOpen(true);
-                    }}
-                  >
-                    <EditIcon size={16} />
-                  </IconButton>
-                  <IconButton
-                    label="批量删除"
-                    tone="danger"
-                    disabled={selectedIds.size === 0}
-                    size={36}
-                    onClick={() => setBatchDeleteOpen(true)}
-                  >
-                    <TrashIcon size={16} />
-                  </IconButton>
-                  <Button size="sm" variant="primary" className="!px-3.5" onClick={exitBatchMode}>
-                    完成
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-accent-soft)] px-3.5 py-2">
-                <div className="flex items-center gap-3 text-[12.5px] font-medium text-[var(--ui-text-primary)]">
-                  <span className="num">已选 {selectedIds.size} 笔</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (selectedIds.size === transactions.length) {
-                        setSelectedIds(new Set());
-                      } else {
-                        setSelectedIds(new Set(transactions.map((t) => t.id)));
-                      }
-                    }}
-                    className="text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] cursor-pointer"
-                  >
-                    {selectedIds.size === transactions.length && transactions.length > 0
-                      ? '取消全选'
-                      : '全选'}
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={selectedIds.size === 0}
-                    onClick={() => {
-                      setBatchCatId('');
-                      setBatchTagId('');
-                      setBatchPmId('');
-                      setBatchEditOpen(true);
-                    }}
-                  >
-                    批量修改
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="danger"
-                    disabled={selectedIds.size === 0}
-                    onClick={() => setBatchDeleteOpen(true)}
-                  >
-                    批量删除
-                  </Button>
-                  <Button size="xs" variant="ghost" onClick={exitBatchMode}>
-                    完成
-                  </Button>
-                </div>
-              </div>
             )
-          ) : null}
-
-          {/* Main Transaction List States */}
-          {transactionsError && !transactionsLoaded ? (
-            <ErrorState message={transactionsError} onRetry={() => void refreshTransactions()} />
-          ) : !transactionsLoaded && transactionsLoading ? (
-            <div className="flex flex-col gap-3">
-              <Skeleton className="h-24 w-full rounded-[var(--ui-radius-card)]" />
-              <Skeleton className="h-24 w-full rounded-[var(--ui-radius-card)]" />
-              <Skeleton className="h-24 w-full rounded-[var(--ui-radius-card)]" />
-            </div>
-          ) : dayGroups.length === 0 ? (
-            <EmptyState
-              icon={<ReceiptIcon size={20} />}
-              title={unfiltered ? '近 30 天暂无账单' : '没有匹配的账单'}
-              action={
-                unfiltered ? (
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <Button variant="primary" size="sm" onClick={() => openNewRecord()}>
-                      <PlusIcon size={14} />
-                      记一笔
-                    </Button>
-                    {txHasMore ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={transactionsExpanding}
-                        onClick={() => void loadMoreTransactions()}
-                      >
-                        加载更早账单
-                        {txLatestOlderAt ? `（至 ${formatEarlierDate(txLatestOlderAt)}）` : ''}
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setSearchInput('');
-                      setTransactionQuery({ type: 'all' });
-                    }}
-                  >
-                    清除条件
-                  </Button>
-                )
-              }
-            />
-          ) : (
-            <div className={isMobile ? 'flex flex-col gap-4' : 'flex flex-col gap-5'}>
-              {dayGroups.map((group) => (
-                <section key={group.dateKey} aria-label={group.dayInfo.primary}>
-                  <div className="mb-1.5 flex items-baseline justify-between gap-2 px-1">
-                    <div className="flex items-baseline gap-2">
-                      <h2 className="text-[12.5px] font-medium text-[var(--ui-text-secondary)]">
-                        {group.dayInfo.primary}
-                      </h2>
-                      {group.dayInfo.sub ? (
-                        <span className="text-[11.5px] text-[var(--ui-text-muted)]">
-                          {group.dayInfo.sub}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="num flex items-center gap-3 text-[11.5px] text-[var(--ui-text-muted)]">
-                      {group.expenseTotal > 0 ? (
-                        <span>
-                          支出 ¥
-                          {formatMoney(group.expenseTotal, { sign: 'none', withCurrency: false })}
-                        </span>
-                      ) : null}
-                      {group.incomeTotal > 0 ? (
-                        <span>
-                          收入 ¥
-                          {formatMoney(group.incomeTotal, { sign: 'none', withCurrency: false })}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {isMobile ? (
-                    <div className="mono-mobile-card overflow-hidden px-1 py-1">
-                      <ul className="stream-list">{group.items.map(renderTransactionRow)}</ul>
-                    </div>
-                  ) : (
-                    <ul className="stream-list">{group.items.map(renderTransactionRow)}</ul>
+          }
+        />
+      ) : (
+        <div className="flex flex-col">
+          {dayGroups.map((group) => (
+            <section key={group.dateKey} aria-label={group.dayInfo.primary} className="pt-3">
+              {/* Day Header */}
+              <div className="flex items-baseline justify-between gap-2 px-4 pb-1.5">
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <span className="text-[13px] font-medium text-[var(--ui-text-primary)]">
+                    {group.dayInfo.primary}
+                  </span>
+                  {group.dayInfo.sub && (
+                    <span className="text-[12px] text-[var(--ui-text-muted)]">
+                      {group.dayInfo.sub}
+                    </span>
                   )}
-                </section>
-              ))}
-
-              {unfiltered && txHasMore ? (
-                <div className="flex justify-center pt-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    loading={transactionsExpanding}
-                    onClick={() => void loadMoreTransactions()}
-                  >
-                    加载更早账单
-                    {txLatestOlderAt ? `（含 ${formatEarlierDate(txLatestOlderAt)}）` : ''}
-                  </Button>
                 </div>
-              ) : null}
+                <div className="flex items-center gap-2.5 shrink-0 text-[12px] text-[var(--ui-text-muted)] tabular-nums">
+                  {group.incomeTotal > 0 && (
+                    <span className="text-[var(--fin-income)]">
+                      +{formatMoney(group.incomeTotal, { sign: 'none' })}
+                    </span>
+                  )}
+                  {group.expenseTotal > 0 && (
+                    <span>−{formatMoney(group.expenseTotal, { sign: 'none' })}</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Day Rows with 0.5px inset dividers */}
+              <div>
+                {group.items.map((tx) => {
+                  const formatted = formatAmount(tx.amount, tx.type, tx.amount_cents);
+                  const refunded = isRefunded(tx);
+                  const fullRef = isFullyRefunded(tx);
+                  const partRef = isPartiallyRefunded(tx);
+                  const netAmt = getNetEffectiveAmount(tx);
+                  const refundAmt = getRefundAmount(tx);
+                  const meta = buildMetaParts(tx).join(' · ');
+                  const isSelected = selectedIds.includes(tx.id);
+                  const amountColor =
+                    fullRef
+                      ? 'var(--ui-text-quaternary)'
+                      : tx.type === 'income'
+                        ? 'var(--fin-income)'
+                        : tx.type === 'repayment'
+                          ? 'var(--fin-repay)'
+                          : tx.type === 'transfer'
+                            ? 'var(--fin-transfer)'
+                            : 'var(--fin-expense)';
+
+                  return (
+                    <button
+                      key={tx.id}
+                      type="button"
+                      onClick={() => {
+                        if (batchMode) {
+                          toggleSelectTx(tx.id);
+                        } else {
+                          setRefundMode(false);
+                          setRefundAmountStr('');
+                          setSelectedTx(tx);
+                        }
+                      }}
+                      className={`list-row list-row-divider ${isSelected ? 'list-row--selected' : ''}`}
+                    >
+                      {batchMode ? (
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors"
+                          style={{
+                            borderColor: isSelected
+                              ? 'var(--ui-accent-solid)'
+                              : 'var(--ui-border-strong)',
+                            background: isSelected ? 'var(--ui-accent-solid)' : 'transparent',
+                            color: 'var(--ui-accent-contrast)',
+                          }}
+                        >
+                          {isSelected && <Check size={12} strokeWidth={2.5} />}
+                        </span>
+                      ) : (
+                        <CategoryAvatar name={tx.category_name} type={tx.type} size={36} />
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[15px] font-medium leading-5 text-[var(--ui-text-primary)]">
+                            {tx.description || tx.tag_name || tx.category_name}
+                          </span>
+                          {fullRef && (
+                            <span className="soft-tag shrink-0">已退款</span>
+                          )}
+                          {partRef && (
+                            <span className="soft-tag shrink-0" data-tone="warning">
+                              退 ¥{refundAmt.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 truncate text-[12px] leading-4 text-[var(--ui-text-muted)]">
+                          {meta}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right tabular-nums">
+                        {partRef ? (
+                          <div className="flex flex-col items-end">
+                            <span
+                              className="text-[15px] font-medium leading-5"
+                              style={{ color: amountColor }}
+                            >
+                              {formatted.sign}¥
+                              {netAmt.toLocaleString('zh-CN', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </span>
+                            <span className="text-[11px] leading-4 text-[var(--ui-text-quaternary)] line-through">
+                              {formatted.formattedText}
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className={`text-[15px] font-medium leading-5 ${refunded ? 'line-through' : ''}`}
+                            style={{ color: amountColor }}
+                          >
+                            {formatted.formattedText}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+
+          {/* Load More Older Window */}
+          {unfiltered && txHasMore && (
+            <div className="flex justify-center pt-5 pb-2">
+              <Button
+                variant="subtle"
+                size="sm"
+                loading={transactionsExpanding}
+                onClick={() => void loadMoreTransactions()}
+              >
+                {txLatestOlderAt
+                  ? `加载更早账单（${formatEarlierDate(txLatestOlderAt)}）`
+                  : '加载更早账单'}
+              </Button>
             </div>
           )}
         </div>
-      </div>
+      )}
 
-      {/* Desktop Full-Height Right Detail Inspector (>= 1200px, 44px co-linear header, 0.5px seam) */}
-      {showDesktopInspector && activeTx ? (
-        <aside
-          aria-label="账单详情"
-          className="inspector-pane sticky top-0 flex h-[calc(100dvh-16px)] w-[340px] min-[1440px]:w-[368px] shrink-0 flex-col"
-        >
-          <div className="flex h-[44px] items-center justify-between gap-2 px-4">
-            <span className="num text-[12px] text-[var(--ui-text-muted)]">
-              {activeTxIndex >= 0 ? `${activeTxIndex + 1} / ${flatOrderedIds.length}` : '详情'}
-            </span>
-            <div className="flex items-center gap-0.5">
-              <IconButton
-                label="上一笔"
-                size={26}
-                disabled={activeTxIndex <= 0}
-                onClick={() => {
-                  if (activeTxIndex > 0) setSelectedTxId(flatOrderedIds[activeTxIndex - 1]);
-                }}
-              >
-                <ChevronUpIcon size={14} />
-              </IconButton>
-              <IconButton
-                label="下一笔"
-                size={26}
-                disabled={activeTxIndex < 0 || activeTxIndex >= flatOrderedIds.length - 1}
-                onClick={() => {
-                  if (activeTxIndex >= 0 && activeTxIndex < flatOrderedIds.length - 1) {
-                    setSelectedTxId(flatOrderedIds[activeTxIndex + 1]);
-                  }
-                }}
-              >
-                <ChevronDownIcon size={14} />
-              </IconButton>
-              <IconButton
-                label="关闭详情"
-                size={26}
-                onClick={() => setSelectedTxId(null)}
-              >
-                <CloseIcon size={14} />
-              </IconButton>
-            </div>
-          </div>
-
-          <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 pt-3 pb-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: typeDotColor(activeTx.type) }}
-                />
-                <span className="text-[12px] text-[var(--ui-text-muted)]">
-                  {TYPE_LABELS[activeTx.type] ?? activeTx.type}
-                </span>
-                {isFullyRefunded(activeTx) ? (
-                  <Badge tone="neutral">已全额退款</Badge>
-                ) : isPartiallyRefunded(activeTx) ? (
-                  <Badge tone="warning">
-                    已退 ¥{formatMoney(getRefundAmount(activeTx), { sign: 'none', withCurrency: false })}
-                  </Badge>
-                ) : null}
-              </div>
-              <div className="mt-2 text-[26px] font-medium leading-tight tracking-[-0.02em]">
-                <AmountText
-                  amount={
-                    isPartiallyRefunded(activeTx)
-                      ? activeTx.type === 'expense'
-                        ? -getNetEffectiveAmount(activeTx)
-                        : getNetEffectiveAmount(activeTx)
-                      : activeTx.amount
-                  }
-                  type={activeTx.type}
-                  amountCents={isPartiallyRefunded(activeTx) ? undefined : activeTx.amount_cents}
-                  strikethrough={isFullyRefunded(activeTx)}
-                />
-              </div>
-              <h2 className="mt-2 text-[15px] font-medium leading-snug text-[var(--ui-text-primary)]">
-                {activeTx.description}
-              </h2>
-            </div>
-
-            <dl className="flex flex-col gap-2.5 border-t border-[var(--ui-border-hairline)] pt-4 text-[13px]">
-              {activeTx.category_name ? (
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-[var(--ui-text-muted)]">分类</dt>
-                  <dd className="truncate font-medium text-[var(--ui-text-primary)]">
-                    {activeTx.category_name}
-                    {activeTx.tag_name ? ` / ${activeTx.tag_name}` : ''}
-                  </dd>
-                </div>
-              ) : null}
-              {activeTx.source_payment_method_name ? (
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-[var(--ui-text-muted)]">转出账户</dt>
-                  <dd className="truncate text-[var(--ui-text-primary)]">
-                    {activeTx.source_payment_method_name}
-                  </dd>
-                </div>
-              ) : null}
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-[var(--ui-text-muted)]">
-                  {activeTx.type === 'transfer' ? '转入账户' : '账户'}
-                </dt>
-                <dd className="truncate text-[var(--ui-text-primary)]">
-                  {activeTx.payment_method_name || '—'}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-[var(--ui-text-muted)]">时间</dt>
-                <dd className="num text-[var(--ui-text-secondary)]">
-                  {formatFullDateTime(activeTx.transacted_at)}
-                </dd>
-              </div>
-              {excludedCategoryIds.has(activeTx.category_id) ? (
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-[var(--ui-text-muted)]">统计口径</dt>
-                  <dd className="text-[var(--ui-text-secondary)]">不计入收支统计</dd>
-                </div>
-              ) : null}
-            </dl>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--ui-border-hairline)] px-5 py-3">
-            <Button size="sm" variant="secondary" onClick={() => openEditRecord(activeTx)}>
-              <EditIcon size={13} />
-              编辑
-            </Button>
-            {activeTx.type === 'expense' || activeTx.type === 'income' ? (
-              <>
-                <Button size="sm" variant="ghost" onClick={() => openRefundDialog(activeTx)}>
-                  <RefundIcon size={13} />
-                  {isRefunded(activeTx) ? '调整退款' : '退款'}
-                </Button>
-                {isRefunded(activeTx) ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => void handleCancelRefund(activeTx)}
-                  >
-                    撤销退款
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
+      {/* Conditional Floating Batch Action Bar */}
+      {batchMode && selectedIds.length > 0 && (
+        <div className="mobile-floating-bar" role="region" aria-label="批量操作栏">
+          <span className="pl-1 text-[13px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+            已选 {selectedIds.length} 笔
+          </span>
+          <div className="flex items-center gap-1.5">
             <Button
+              variant="subtle"
               size="sm"
-              variant="danger"
-              className="ml-auto"
-              onClick={() => setPendingDelete(activeTx)}
-            >
-              <TrashIcon size={13} />
-              删除
-            </Button>
-          </div>
-        </aside>
-      ) : null}
-
-      {/* 5D Filter Drawer */}
-      <SheetDialog
-        open={filterOpen}
-        onClose={() => setFilterOpen(false)}
-        title="筛选流水"
-        variant="drawer"
-        footer={
-          <div className="flex w-full items-center justify-between gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={
-                (!draftFilter.type || draftFilter.type === 'all') &&
-                !draftFilter.categoryId &&
-                !draftFilter.tagId &&
-                !draftFilter.paymentMethodId
-              }
               onClick={() => {
-                const cleared: TransactionQuery = { type: 'all', q: transactionQuery.q };
-                setDraftFilter(cleared);
-                if (activeFilterCount > 0) {
-                  setTransactionQuery(cleared);
-                  setFilterOpen(false);
-                }
+                setBatchCategoryId(0);
+                setBatchTagId(0);
+                setBatchPaymentMethodId(0);
+                setBatchEditOpen(true);
               }}
             >
-              重置
+              修改
             </Button>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setFilterOpen(false)}>
-                取消
-              </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setBatchConfirmDelete(true)}
+            >
+              删除
+            </Button>
+            <Button variant="ghost" size="sm" onClick={exitBatchMode}>
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Transaction Detail & Quick Action Sheet */}
+      <FittedSheet
+        open={selectedTx !== null}
+        onClose={() => {
+          setSelectedTx(null);
+          setRefundMode(false);
+        }}
+        title={selectedTx ? selectedTx.description || selectedTx.category_name : '账单详情'}
+        testId="tx-detail-sheet"
+      >
+        {selectedTx && (
+          <div className="flex flex-col gap-4 pb-2">
+            {/* Hero Amount Header */}
+            <div className="flex items-center justify-between gap-3 rounded-[14px] bg-[var(--ui-surface-subtle)] px-4 py-3.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <CategoryAvatar name={selectedTx.category_name} type={selectedTx.type} size={40} />
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--ui-text-secondary)]">
+                    {TYPE_NAME[selectedTx.type]}
+                  </div>
+                  <div className="text-[12px] text-[var(--ui-text-muted)]">
+                    {toLocalDateKey(selectedTx.transacted_at)} {formatTime(selectedTx.transacted_at)}
+                  </div>
+                </div>
+              </div>
+              <div className="text-right tabular-nums shrink-0">
+                <div className="font-[var(--ui-font-display)] text-[22px] font-medium text-[var(--ui-text-primary)]">
+                  {formatAmount(selectedTx.amount, selectedTx.type, selectedTx.amount_cents).formattedText}
+                </div>
+                {isRefunded(selectedTx) && (
+                  <div className="text-[12px] text-[var(--ui-status-warning-fg)]">
+                    已退 ¥{getRefundAmount(selectedTx).toFixed(2)}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Key-Value Details */}
+            <div className="surface-group divide-y divide-[var(--ui-border-hairline)] text-[14px]">
+              {(selectedTx.type === 'expense' || selectedTx.type === 'income') && (
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="text-[var(--ui-text-muted)]">分类与标签</span>
+                  <span className="font-medium text-[var(--ui-text-primary)]">
+                    {selectedTx.category_name} · {selectedTx.tag_name}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-[var(--ui-text-muted)]">账户</span>
+                <span className="font-medium text-[var(--ui-text-primary)]">
+                  {selectedTx.source_payment_method_name
+                    ? `${selectedTx.source_payment_method_name} → ${selectedTx.payment_method_name}`
+                    : selectedTx.payment_method_name}
+                </span>
+              </div>
+              {selectedTx.fee && selectedTx.fee > 0 ? (
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="text-[var(--ui-text-muted)]">手续费</span>
+                  <span className="font-medium tabular-nums text-[var(--ui-text-primary)]">
+                    ¥{selectedTx.fee.toFixed(2)}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Inline Partial / Full Refund Form */}
+            {refundMode && (
+              <div className="flex flex-col gap-2 rounded-[14px] bg-[var(--ui-surface-subtle)] p-3">
+                <span className="text-[12px] font-medium text-[var(--ui-text-secondary)]">
+                  输入退款金额（留空则全额退款 ¥{Math.abs(selectedTx.amount).toFixed(2)}）
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder={Math.abs(selectedTx.amount).toFixed(2)}
+                    value={refundAmountStr}
+                    onChange={(e) => setRefundAmountStr(e.target.value.replace(/[^\d.]/g, ''))}
+                    className="mobile-input !min-h-[38px] flex-1 tabular-nums"
+                  />
+                  <Button
+                    variant="solid"
+                    size="sm"
+                    loading={actionBusy}
+                    onClick={() => void handleRefundSubmit()}
+                  >
+                    确认退款
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Quick Action Buttons */}
+            <div className="grid grid-cols-2 gap-2">
               <Button
-                variant="primary"
-                size="sm"
+                variant="subtle"
+                size="md"
                 onClick={() => {
-                  setTransactionQuery({ ...draftFilter, q: transactionQuery.q });
-                  setFilterOpen(false);
+                  const tx = selectedTx;
+                  setSelectedTx(null);
+                  openEditRecord(tx);
                 }}
               >
-                应用筛选
+                <Pencil size={15} strokeWidth={1.6} aria-hidden="true" />
+                编辑
+              </Button>
+              <Button
+                variant="subtle"
+                size="md"
+                onClick={() => {
+                  const tx = selectedTx;
+                  setSelectedTx(null);
+                  openDuplicateRecord(tx);
+                }}
+              >
+                <Copy size={15} strokeWidth={1.6} aria-hidden="true" />
+                再记一笔
+              </Button>
+
+              {(selectedTx.type === 'expense' || selectedTx.type === 'income') &&
+                (isRefunded(selectedTx) ? (
+                  <Button
+                    variant="subtle"
+                    size="md"
+                    loading={actionBusy}
+                    onClick={() => void handleCancelRefund(selectedTx)}
+                  >
+                    <RotateCcw size={15} strokeWidth={1.6} aria-hidden="true" />
+                    撤销退款
+                  </Button>
+                ) : (
+                  <Button
+                    variant="subtle"
+                    size="md"
+                    onClick={() => setRefundMode((v) => !v)}
+                  >
+                    <RotateCcw size={15} strokeWidth={1.6} aria-hidden="true" />
+                    退款
+                  </Button>
+                ))}
+
+              <Button
+                variant="danger"
+                size="md"
+                onClick={() => setDeleteTarget(selectedTx)}
+              >
+                <Trash2 size={15} strokeWidth={1.6} aria-hidden="true" />
+                删除
               </Button>
             </div>
           </div>
-        }
+        )}
+      </FittedSheet>
+
+      {/* Multi-Dimension Filter Sheet */}
+      <FittedSheet
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        title="筛选账单"
+        testId="stream-filter-sheet"
       >
-        <div className="flex flex-col gap-5">
-          <div>
-            <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">账单类型</div>
+        <div className="flex flex-col gap-4 pb-2">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">类型</span>
+            <SegmentedControl
+              ariaLabel="账单类型筛选"
+              options={FILTER_TYPE_OPTIONS}
+              value={draftQuery.type ?? 'all'}
+              onValueChange={(next) =>
+                setDraftQuery((prev) => ({
+                  ...prev,
+                  type: next,
+                  categoryId: undefined,
+                  tagId: undefined,
+                }))
+              }
+              pageLevel
+              size="sm"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">分类</span>
             <div className="flex flex-wrap gap-1.5">
-              {TYPE_OPTIONS.map((opt) => (
-                <FilterChip
-                  key={opt.value}
-                  label={opt.label}
-                  active={(draftFilter.type ?? 'all') === opt.value}
+              <button
+                type="button"
+                data-active={!draftQuery.categoryId ? 'true' : 'false'}
+                onClick={() =>
+                  setDraftQuery((prev) => ({ ...prev, categoryId: undefined, tagId: undefined }))
+                }
+                className="chip-pill"
+              >
+                全部分类
+              </button>
+              {draftCategories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  data-active={draftQuery.categoryId === cat.id ? 'true' : 'false'}
                   onClick={() =>
-                    setDraftFilter((prev) => ({
+                    setDraftQuery((prev) => ({
                       ...prev,
-                      type: opt.value,
-                      categoryId: undefined,
+                      categoryId: prev.categoryId === cat.id ? undefined : cat.id,
                       tagId: undefined,
                     }))
                   }
-                />
-              ))}
-            </div>
-          </div>
-
-          {draftFilter.type !== 'transfer' && draftFilter.type !== 'repayment' ? (
-            <div>
-              <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">分类</div>
-              <div className="flex flex-wrap gap-1.5">
-                <FilterChip
-                  label="全部分类"
-                  active={!draftFilter.categoryId}
-                  onClick={() =>
-                    setDraftFilter((prev) => ({ ...prev, categoryId: undefined, tagId: undefined }))
-                  }
-                />
-                {draftCategories.map((cat) => (
-                  <FilterChip
-                    key={cat.id}
-                    label={cat.name}
-                    active={draftFilter.categoryId === cat.id}
-                    onClick={() =>
-                      setDraftFilter((prev) => ({ ...prev, categoryId: cat.id, tagId: undefined }))
-                    }
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {draftSelectedCategory && draftSelectedCategory.tags.length > 0 ? (
-            <div>
-              <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">
-                {draftSelectedCategory.name} · 标签
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <FilterChip
-                  label="全部标签"
-                  active={!draftFilter.tagId}
-                  onClick={() => setDraftFilter((prev) => ({ ...prev, tagId: undefined }))}
-                />
-                {draftSelectedCategory.tags.map((tag) => (
-                  <FilterChip
-                    key={tag.id}
-                    label={tag.name}
-                    active={draftFilter.tagId === tag.id}
-                    onClick={() => setDraftFilter((prev) => ({ ...prev, tagId: tag.id }))}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <div>
-            <div className="mb-2 text-[12px] font-medium text-[var(--ui-text-muted)]">支付渠道</div>
-            <div className="flex flex-wrap gap-1.5">
-              <FilterChip
-                label="全部渠道"
-                active={!draftFilter.paymentMethodId}
-                onClick={() => setDraftFilter((prev) => ({ ...prev, paymentMethodId: undefined }))}
-              />
-              {paymentMethods.map((pm) => (
-                <FilterChip
-                  key={pm.id}
-                  label={pm.name}
-                  active={draftFilter.paymentMethodId === pm.id}
-                  onClick={() => setDraftFilter((prev) => ({ ...prev, paymentMethodId: pm.id }))}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </SheetDialog>
-
-      {/* Partial / Full Refund Dialog */}
-      <SheetDialog
-        open={Boolean(refundTarget)}
-        onClose={() => setRefundTarget(null)}
-        title="账单退款"
-        subtitle={
-          refundTarget
-            ? `${refundTarget.description} · 原金额 ¥${Math.abs(refundTarget.amount).toFixed(2)}`
-            : undefined
-        }
-        maxWidthClass="min-[840px]:max-w-[400px]"
-        busy={refundSubmitting}
-        footer={
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setRefundTarget(null)} disabled={refundSubmitting}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={refundSubmitting}
-              onClick={() => void handleConfirmRefund()}
-            >
-              确认退款
-            </Button>
-          </div>
-        }
-      >
-        {refundTarget ? (
-          <div className="flex flex-col gap-3.5">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="refund-amount-input"
-                  className="text-[12.5px] font-medium text-[var(--ui-text-secondary)]"
+                  className="chip-pill"
                 >
-                  退款金额（元）
-                </label>
+                  {cat.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {draftSelectedCategory && draftSelectedCategory.tags.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">标签</span>
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setRefundInput(Math.abs(refundTarget.amount).toFixed(2));
-                    setRefundError('');
-                  }}
-                  className="text-[12px] font-medium text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] cursor-pointer"
+                  data-active={!draftQuery.tagId ? 'true' : 'false'}
+                  onClick={() => setDraftQuery((prev) => ({ ...prev, tagId: undefined }))}
+                  className="chip-pill !min-h-[30px] !text-[12px]"
                 >
-                  填入全额
+                  全部标签
                 </button>
+                {draftSelectedCategory.tags.map((tag) => (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    data-active={draftQuery.tagId === tag.id ? 'true' : 'false'}
+                    onClick={() =>
+                      setDraftQuery((prev) => ({
+                        ...prev,
+                        tagId: prev.tagId === tag.id ? undefined : tag.id,
+                      }))
+                    }
+                    className="chip-pill !min-h-[30px] !text-[12px]"
+                  >
+                    {tag.name}
+                  </button>
+                ))}
               </div>
-              <input
-                id="refund-amount-input"
-                type="text"
-                inputMode="decimal"
-                value={refundInput}
-                aria-invalid={Boolean(refundError)}
-                aria-describedby={refundError ? 'refund-amount-err' : undefined}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (/^\d*\.?\d{0,2}$/.test(v)) {
-                    setRefundInput(v);
-                    setRefundError('');
-                  }
-                }}
-                className="mono-input num"
-              />
-              {refundError ? (
-                <p id="refund-amount-err" className="text-[12px] text-[var(--ui-status-danger-fg)]">
-                  {refundError}
-                </p>
-              ) : null}
             </div>
-            {(() => {
-              const parsed = parsePositiveAmount(refundInput);
-              const orig = Math.abs(refundTarget.amount);
-              if (!parsed || parsed > orig) return null;
-              const net = Math.max(0, orig - parsed);
-              return (
-                <div className="rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--ui-text-secondary)]">
-                  退款后净额：
-                  <span className="num font-medium text-[var(--ui-text-primary)]">
-                    ¥{net.toFixed(2)}
-                  </span>
-                </div>
-              );
-            })()}
-          </div>
-        ) : null}
-      </SheetDialog>
+          )}
 
-      {/* Batch Update Dialog */}
-      <SheetDialog
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">账户</span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                data-active={!draftQuery.paymentMethodId ? 'true' : 'false'}
+                onClick={() => setDraftQuery((prev) => ({ ...prev, paymentMethodId: undefined }))}
+                className="chip-pill"
+              >
+                全部账户
+              </button>
+              {paymentMethods.map((pm) => (
+                <button
+                  key={pm.id}
+                  type="button"
+                  data-active={draftQuery.paymentMethodId === pm.id ? 'true' : 'false'}
+                  onClick={() =>
+                    setDraftQuery((prev) => ({
+                      ...prev,
+                      paymentMethodId: prev.paymentMethodId === pm.id ? undefined : pm.id,
+                    }))
+                  }
+                  className="chip-pill"
+                >
+                  {pm.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 hairline-t">
+            <Button variant="subtle" size="md" onClick={resetFilter}>
+              重置
+            </Button>
+            <Button variant="solid" size="md" onClick={applyFilter}>
+              应用筛选
+            </Button>
+          </div>
+        </div>
+      </FittedSheet>
+
+      {/* Batch Update Sheet */}
+      <FittedSheet
         open={batchEditOpen}
         onClose={() => setBatchEditOpen(false)}
-        title={`批量修改（${selectedIds.size} 笔）`}
-        maxWidthClass="min-[840px]:max-w-[420px]"
-        busy={batchBusy}
-        footer={
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setBatchEditOpen(false)} disabled={batchBusy}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={batchBusy}
-              onClick={() => void handleBatchUpdate()}
-            >
-              应用修改
-            </Button>
-          </div>
-        }
+        title={`批量修改 ${selectedIds.length} 笔账单`}
+        locked={batchBusy}
       >
-        <div className="flex flex-col gap-4">
-          {batchEditableCategories.length > 0 ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="batch-cat" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-                  修改分类（可选）
-                </label>
-                <SelectField
-                  id="batch-cat"
-                  value={batchCatId === '' ? '' : String(batchCatId)}
-                  onChange={(v) => {
-                    const id = v ? Number(v) : '';
-                    setBatchCatId(id);
-                    const cat = batchEditableCategories.find((c) => c.id === id);
-                    setBatchTagId(cat?.tags[0]?.id ?? '');
-                  }}
-                  options={[
-                    { value: '', label: '不修改' },
-                    ...batchEditableCategories.map((c) => ({
-                      value: String(c.id),
-                      label: c.name,
-                    })),
-                  ]}
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label htmlFor="batch-tag" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-                  细分标签
-                </label>
-                <SelectField
-                  id="batch-tag"
-                  disabled={batchCatId === ''}
-                  value={batchTagId === '' ? '' : String(batchTagId)}
-                  onChange={(v) => setBatchTagId(v ? Number(v) : '')}
-                  options={[
-                    { value: '', label: batchCatId === '' ? '先选分类' : '选择标签' },
-                    ...(batchEditableCategories.find((c) => c.id === batchCatId)?.tags ?? []).map(
-                      (t) => ({
-                        value: String(t.id),
-                        label: t.name,
-                      })
-                    ),
-                  ]}
-                />
-              </div>
+        <div className="flex flex-col gap-4 pb-2">
+          <div className="flex flex-col gap-1">
+            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">修改分类（选填）</label>
+            <select
+              value={batchCategoryId}
+              onChange={(e) => {
+                const nextId = Number(e.target.value);
+                setBatchCategoryId(nextId);
+                const cat = batchEditableCategories.find((c) => c.id === nextId);
+                setBatchTagId(cat?.tags?.[0]?.id ?? 0);
+              }}
+              className="mobile-select"
+            >
+              <option value={0}>不修改分类</option>
+              {batchEditableCategories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {batchSelectedCategory && batchSelectedCategory.tags.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">修改标签</label>
+              <select
+                value={batchTagId}
+                onChange={(e) => setBatchTagId(Number(e.target.value))}
+                className="mobile-select"
+              >
+                {batchSelectedCategory.tags.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
             </div>
-          ) : (
-            <p className="text-[12px] text-[var(--ui-text-muted)]">
-              当前所选包含多种类型或系统账单，仅支持批量修改支付渠道。
-            </p>
           )}
 
           <div className="flex flex-col gap-1">
-            <label htmlFor="batch-pm" className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-              修改支付渠道（可选）
-            </label>
-            <SelectField
-              id="batch-pm"
-              value={batchPmId === '' ? '' : String(batchPmId)}
-              onChange={(v) => setBatchPmId(v ? Number(v) : '')}
-              options={[
-                { value: '', label: '不修改' },
-                ...paymentMethods.map((pm) => ({
-                  value: String(pm.id),
-                  label: pm.name,
-                })),
-              ]}
-            />
+            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">修改账户（选填）</label>
+            <select
+              value={batchPaymentMethodId}
+              onChange={(e) => setBatchPaymentMethodId(Number(e.target.value))}
+              className="mobile-select"
+            >
+              <option value={0}>不修改账户</option>
+              {paymentMethods.map((pm) => (
+                <option key={pm.id} value={pm.id}>
+                  {pm.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 hairline-t">
+            <Button variant="subtle" size="md" disabled={batchBusy} onClick={() => setBatchEditOpen(false)}>
+              取消
+            </Button>
+            <Button variant="solid" size="md" loading={batchBusy} onClick={() => void handleBatchUpdate()}>
+              确认修改
+            </Button>
           </div>
         </div>
-      </SheetDialog>
+      </FittedSheet>
 
-      {/* Single Delete Confirm */}
+      {/* Single Delete Confirmation */}
       <ConfirmDialog
-        open={Boolean(pendingDelete)}
+        open={deleteTarget !== null}
         title="删除账单"
-        message={pendingDelete ? `确定删除「${pendingDelete.description}」？删除后无法恢复。` : ''}
+        description={
+          deleteTarget
+            ? `永久删除「${deleteTarget.description || deleteTarget.category_name}」（${formatAmount(deleteTarget.amount, deleteTarget.type, deleteTarget.amount_cents).formattedText}）？此操作不可撤销。`
+            : ''
+        }
         confirmLabel="删除"
-        destructive
-        busy={deleting}
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={handleDelete}
+        danger
+        busy={actionBusy}
+        onConfirm={() => void handleDeleteConfirm()}
+        onClose={() => setDeleteTarget(null)}
       />
 
-      {/* Batch Delete Confirm */}
+      {/* Batch Delete Confirmation */}
       <ConfirmDialog
-        open={batchDeleteOpen}
-        title="批量删除账单"
-        message={`确定永久删除已选中的 ${selectedIds.size} 笔账单？该操作不可撤销。`}
-        confirmLabel="全部删除"
-        destructive
+        open={batchConfirmDelete}
+        title={`删除选中的 ${selectedIds.length} 笔账单`}
+        description="这些账单将被永久删除并重新计算统计与余额，操作不可撤销。"
+        confirmLabel="删除"
+        danger
         busy={batchBusy}
-        onCancel={() => setBatchDeleteOpen(false)}
-        onConfirm={handleBatchDelete}
+        onConfirm={() => void handleBatchDelete()}
+        onClose={() => setBatchConfirmDelete(false)}
       />
     </div>
   );

@@ -14,7 +14,7 @@ vi.mock('../src/native/platform', () => ({
   isNativePlatform: vi.fn(() => false),
 }));
 
-const NOW = '2026-12-23T09:00:00.000Z';
+const NOW = '2026-12-29T09:00:00.000Z';
 
 const CATEGORIES: Category[] = [
   {
@@ -74,7 +74,7 @@ const SUMMARY: StatsSummary = {
 };
 
 const RANGE: RangeStats = {
-  days: 23,
+  days: 29,
   expense: 36,
   income: 0,
   balance: -36,
@@ -89,7 +89,7 @@ const RANGE: RangeStats = {
   monthly_trends: SUMMARY.monthly_trends,
 };
 
-describe('End-to-end App journeys', () => {
+describe('End-to-end mobile App journeys', () => {
   beforeEach(() => {
     vi.mocked(isNativePlatform).mockReturnValue(false);
     resetHttpRuntimeCache();
@@ -103,6 +103,7 @@ describe('End-to-end App journeys', () => {
     vi.spyOn(api, 'getTransactions').mockResolvedValue([SAMPLE_TX]);
     vi.spyOn(api, 'getStatsSummary').mockResolvedValue(SUMMARY);
     vi.spyOn(api, 'getStatsRange').mockResolvedValue(RANGE);
+    vi.spyOn(api, 'getBudgets').mockResolvedValue([]);
     vi.spyOn(api, 'getSubscriptionGroups').mockResolvedValue([]);
     vi.spyOn(api, 'getSubscriptions').mockResolvedValue([]);
     vi.spyOn(api, 'getTemplates').mockResolvedValue([]);
@@ -112,24 +113,22 @@ describe('End-to-end App journeys', () => {
     vi.restoreAllMocks();
   });
 
-  it('hydrates offline snapshot and drills down from Stats donut into filtered Stream', async () => {
+  it('hydrates offline snapshot and drills down from Stats category into filtered Stream', async () => {
     const user = userEvent.setup();
     await tokenStorage.setToken('tok-e2e');
     await writeSnapshot(CACHE_KEYS.transactions, 'same-origin', [SAMPLE_TX]);
 
     render(<App />);
     expect(await screen.findByText('牛肉面午餐')).toBeInTheDocument();
-
-    // Verify mono theme root attribute
     expect(document.documentElement.dataset.theme).toBe('mono');
 
-    // Navigate to Stats (lazy-loaded)
-    await user.click(screen.getAllByRole('button', { name: '统计' })[0]);
-    expect(await screen.findByRole('heading', { name: '收支统计' })).toBeInTheDocument();
+    // Navigate to Stats
+    await user.click(screen.getByRole('button', { name: '统计' }));
+    expect(await screen.findByRole('heading', { name: '统计' })).toBeInTheDocument();
 
-    // Drill down from donut category into Stream
+    // Expand category accordion and drill down into Stream
     await user.click(await screen.findByRole('button', { name: /餐饮/ }));
-    await user.click(screen.getByRole('button', { name: '查看流水' }));
+    await user.click(await screen.findByRole('button', { name: /在流水中查看「餐饮」/ }));
 
     expect(await screen.findByRole('heading', { name: '账目流水' })).toBeInTheDocument();
     await waitFor(() => {

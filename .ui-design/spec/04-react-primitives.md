@@ -1,6 +1,6 @@
 # 04 React 接入与组件组合
 
-React Web（含 Capacitor 与 WebView 桌面端）基于官方无头原语包 `radix-ui` 与随包分发的 `primitives/` 三层组件构建，不依赖有主见的第三方视觉主题库。
+使用 React DOM 的浏览器和嵌入式 WebView 可直接复用随包组件。先检查应用已有封装和主题，优先复用符合 [行为约定](03-states-and-copy.md) 的实现。新接入按本章配置。混合应用的系统返回、安全区与键盘见 [宿主边界](05-non-react-guide.md)。
 
 ## 1. 必选依赖与样式导入顺序【必须】
 
@@ -46,7 +46,7 @@ export function applyTheme(theme: 'mono' | 'warm', appearance?: 'light' | 'dark'
 - 字体：`--ui-override-font-sans`、`--ui-override-font-display`、`--ui-override-font-mono`
 - 强调色：`--ui-override-accent`、`--ui-override-accent-hover`、`--ui-override-accent-soft`、`--ui-override-accent-text`、`--ui-override-accent-contrast`
 
-主题化浏览器表面由 `primitives/primitives.css` 统一设置（`::selection`、`caret-color` 与细薄透明轨道滚动条）。`primitives/primitives.css` 保持零硬编码色值，修改覆写钩子后全量组件与 Portal 自动联动。
+主题化浏览器表面由 `primitives/primitives.css` 统一设置（`::selection`、`caret-color` 与细薄透明轨道滚动条）。`primitives/primitives.css` 保持零硬编码色值，根节点覆写覆盖同一根下的 Portal。`--ui-override-accent-text` 只改变文字角色；未提供时文字兼容回退到 `--ui-override-accent`，后者还会改变按钮底色、光标和使用实色的标记。悬停、前景、浅底分别验证，不能假定联动。焦点色不在覆写名单内。
 
 ## 4. 三层随包组件 API 与使用边界
 
@@ -61,7 +61,7 @@ export function applyTheme(theme: 'mono' | 'warm', appearance?: 'light' | 'dark'
 | `Badge` | 语义状态与等宽微计数 | `tone`、`tabular`；高度 20px |
 | `Input` | 单行文本与搜索输入 | `size`（`sm` 28px / `md` 40px）、前置图标、`clearable`、`invalid`；移动端自动升至 16px 防缩放 |
 | `SegmentedControl` | DOM 实测精对齐分段切换器 | `options`、`value`、`onValueChange`、`size`（`sm` 28px / `xs` 24px）、`shape`（`rect` / `pill`）、`pageLevel`（移动端 3–5 项满宽等分）；内置 WAI-ARIA 方向键焦点漫游；过窄自动降级 `<select>` |
-| `PrecisionSlider` | 精密数值调节滑块 | 10px 胶囊槽（6px 填充，无外凸圆钮）、22px 桌面热区 / 44px 触控热区、永久双向零点刻线（`data-origin="true"`）、`data-modified` 未改/已改读数层级与点击重置 |
+| `PrecisionSlider` | 精密数值调节滑块 | 10px 胶囊槽（6px 填充，无外凸圆钮）、22px 桌面热区 / 44px 触控热区。双向调节用 `origin` 指定基准，刻线随量程定位，靠近端点时省略。读数用 `data-modified` 区分修改状态，支持点击重置 |
 
 ### 层级二：浮层与焦点
 
@@ -93,6 +93,8 @@ export function applyTheme(theme: 'mono' | 'warm', appearance?: 'light' | 'dark'
 
 ## 5. 组合时的职责【必须】
 
+- `Button loading` 在受控状态生效后设置禁用与 `aria-busy`。不同入口仍须走同一提交守卫。用 `aria-live` 通知重要结果，避免逐字朗读流式内容。
+- `Input invalid` 只标记 `aria-invalid`。页面保持标签可见，用 `aria-describedby` 关联具体错误；清空受控输入时传入 `onClear`。浮层关闭后若原触发点已卸载，页面要选择相邻可用目标。非模态保留背景可达。
 - 页面保存筛选、稳定对象 ID 和草稿；关闭详情或抽屉时恢复触发位置。禁止用可能随排序变化的数组下标作选中键。
 - 行主按钮打开对象，行尾动作与主按钮保持同级，禁止按钮嵌套按钮。图标按钮必须提供 `aria-label`。
 - 表单通过 `onSubmit` 统一处理回车与点击，中文输入法合成期间（`e.nativeEvent.isComposing`）不截获回车。
@@ -137,4 +139,4 @@ export function applyTheme(theme: 'mono' | 'warm', appearance?: 'light' | 'dark'
 
 ## 6. 无外部原语的轻量原型【推荐】
 
-极简静态原型可仅引入 `tokens/tokens.css` 与 `primitives/primitives.css` 复用 `.ui-*` 类名；正式交付工程使用 `primitives/react/` 组件以保障焦点陷阱、键盘漫游、DOM 实测分段与拖拽手势完整性。
+极简静态原型可仅引入 `tokens/tokens.css` 与 `primitives/primitives.css` 复用 `.ui-*` 类名。正式交互优先复用满足行为约定的既有组件，缺少实现时使用 `primitives/react/`。按控件核对焦点管理、键盘漫游、分段尺寸与拖拽手势。

@@ -1,437 +1,209 @@
-import { useId, useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { FC } from 'react';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip as RechartsTooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import type { CategoryStat, MonthlyTrend, NetWorthPoint } from '../lib/api';
-import { formatMoney, formatPercent } from '../lib/format';
+import type { MonthlyTrend, NetWorthPoint } from '../lib/api';
+import { formatMoney } from '../lib/format';
 import { trendLabel } from '../pages/statsUtils';
-import { donutColor } from '../lib/palette';
-import { ChevronRightIcon } from './Icons';
 
-export { donutColor };
+export const MonthlyTrendChart: FC<{
+  data: MonthlyTrend[];
+  mode: 'expense' | 'income';
+}> = ({ data, mode }) => {
+  const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, data.length - 1));
 
-export interface DonutChartProps {
-  data: CategoryStat[];
-  total: number;
-  mode?: 'expense' | 'income';
-  onSelectCategory?: (categoryId: number, tagId?: number) => void;
-}
+  if (data.length === 0) return null;
 
-export const DonutChart: FC<DonutChartProps> = ({
-  data,
-  total,
-  mode = 'expense',
-  onSelectCategory,
-}) => {
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const activeIndex = Math.min(selectedIdx, data.length - 1);
+  const activePoint = data[activeIndex];
+  const values = data.map((d) => (mode === 'income' ? d.income : d.expense));
+  const maxVal = Math.max(...values, 1);
 
-  const selectedCategory = useMemo(
-    () => data.find((c) => c.id === selectedId) ?? null,
-    [data, selectedId]
-  );
-
-  if (!data || data.length === 0 || total <= 0) {
-    return (
-      <div className="flex h-[204px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
-        当前区间暂无{mode === 'income' ? '收入' : '支出'}构成
-      </div>
-    );
-  }
+  const barColor = mode === 'income' ? 'var(--fin-income)' : 'var(--ui-accent-solid)';
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 items-center gap-4 min-[600px]:grid-cols-[140px_minmax(0,1fr)]">
-        <div className="relative mx-auto h-[140px] w-[140px] shrink-0">
-          <ResponsiveContainer width="100%" height="100%" minWidth={132} minHeight={132}>
-            <PieChart>
-              <Pie
-                data={data}
-                dataKey="amount"
-                nameKey="name"
-                cx="50%"
-                cy="50%"
-                innerRadius={45}
-                outerRadius={64}
-                paddingAngle={2}
-                cornerRadius={3}
-                stroke="none"
-                isAnimationActive={false}
-                onClick={(entry) => {
-                  const id = (entry as unknown as CategoryStat)?.id;
-                  if (typeof id === 'number') {
-                    setSelectedId((prev) => (prev === id ? null : id));
-                  }
+    <div className="surface-panel p-4">
+      <div className="flex items-baseline justify-between gap-2 pb-3">
+        <div className="flex items-baseline gap-2 min-w-0">
+          <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+            {activePoint.month}
+          </span>
+          <span className="text-[16px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+            {formatMoney(mode === 'income' ? activePoint.income : activePoint.expense, {
+              sign: 'none',
+            })}
+          </span>
+        </div>
+        <span className="text-[11px] tabular-nums text-[var(--ui-text-muted)]">
+          结余 {formatMoney(activePoint.income - activePoint.expense)}
+        </span>
+      </div>
+
+      <div
+        className="grid items-end gap-2 pt-1"
+        style={{
+          gridTemplateColumns: `repeat(${data.length}, minmax(0, 1fr))`,
+          height: 112,
+        }}
+        role="group"
+        aria-label="近 6 个月趋势"
+      >
+        {data.map((item, idx) => {
+          const val = mode === 'income' ? item.income : item.expense;
+          const pct = val <= 0 ? 4 : Math.max(8, Math.round((val / maxVal) * 100));
+          const isActive = idx === activeIndex;
+          return (
+            <button
+              key={item.month}
+              type="button"
+              onClick={() => setSelectedIdx(idx)}
+              aria-pressed={isActive}
+              aria-label={`${item.month} ${formatMoney(val, { sign: 'none' })}`}
+              className="flex h-full flex-col items-center justify-end gap-1.5 rounded-[8px] pt-2 pb-0.5 transition-opacity focus-visible:outline-2 focus-visible:outline-[var(--ui-border-focus)]"
+            >
+              <div className="flex w-full flex-1 items-end justify-center px-1">
+                <span
+                  className="w-full max-w-[26px] rounded-[5px] transition-all duration-150"
+                  style={{
+                    height: `${pct}%`,
+                    background: val <= 0 ? 'var(--ui-surface-panel)' : barColor,
+                    opacity: val <= 0 ? 1 : isActive ? 1 : 0.32,
+                  }}
+                />
+              </div>
+              <span
+                className="text-[11px] leading-3 tabular-nums"
+                style={{
+                  color: isActive ? 'var(--ui-text-primary)' : 'var(--ui-text-muted)',
+                  fontWeight: isActive ? 500 : 400,
                 }}
               >
-                {data.map((entry, idx) => {
-                  const dimmed = selectedId !== null && selectedId !== entry.id;
-                  return (
-                    <Cell
-                      key={entry.id}
-                      fill={donutColor(idx, mode)}
-                      fillOpacity={dimmed ? 0.24 : 1}
-                      style={{ cursor: 'pointer' }}
-                    />
-                  );
-                })}
-              </Pie>
-            </PieChart>
-          </ResponsiveContainer>
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
-            <span className="max-w-[78px] truncate text-[11px] text-[var(--ui-text-muted)]">
-              {selectedCategory ? selectedCategory.name : mode === 'income' ? '总收入' : '总支出'}
-            </span>
-            <span className="num mt-0.5 text-[13px] font-medium text-[var(--ui-text-primary)]">
-              {formatMoney(selectedCategory ? selectedCategory.amount : total, {
-                sign: 'none',
-                withCurrency: false,
-              })}
-            </span>
-            {selectedCategory ? (
-              <span className="num text-[11px] text-[var(--ui-text-muted)]">
-                {formatPercent(selectedCategory.percentage)}
+                {trendLabel(item.month)}
               </span>
-            ) : null}
-          </div>
-        </div>
-
-        <ul className="flex min-w-0 flex-col gap-0.5">
-          {data.map((cat, idx) => {
-            const active = selectedId === cat.id;
-            return (
-              <li key={cat.id}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedId((prev) => (prev === cat.id ? null : cat.id))}
-                  className={`flex w-full items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] px-2 py-1.5 text-left transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--ui-accent-soft)]'
-                      : 'hover:bg-[var(--ui-surface-interactive-hover)]'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: donutColor(idx, mode) }}
-                    />
-                    <span className="truncate text-[13px] text-[var(--ui-text-primary)]">
-                      {cat.name}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
-                    <span className="num text-[12.5px] font-medium text-[var(--ui-text-primary)]">
-                      ¥{formatMoney(cat.amount, { sign: 'none', withCurrency: false })}
-                    </span>
-                    <span className="num w-[40px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
-                      {formatPercent(cat.percentage)}
-                    </span>
-                    <ChevronRightIcon
-                      size={12}
-                      className={`shrink-0 transition-opacity ${
-                        active
-                          ? 'text-[var(--ui-text-primary)] opacity-100'
-                          : 'text-[var(--ui-text-muted)] opacity-40'
-                      }`}
-                    />
-                  </div>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-
-      {selectedCategory ? (
-        <div className="rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-surface-subtle)] p-3">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-[12px] font-medium text-[var(--ui-text-primary)]">
-              {selectedCategory.name} · 细分标签
-            </span>
-            {onSelectCategory ? (
-              <button
-                type="button"
-                onClick={() => onSelectCategory(selectedCategory.id)}
-                className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] cursor-pointer"
-              >
-                查看流水
-                <ChevronRightIcon size={12} />
-              </button>
-            ) : null}
-          </div>
-          <div className="flex flex-col gap-0.5">
-            {selectedCategory.tags.map((tag) => (
-              <div
-                key={tag.id}
-                className="flex items-center justify-between gap-2 rounded-[6px] px-2 py-1 text-[13px] hover:bg-[var(--ui-surface-interactive-hover)]"
-              >
-                {onSelectCategory ? (
-                  <button
-                    type="button"
-                    onClick={() => onSelectCategory(selectedCategory.id, tag.id)}
-                    className="min-w-0 flex-1 truncate text-left text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] cursor-pointer"
-                  >
-                    {tag.name}
-                  </button>
-                ) : (
-                  <span className="min-w-0 flex-1 truncate text-[var(--ui-text-secondary)]">
-                    {tag.name}
-                  </span>
-                )}
-                <div className="flex shrink-0 items-center gap-2.5">
-                  <span className="num text-[12.5px] font-medium text-[var(--ui-text-primary)]">
-                    {formatMoney(tag.amount, { sign: 'none', withCurrency: false })}
-                  </span>
-                  <span className="num w-[42px] text-right text-[11.5px] text-[var(--ui-text-muted)]">
-                    {formatPercent(tag.percentage)}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
-export interface TrendChartProps {
-  data: MonthlyTrend[];
-}
-
-export const TrendChart: FC<TrendChartProps> = ({ data }) => {
-  const uid = useId().replace(/:/g, '');
-  const incomeGradId = `trend-income-${uid}`;
-  const expenseGradId = `trend-expense-${uid}`;
-  const chartData = useMemo(
-    () =>
-      data.map((item) => ({
-        ...item,
-        label: trendLabel(item.month),
-      })),
-    [data]
-  );
-
-  if (!data || data.length === 0 || data.every((item) => item.expense === 0 && item.income === 0)) {
-    return (
-      <div className="flex h-[204px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
-        暂无趋势数据
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex items-center justify-end gap-4 text-[12px] text-[var(--ui-text-muted)]">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--fin-expense)' }} />
-          支出
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--fin-income)' }} />
-          收入
-        </span>
-      </div>
-
-      <div className="h-[200px] w-full">
-        <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={170}>
-          <AreaChart data={chartData} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-            <defs>
-              <linearGradient id={incomeGradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--fin-income)" stopOpacity={0.14} />
-                <stop offset="100%" stopColor="var(--fin-income)" stopOpacity={0.01} />
-              </linearGradient>
-              <linearGradient id={expenseGradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--fin-expense)" stopOpacity={0.14} />
-                <stop offset="100%" stopColor="var(--fin-expense)" stopOpacity={0.01} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.9} vertical={false} />
-            <XAxis
-              dataKey="label"
-              tick={{ fill: 'var(--ui-text-muted)', fontSize: 11.5 }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <YAxis
-              tick={{ fill: 'var(--ui-text-muted)', fontSize: 11 }}
-              axisLine={false}
-              tickLine={false}
-              tickCount={4}
-              allowDecimals={false}
-              width={44}
-              tickFormatter={(v: number) =>
-                v >= 1000 ? `${Number((v / 1000).toFixed(v % 1000 === 0 ? 0 : 1))}k` : String(Math.round(v))
-              }
-            />
-            <RechartsTooltip
-              content={({ active, payload, label }) => {
-                if (!active || !payload || payload.length === 0) return null;
-                const expense = Number(payload.find((p) => p.dataKey === 'expense')?.value ?? 0);
-                const income = Number(payload.find((p) => p.dataKey === 'income')?.value ?? 0);
-                return (
-                  <div className="mono-popover rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
-                    <div className="mb-1 font-medium text-[var(--ui-text-primary)]">{label}</div>
-                    <div className="flex items-center justify-between gap-4">
-                      <span className="text-[var(--ui-text-muted)]">支出</span>
-                      <span className="num font-medium" style={{ color: 'var(--fin-expense)' }}>
-                        ¥{formatMoney(expense, { sign: 'none', withCurrency: false })}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-4">
-                      <span className="text-[var(--ui-text-muted)]">收入</span>
-                      <span className="num font-medium" style={{ color: 'var(--fin-income)' }}>
-                        ¥{formatMoney(income, { sign: 'none', withCurrency: false })}
-                      </span>
-                    </div>
-                  </div>
-                );
-              }}
-            />
-            <Area
-              type="monotone"
-              dataKey="income"
-              name="收入"
-              stroke="var(--fin-income)"
-              strokeWidth={1.6}
-              fill={`url(#${incomeGradId})`}
-              activeDot={{ r: 3.2, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-income)' }}
-              isAnimationActive={false}
-            />
-            <Area
-              type="monotone"
-              dataKey="expense"
-              name="支出"
-              stroke="var(--fin-expense)"
-              strokeWidth={1.6}
-              fill={`url(#${expenseGradId})`}
-              activeDot={{ r: 3.2, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--fin-expense)' }}
-              isAnimationActive={false}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 };
 
-export interface NetWorthTrendChartProps {
+export const NetWorthTrendChart: FC<{
   data: NetWorthPoint[];
-  masked?: boolean;
-}
+  hidden?: boolean;
+}> = ({ data, hidden = false }) => {
+  const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, data.length - 1));
 
-export const NetWorthTrendChart: FC<NetWorthTrendChartProps> = ({ data, masked = false }) => {
-  const uid = useId().replace(/:/g, '');
-  const nwGradId = `nw-area-${uid}`;
-  const chartData = useMemo(
-    () =>
-      data.map((item) => ({
-        ...item,
-        label: trendLabel(item.month),
-      })),
-    [data]
-  );
+  if (data.length === 0) return null;
 
-  if (
-    !data ||
-    data.length === 0 ||
-    data.every((item) => item.total_assets === 0 && item.total_liabilities === 0 && item.net_assets === 0)
-  ) {
-    return (
-      <div className="flex h-[196px] items-center justify-center text-[13px] text-[var(--ui-text-muted)]">
-        暂无净资产趋势数据
-      </div>
-    );
-  }
+  const activeIndex = Math.min(selectedIdx, data.length - 1);
+  const active = data[activeIndex];
+  const values = data.map((d) => d.net_assets);
+  const minVal = Math.min(...values);
+  const maxVal = Math.max(...values);
+  const span = Math.max(maxVal - minVal, 1);
+
+  const width = 320;
+  const height = 84;
+  const padX = 12;
+  const padY = 10;
+  const usableW = width - padX * 2;
+  const usableH = height - padY * 2;
+
+  const points = data.map((d, i) => {
+    const x =
+      data.length === 1 ? width / 2 : padX + (i / (data.length - 1)) * usableW;
+    const y =
+      maxVal === minVal
+        ? height / 2
+        : padY + (1 - (d.net_assets - minVal) / span) * usableH;
+    return { x, y, item: d };
+  });
+
+  const linePath = points
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+    .join(' ');
+  const areaPath =
+    points.length > 1
+      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${height} L ${points[0].x.toFixed(1)} ${height} Z`
+      : '';
+
+  const firstNet = data[0]?.net_assets ?? 0;
+  const lastNet = data[data.length - 1]?.net_assets ?? 0;
+  const delta = lastNet - firstNet;
 
   return (
-    <div className="h-[196px] w-full">
-      <ResponsiveContainer width="100%" height="100%" minWidth={200} minHeight={170}>
-        <AreaChart data={chartData} margin={{ top: 6, right: 12, left: masked ? 16 : 0, bottom: 0 }}>
-          <defs>
-            <linearGradient id={nwGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--ui-identity-lake)" stopOpacity={0.16} />
-              <stop offset="100%" stopColor="var(--ui-identity-lake)" stopOpacity={0.01} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid strokeDasharray="2 4" stroke="var(--ui-border-subtle)" strokeOpacity={0.9} vertical={false} />
-          <XAxis
-            dataKey="label"
-            tick={{ fill: 'var(--ui-text-muted)', fontSize: 11.5 }}
-            axisLine={false}
-            tickLine={false}
-          />
-          <YAxis
-            tick={masked ? false : { fill: 'var(--ui-text-muted)', fontSize: 11 }}
-            axisLine={false}
-            tickLine={false}
-            tickCount={4}
-            allowDecimals={false}
-            width={masked ? 4 : 48}
-            tickFormatter={(v: number) => {
-              const abs = Math.abs(v);
-              const sign = v < 0 ? '−' : '';
-              return abs >= 1000
-                ? `${sign}${Number((abs / 1000).toFixed(abs % 1000 === 0 ? 0 : 1))}k`
-                : `${sign}${Math.round(abs)}`;
-            }}
-          />
-          <RechartsTooltip
-            content={({ active, payload, label }) => {
-              if (!active || !payload || payload.length === 0) return null;
-              const point = payload[0]?.payload as NetWorthPoint | undefined;
-              if (!point) return null;
-              return (
-                <div className="mono-popover rounded-[var(--ui-radius-ctrl)] px-3 py-2 text-[12px]">
-                  <div className="mb-1 font-medium text-[var(--ui-text-primary)]">{label}</div>
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[var(--ui-text-muted)]">净资产</span>
-                    <span className="num font-medium text-[var(--ui-text-primary)]">
-                      {masked ? '••••' : formatMoney(point.net_assets, { sign: 'auto' })}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-4">
-                    <span className="text-[var(--ui-text-muted)]">资产</span>
-                    <span className="num" style={{ color: 'var(--fin-income)' }}>
-                      {masked
-                        ? '••••'
-                        : `¥${formatMoney(point.total_assets, { sign: 'none', withCurrency: false })}`}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-4">
-                    <span className="text-[var(--ui-text-muted)]">负债</span>
-                    <span className="num" style={{ color: 'var(--fin-expense)' }}>
-                      {masked
-                        ? '••••'
-                        : `¥${formatMoney(point.total_liabilities, { sign: 'none', withCurrency: false })}`}
-                    </span>
-                  </div>
-                </div>
-              );
-            }}
-          />
-          <Area
-            type="monotone"
-            dataKey="net_assets"
-            name="净资产"
-            stroke="var(--ui-identity-lake)"
-            strokeWidth={1.6}
-            fill={`url(#${nwGradId})`}
-            activeDot={{ r: 3.2, strokeWidth: 2, stroke: 'var(--ui-surface-elevated)', fill: 'var(--ui-identity-lake)' }}
-            isAnimationActive={false}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
+    <div className="surface-panel p-4">
+      <div className="flex items-baseline justify-between gap-2 pb-2">
+        <div className="flex items-baseline gap-2 min-w-0">
+          <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+            {active.month}
+          </span>
+          <span className="text-[15px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+            {hidden ? '••••••' : formatMoney(active.net_assets, { sign: 'none' })}
+          </span>
+        </div>
+        <span className="text-[11px] tabular-nums text-[var(--ui-text-muted)]">
+          近 {data.length} 月 {hidden ? '••' : formatMoney(delta)}
+        </span>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full overflow-visible"
+        style={{ height: 84 }}
+        role="img"
+        aria-label="近 6 个月净资产走势"
+      >
+        {areaPath && (
+          <path d={areaPath} fill="var(--ui-accent-solid)" fillOpacity="0.06" />
+        )}
+        <path
+          d={linePath}
+          fill="none"
+          stroke="var(--ui-accent-solid)"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {points.map((p, idx) => {
+          const isActive = idx === activeIndex;
+          return (
+            <g key={p.item.month}>
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={isActive ? 4.5 : 2.5}
+                fill={isActive ? 'var(--ui-accent-solid)' : 'var(--ui-surface-canvas)'}
+                stroke="var(--ui-accent-solid)"
+                strokeWidth="1.75"
+              />
+            </g>
+          );
+        })}
+      </svg>
+
+      <div
+        className="mt-1.5 grid gap-1"
+        style={{ gridTemplateColumns: `repeat(${data.length}, minmax(0, 1fr))` }}
+      >
+        {data.map((item, idx) => {
+          const isActive = idx === activeIndex;
+          return (
+            <button
+              key={item.month}
+              type="button"
+              onClick={() => setSelectedIdx(idx)}
+              className="rounded-[6px] py-1 text-center text-[11px] tabular-nums transition-colors"
+              style={{
+                background: isActive ? 'var(--ui-surface-interactive-active)' : 'transparent',
+                color: isActive ? 'var(--ui-text-primary)' : 'var(--ui-text-muted)',
+                fontWeight: isActive ? 500 : 400,
+              }}
+            >
+              {trendLabel(item.month)}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 };

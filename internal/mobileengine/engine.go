@@ -223,7 +223,7 @@ func New(opts Options) (*Engine, error) {
 	}
 	version := strings.TrimSpace(opts.AppVersion)
 	if version == "" {
-		version = "1.1.0beta1"
+		version = "1.1.0beta2"
 	}
 
 	eng := &Engine{
@@ -467,7 +467,7 @@ func (e *Engine) HTTPHandler() http.Handler {
 			r.Header.Set("Authorization", "Bearer "+e.localToken)
 		}
 
-		if shouldQueueMutation(r.Method, r.URL.Path) {
+		if shouldQueueMutation(r.Method, r.URL.RequestURI()) {
 			var bodyBytes []byte
 			if r.Body != nil {
 				bodyBytes, _ = io.ReadAll(r.Body)
@@ -504,14 +504,17 @@ func (e *Engine) HTTPHandler() http.Handler {
 	})
 }
 
-func shouldQueueMutation(method, path string) bool {
+func shouldQueueMutation(method, requestURI string) bool {
 	if method != http.MethodPost && method != http.MethodPut && method != http.MethodDelete {
 		return false
 	}
-	if !strings.HasPrefix(path, "/api/") {
+	if !strings.HasPrefix(requestURI, "/api/") {
 		return false
 	}
-	if strings.HasPrefix(path, "/api/auth/") || strings.HasPrefix(path, "/api/sync/") || strings.HasPrefix(path, "/api/mobile/") {
+	if strings.HasPrefix(requestURI, "/api/auth/") || strings.HasPrefix(requestURI, "/api/sync/") || strings.HasPrefix(requestURI, "/api/mobile/") {
+		return false
+	}
+	if strings.Contains(requestURI, "dry_run=1") || strings.Contains(requestURI, "dry_run=true") {
 		return false
 	}
 	return true

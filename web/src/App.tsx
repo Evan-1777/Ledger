@@ -10,7 +10,7 @@ import { AuthGate } from './components/AuthGate';
 import { AppShell } from './components/AppShell';
 import type { NavTab } from './components/AppShell';
 import { RecordSheet } from './components/RecordSheet';
-import { Skeleton, TooltipReadyProvider } from './components/primitives';
+import { Skeleton } from './components/primitives';
 import { StreamPage } from './pages/StreamPage';
 
 const StatsPage = lazy(() =>
@@ -27,10 +27,10 @@ const SettingsPage = lazy(() =>
 );
 
 const PageFallback: FC = () => (
-  <div className="flex flex-col gap-4 p-5">
-    <Skeleton className="h-7 w-28" />
-    <Skeleton className="h-28 w-full rounded-[var(--ui-radius-card)]" />
-    <Skeleton className="h-52 w-full rounded-[var(--ui-radius-card)]" />
+  <div className="flex flex-col gap-4 px-4 pt-4">
+    <Skeleton className="h-7 w-24" />
+    <Skeleton className="h-24 w-full rounded-[14px]" />
+    <Skeleton className="h-44 w-full rounded-[14px]" />
   </div>
 );
 
@@ -103,15 +103,13 @@ export default function App() {
     <OverlayStackProvider>
       <PreferencesProvider>
         <TooltipProvider delayDuration={350}>
-          <TooltipReadyProvider>
-            <SessionProvider>
-              <AuthGate>
-                <LedgerProvider>
-                  <ConnectedAppShell />
-                </LedgerProvider>
-              </AuthGate>
-            </SessionProvider>
-          </TooltipReadyProvider>
+          <SessionProvider>
+            <AuthGate>
+              <LedgerProvider>
+                <ConnectedAppShell />
+              </LedgerProvider>
+            </AuthGate>
+          </SessionProvider>
         </TooltipProvider>
       </PreferencesProvider>
     </OverlayStackProvider>

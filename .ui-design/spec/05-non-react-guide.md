@@ -1,33 +1,36 @@
-# 05 原生与非 React 接入（Flutter / SwiftUI / React Native / 桌面原生）
+# 05 渲染层、主题参数与宿主边界
 
-从 `tokens/tokens.json` 读取平台无关参数。使用目标平台原生的导航、按钮、列表、弹层与焦点系统，保持信息结构、视觉层级、边界轻盈度与交互恢复路径一致。
+## 1. 先找实际绘制和接收输入的一层
 
-## 1. 读取与换算【必须】
+【必须】各端共享 [操作结果与状态恢复](03-states-and-copy.md)。先看项目已有组件和主题，再用平台能力弥补差异。保持同一应用中同类操作的位置、含义、尺寸与反馈一致；不同平台允许保留原生导航、触觉和菜单习惯。
 
-| JSON 路径 | 使用方式 | 常见错误 |
+| 渲染层 | 复用路径 | 需要自己处理 |
 |---|---|---|
-| `themes` 选定 ID 的 `modes.light` / `modes.dark` | 在集中主题层将 OKLCH 转换为目标色域并保留透明度；显式外观优先于系统 | 在各页面散写近似 RGB，或暗色直接反相 |
-| `base.typography.*` | 联合读取 `family`、`weight`、`size`、`lineHeight` 并映射为平台字体与逻辑单位 | 只取字号，忽略行高与系统字号缩放 |
-| `base.layout` | 栏宽、行高与工具尺寸作为标准字号起点；`measure` 以当前正文字号计算 | 把 `38em` 当成 `38px`，或把容器宽度写成设备宽度 |
-| `base.motion`、`base.radius` | 映射到原生曲线、时长与连续圆角（SwiftUI `.continuous` / Compose `RoundedCornerShape`） | 直接将 CSS 字符串塞入原生 API |
-| 主题 `identity` 与 `status` | 身份色稳定映射人物或项目，状态色必须配形状与文字 | 用身份色表达警告/错误，排序后颜色漂移 |
+| React DOM（含承载它的 MyGo、Capacitor 等 WebView） | [Web 组件与样式](04-react-primitives.md) | 系统返回、视口与宿主桥接见下文 |
+| 其他 DOM 界面 | 可复用 `tokens/tokens.css`，匹配结构时可选用原语样式 | CSS 不提供模态、键盘导航和状态逻辑 |
+| 原生视图、Flutter 或自绘界面 | 集中读取 `tokens/tokens.json`，映射到平台主题 | 控件状态、语义树、焦点、手势、系统文字设置 |
 
-例如 `row`（13 字号 / 20 行高）：在 Flutter 中设为 `TextStyle(fontSize: 13, height: 20 / 13)`，在 React Native 中分别传 `fontSize: 13` 与 `lineHeight: 20`。系统字体放大导致行框超 `36` 时，随内容撑开行高，禁止裁字。
+【参考】React Native 的 [视图](https://reactnative.dev/docs/intro-react-native-components) 不直接消费 HTML 和 CSS。WASM 若只做计算，不改变界面路径；自绘画布则检查每个可操作区域的命中测试、读屏名称、值和可用动作。混合项目按区域判断一次，避免为同一按钮引入两个交互系统。
 
-**字号缩放安全钳位【推荐】**（参考 `KettuAI/android` `KettuTheme.kt`）：若应用提供额外文字大小档位，应与系统 `fontScale` **相乘**而非覆盖，并限制有效倍率在 `[0.75, max(systemScale, 2.35)]` 区间内，既保留无障碍大字能力，又防止局部控件溢屏。
+## 2. 参数换算与复用
 
-## 2. 桌面与移动端核心工艺映射
+【必须】平台主题集中转换，页面只取语义值。先用已选主题和外观，用户没有明确选择时跟随系统。切换后连同已打开的弹层一起核验。定向包只读取实际包含的主题。
 
-- **通用视觉底线（v2.0.0）【必须】**：中文密集列表与未读项保持 `400/500` 字重；非激活导航退让至 `secondary`；必要容器轮廓只保留单一 `0.5px` / `0.5pt` 半透明细边（禁外环、描边、高光与阴影叠加）；**严禁使用汉字/字母冒充头像或图标**；**严禁在可见 UI 文案上印刷快捷键字符**。
-- **高密度桌面布局【推荐】**：按实际窗口与子面板宽度分栏；同屏 `≤ 1` 个实心主按钮、`≥ 80%` 幽灵图标；裸图标 `14–16`，操作占位 `24–28`；有界指标（上下文/进度）使用紧凑圆环；双向滑块保留永久中央零点刻线。
-- **AppFlowy + Kettu 移动端映射【推荐】**：
-  - **顶栏与分诊卡片**：顶栏高 `52–58`（`16–20` 边距），右侧最多 `1` 个按钮或 `1` 组双图标胶囊；列表按时间分组并采用圆角柔底卡片（内距 `14–16`、`38` 矢量头像），禁止行尾堆叠双按钮；操作收进底部抽屉。
-  - **单开手风琴与条件胶囊**：待决审批收敛为单张圆角卡（`20–22` 圆角、行间 `0.5` 左缩进细线对齐文字轴），一次只展开 1 项；非审批页存在阻塞项时，在悬浮底栏上方浮现 `RequestBar` 胶囊（`48–50` 高、≤ 3 叠放头像）。
-  - **同心圆角 `ComposerTray`**：外层毛玻璃容器（`R_out = R_in + 5`）内缩 `5` 包裹编辑卡（`R_in = 20–25`、`0.5` 细边）；底部作用域栏在软键盘高度 `> 0` 时平滑折叠隐藏（Flutter 读 `MediaQuery.viewInsetsOf(context).bottom`，SwiftUI 监听键盘焦点，RN 结合 `KeyboardAvoidingView`）。
-  - **内容贴合 `FittedSheet`**：优先使用自适应内容高度 detent（SwiftUI `.height(total)` / Compose `ModalBottomSheet` 贴合内容 / Flutter `showModalBottomSheet(isScrollControlled: true)` 配最大高度约束），避免半屏空洞；内部滚动不误触发下滑关闭。
-  - **统一 Diff 与自适应时间**：窄屏 Diff 用等宽双行号 + 弱饱和语义底色 + 行首 `2` 宽竖条 + 折叠未变区间；列表与详情时间遵循 `spec/03-states-and-copy.md` §5 自适应格式。
-- **触控、底栏与回退【必须】**：iOS 以 `44×44 pt`、Android 以 `48×48 dp` 为最小触控目标；隐藏粗系统滚动条并在悬浮底栏上方做 ≥ `44` 平滑渐隐遮罩；不支持毛玻璃材质时回退至 `glass.fallbackSurface`；系统返回先关顶层弹层，再恢复列表选择与滚动位置；横扫操作必须同时提供按钮或菜单入口。
+| 源 | 落地与检查 |
+|---|---|
+| `themes.<id>.modes.<light或dark>` | 将 OKLCH 转入目标色域并保留透明度，叠加实际背景复查对比；暗色使用独立值。身份色跟对象键，状态另有文字或形状。品牌覆写按 [色彩职责](01-foundations.md) 和包内白名单。 |
+| `base.typography.row` | 解析字体族、字重及带单位的字号与行高。当前 13px / 20px 在 [Flutter](https://api.flutter.dev/flutter/painting/TextStyle/height.html) 的 height 为 20/13，在 [React Native](https://reactnative.dev/docs/text-style-props) 的 fontSize 与 lineHeight 分别为 13 与 20。按平台逻辑单位表达，只让系统缩放一次；大字换行或撑高。 |
+| `base.layout.measure` | 38em 随当前正文字号换算，受可用行宽限制。字号 16 时上限为 608 个逻辑单位，不能直接当 38。 |
+| `base.motion.duration`、`base.radius` | 毫秒与长度分别换算，尊重减少动态效果。圆角按形状和平台裁切复核。无模糊材质时取主题 `glass.fallbackSurface`。 |
+| `base.touch.minTarget` | 区分外观和点击范围。本库下限按 iOS 44×44 pt、Android 48×48 dp 核对。邻近控件的扩展区域不得重叠。 |
+| `base.safeArea` | `top/right/bottom/left` 是浏览器 [env 表达式](https://developer.mozilla.org/en-US/docs/Web/CSS/env)，原生按窗口读取。`dockClearance` 是布局起点，不能当作系统遮挡高度。 |
 
-## 3. 验收【必须】
+## 3. 宿主、键盘与返回
 
-用同一组业务对象对照 `references/README.md` 与 `spec/06-checklist.md` 检查；切换浅深外观、长中英文混排、放大文字与窄屏宽度；交付报告中明确记录系统返回、软键盘顶起、触觉、惯性与真机色域的未验证项。
+【必须】先看宿主交给内容的可用矩形。每条边只处理剩余遮挡，区分系统栏、键盘和应用浮层。安全区与键盘重叠部分不能相加。对照 [Compose 窗口边距](https://developer.android.com/develop/ui/compose/system/insets-ui) 或 SwiftUI 的安全区布局，保留平台已做的避让。
+
+- 宿主已经让内容止于键盘上方时，仅检查输入区能否滚入可见范围。若画面仍延伸到键盘后方，再补实际重叠量。打开、收起、旋转后各看一次当前字段与末项，避免关掉键盘后留下空白。
+- 按平台顺序把返回交给当前输入法、最上层弹层或当前路由。一次已消费的事件不能继续回退宿主页。关闭后恢复草稿、选择与触发位置。抽屉内部仍可滚动时，不把普通滚动误判为关闭。滑动操作保留可点的替代入口。
+- 【推荐】常用动作复用项目已有实现。若两个页面反复修补同一种错误恢复或抽屉手势，再提取共同部分。无需为不同的原生组件强造相同参数表。
+
+按 [验收范围](06-checklist.md) 记录实际平台、输入方式、放大文字、键盘、返回与辅助技术结果。浏览器和参数测试不能证明原生手势、触觉、惯性及屏幕色域。

@@ -16,6 +16,9 @@
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var root = document.documentElement;
           root.dataset.theme = 'mono';
+          if (window.__mygo || window.mygo || window.__LEDGER_MYGO_PREVIEW__) {
+            root.dataset.platform = 'mygo';
+          }
           var resolved = mode === 'dark' || (mode !== 'light' && prefersDark) ? 'dark' : 'light';
           if (mode === 'light' || mode === 'dark') {
             root.dataset.appearance = mode;
@@ -32,13 +35,12 @@
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-Dn3gaBCw.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/vendor-react-DZFLYhrY.js">
-    <link rel="modulepreload" crossorigin href="/assets/vendor-icons-CuV_x6sk.js">
-    <link rel="modulepreload" crossorigin href="/assets/vendor-radix-otDnqpNX.js">
-    <link rel="modulepreload" crossorigin href="/assets/vendor-query-CTgXX7Dg.js">
-    <link rel="modulepreload" crossorigin href="/assets/vendor-zod-RmkvD1kP.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-BgmukymV.css">
+    <script type="module" crossorigin src="/assets/index-BJUqTl1V.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/vendor-react-CM-YpFgI.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-icons-CLCEUcns.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-radix-t5XAze-C.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-query-DC3fCwsX.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-D2n9pqSm.css">
   </head>
   <body>
     <div id="root"></div>
