@@ -13,19 +13,18 @@
   --fin-warning: var(--ui-status-warning-fg);
   --fin-danger: var(--ui-status-danger-fg);
 
+  /* Layered surface roles (distinct backdrop vs elevated cards) */
+  --page-bg: var(--ui-surface-shell);
+  --card-bg: var(--ui-surface-canvas);
+  --card-inset-bg: var(--ui-surface-subtle);
+
   /* Chart identity palette */
-  --chart-1: var(--ui-identity-lake);
-  --chart-2: var(--ui-identity-lagoon);
-  --chart-3: var(--ui-identity-iris);
-  --chart-4: var(--ui-identity-copper);
+  --chart-1: var(--ui-identity-lagoon);
+  --chart-2: var(--ui-identity-lake);
+  --chart-3: var(--ui-identity-copper);
+  --chart-4: var(--ui-identity-iris);
   --chart-5: var(--ui-identity-berry);
   --chart-6: var(--ui-text-muted);
-
-  --chart-income-1: var(--ui-status-success-fg);
-  --chart-income-2: var(--ui-identity-lagoon);
-  --chart-income-3: var(--ui-identity-lake);
-  --chart-income-4: var(--ui-identity-iris);
-  --chart-income-5: var(--ui-identity-copper);
 
   /* Safe-area & dynamic keyboard insets */
   --safe-top: env(safe-area-inset-top, 0px);
@@ -37,9 +36,26 @@
 
   /* Mobile layout metrics */
   --mobile-max-width: 430px;
-  --mobile-header-height: 52px;
+  --mobile-header-height: 50px;
   --mobile-dock-height: 58px;
   --mobile-row-py: 12px;
+}
+
+/* Dark mode surface layering & softened income green */
+[data-appearance="dark"],
+.dark {
+  --fin-income: color-mix(in oklch, var(--ui-identity-lagoon) 55%, var(--ui-status-success-fg));
+  --page-bg: var(--ui-surface-shell);
+  --card-bg: var(--ui-surface-canvas);
+  --card-inset-bg: var(--ui-surface-panel);
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="mono"]:not([data-appearance="light"]) {
+    --fin-income: color-mix(in oklch, var(--ui-identity-lagoon) 55%, var(--ui-status-success-fg));
+    --page-bg: var(--ui-surface-shell);
+    --card-bg: var(--ui-surface-canvas);
+    --card-inset-bg: var(--ui-surface-panel);
+  }
 }
 
 /* MyGo Android WebView already applies native WindowInsets; zero duplicate CSS insets */
@@ -51,7 +67,7 @@ html[data-platform="mygo"] {
 }
 
 html[data-compact-mobile="true"] {
-  --mobile-row-py: 8px;
+  --mobile-row-py: 9px;
 }
 
 html,
@@ -61,7 +77,7 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: var(--ui-surface-canvas);
+  background-color: var(--page-bg);
   color: var(--ui-text-primary);
   font-family: var(--ui-font-sans);
   font-size: 15px;
@@ -72,12 +88,28 @@ body,
   text-size-adjust: 100%;
 }
 
-/* Tabular figures for financial numbers, dates & counters */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Hide scrollbars in mobile scrollable containers */
+/* Editorial financial display figure typography */
+.money-hero {
+  font-family: var(--ui-font-sans);
+  font-weight: 500;
+  letter-spacing: -0.032em;
+  font-variant-numeric: tabular-nums;
+}
+
+.money-prefix {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.money-frac {
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
 .no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -94,7 +126,7 @@ body,
   inset: 0;
   display: flex;
   justify-content: center;
-  background: var(--ui-surface-shell);
+  background: var(--ui-surface-panel);
   overflow: hidden;
 }
 
@@ -105,15 +137,16 @@ body,
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--ui-surface-canvas);
+  background: var(--page-bg);
   overflow: hidden;
 }
 
 @media (min-width: 432px) {
   .mobile-frame {
     box-shadow:
-      -0.5px 0 0 var(--ui-border-hairline),
-      0.5px 0 0 var(--ui-border-hairline);
+      -0.5px 0 0 var(--ui-border-default),
+      0.5px 0 0 var(--ui-border-default),
+      var(--ui-shadow-popover);
   }
 }
 
@@ -126,7 +159,7 @@ body,
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   scroll-padding-top: calc(var(--mobile-header-height) + 12px + var(--safe-top));
-  scroll-padding-bottom: calc(var(--mobile-dock-height) + 64px + var(--safe-bottom));
+  scroll-padding-bottom: calc(var(--mobile-dock-height) + 20px + var(--safe-bottom));
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -136,22 +169,21 @@ body,
   height: 0;
 }
 
-/* Bottom clearance so last interactive item clears floating dock & FAB by >= 16px */
 .mobile-dock-clearance {
-  padding-bottom: calc(96px + var(--safe-bottom));
+  padding-bottom: calc(82px + var(--safe-bottom));
 }
 .mobile-dock-clearance--fab {
-  padding-bottom: calc(152px + var(--safe-bottom));
+  padding-bottom: calc(82px + var(--safe-bottom));
 }
 
-/* ── Sticky Top Header (borderless at rest, 0.5px hairline when scrolled) ── */
+/* ── Sticky Top Header (transparent on shell at rest, frosted hairline on scroll) ── */
 .mobile-header {
   position: sticky;
   top: 0;
   z-index: 30;
   flex-shrink: 0;
   padding-top: var(--safe-top);
-  background: var(--ui-surface-canvas);
+  background: var(--page-bg);
   transition: background-color var(--ui-motion-duration-fast) var(--ui-motion-easing-standard),
     box-shadow var(--ui-motion-duration-fast) var(--ui-motion-easing-standard);
 }
@@ -165,7 +197,7 @@ body,
 
 .mobile-header__inner {
   min-height: var(--mobile-header-height);
-  padding: 6px 16px;
+  padding: 6px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -174,11 +206,11 @@ body,
 
 .mobile-header__title {
   margin: 0;
-  font-family: var(--ui-font-display);
+  font-family: var(--ui-font-sans);
   font-size: 20px;
   font-weight: 500;
   line-height: 28px;
-  letter-spacing: var(--ui-tracking-tight);
+  letter-spacing: -0.018em;
   color: var(--ui-text-primary);
   text-wrap: balance;
   min-width: 0;
@@ -191,123 +223,77 @@ body,
   flex-shrink: 0;
 }
 
-/* ── Floating Glass Bottom Dock (5 tabs, single-surface restraint) ── */
-.mobile-dock-wrap {
+/* ── Unified Edge-to-Edge Frosted Tab Bar (pure 5-tab, zero squeeze) ── */
+.mobile-tabbar {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 40;
-  padding: 20px 12px calc(10px + var(--safe-bottom));
-  background: linear-gradient(
-    to top,
-    var(--ui-surface-canvas) 0%,
-    color-mix(in oklch, var(--ui-surface-canvas) 82%, transparent) 58%,
-    transparent 100%
-  );
-  pointer-events: none;
+  padding: 6px 8px calc(6px + var(--safe-bottom));
+  background: var(--ui-glass-surface);
+  backdrop-filter: blur(var(--ui-glass-blur));
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur));
+  box-shadow: inset 0 0.5px 0 var(--ui-border-hairline);
 }
 
-.mobile-dock {
-  pointer-events: auto;
+.mobile-tabbar__nav {
+  width: 100%;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
   gap: 2px;
-  height: var(--mobile-dock-height);
-  padding: 4px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-glass-surface);
-  backdrop-filter: blur(var(--ui-glass-blur));
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur));
-  box-shadow:
-    0 0 0 0.5px var(--ui-glass-border),
-    var(--ui-shadow-popover);
 }
 
-.mobile-dock__btn {
+.mobile-tabbar__btn {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  height: 50px;
+  height: 46px;
   min-width: 0;
   padding: 0 4px;
   border: 0;
-  border-radius: var(--ui-radius-pill);
+  border-radius: 12px;
   background: transparent;
   color: var(--ui-text-muted);
   font-family: var(--ui-font-sans);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
-  line-height: 14px;
+  line-height: 13px;
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
-    color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
+  transition: color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
+    background-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
     transform var(--ui-motion-duration-instant) var(--ui-motion-easing-standard);
 }
 
-.mobile-dock__btn:active {
-  transform: scale(0.96);
+.mobile-tabbar__btn:active {
+  transform: scale(0.95);
 }
 
-.mobile-dock__btn[aria-current="page"] {
-  background: var(--ui-surface-interactive-active);
+.mobile-tabbar__btn[aria-current="page"] {
   color: var(--ui-text-primary);
+  background: var(--ui-surface-interactive-hover);
 }
 
-.mobile-dock__btn:focus-visible {
+.mobile-tabbar__btn:focus-visible {
   outline: 2px solid var(--ui-border-focus);
   outline-offset: -2px;
 }
 
-/* ── Thumb-Zone Primary Record FAB ────────────────────────────── */
-.mobile-fab {
-  position: absolute;
-  right: 16px;
-  bottom: calc(var(--mobile-dock-height) + 22px + var(--safe-bottom));
-  z-index: 41;
-  width: 50px;
-  height: 50px;
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ui-accent-solid);
-  color: var(--ui-accent-contrast);
-  box-shadow: var(--ui-shadow-popover);
-  cursor: pointer;
-  transition: background-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
-    transform var(--ui-motion-duration-instant) var(--ui-motion-easing-standard);
-}
-
-.mobile-fab:hover {
-  background: var(--ui-accent-hover);
-}
-
-.mobile-fab:active {
-  transform: scale(var(--ui-motion-press-scale));
-}
-
-.mobile-fab:focus-visible {
-  outline: 2px solid var(--ui-border-focus);
-  outline-offset: 2px;
-}
-
-/* Conditional floating bar (e.g. Batch Actions) right above the dock */
+/* Conditional floating bar (e.g. Batch Actions) cleanly above tab bar */
 .mobile-floating-bar {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: calc(var(--mobile-dock-height) + 18px + var(--safe-bottom));
+  left: 14px;
+  right: 14px;
+  bottom: calc(var(--mobile-dock-height) + 12px + var(--safe-bottom));
   z-index: 42;
   min-height: 48px;
   padding: 6px 12px;
-  border-radius: var(--ui-radius-pill);
+  border-radius: 16px;
   background: var(--ui-surface-elevated);
   box-shadow:
     0 0 0 0.5px var(--ui-border-default),
@@ -318,7 +304,7 @@ body,
   gap: 8px;
 }
 
-/* ── Hairlines, Grouped Surfaces & Anti-Heavy Geometry ────────── */
+/* ── Sculpted Layered Cards & Hairlines ───────────────────────── */
 .hairline-b {
   box-shadow: inset 0 -0.5px 0 var(--ui-border-hairline);
 }
@@ -331,20 +317,62 @@ body,
   box-shadow: inset -0.5px 0 0 var(--ui-border-hairline);
 }
 
+/* Elevated content card on subtle shell backdrop */
+.bento-card {
+  border-radius: 20px;
+  background: var(--card-bg);
+  box-shadow:
+    inset 0 0.5px 0 var(--ui-border-highlight),
+    0 0 0 0.5px var(--ui-border-hairline),
+    var(--ui-shadow-card);
+  overflow: hidden;
+}
+
+/* High-contrast editorial statement card (Assets Net Worth Hero) */
+.statement-card {
+  border-radius: 22px;
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-contrast);
+  box-shadow: var(--ui-shadow-popover);
+  overflow: hidden;
+}
+
+[data-appearance="dark"] .statement-card,
+.dark .statement-card {
+  background: var(--ui-surface-elevated);
+  color: var(--ui-text-primary);
+  box-shadow:
+    inset 0 0.5px 0 var(--ui-border-highlight),
+    0 0 0 0.5px var(--ui-border-default),
+    var(--ui-shadow-card);
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="mono"]:not([data-appearance="light"]) .statement-card {
+    background: var(--ui-surface-elevated);
+    color: var(--ui-text-primary);
+    box-shadow:
+      inset 0 0.5px 0 var(--ui-border-highlight),
+      0 0 0 0.5px var(--ui-border-default),
+      var(--ui-shadow-card);
+  }
+}
+
 .surface-group {
-  border-radius: 16px;
-  background: var(--ui-surface-subtle);
-  box-shadow: 0 0 0 0.5px var(--ui-border-hairline);
+  border-radius: 18px;
+  background: var(--card-bg);
+  box-shadow:
+    0 0 0 0.5px var(--ui-border-hairline),
+    var(--ui-shadow-card);
   overflow: hidden;
 }
 
 .surface-panel {
-  border-radius: 14px;
-  background: var(--ui-surface-subtle);
+  border-radius: 16px;
+  background: var(--card-bg);
   box-shadow: 0 0 0 0.5px var(--ui-border-hairline);
 }
 
-/* Inset divider inside grouped lists (aligns with text left axis, skips icon column) */
+/* Card-native list row with inset hairline aligned to text axis */
 .list-row {
   position: relative;
   display: flex;
@@ -366,7 +394,7 @@ body,
 
 @media (hover: hover) and (pointer: fine) {
   .list-row:hover {
-    background: var(--ui-surface-interactive-hover);
+    background: var(--ui-surface-subtle);
   }
 }
 
@@ -400,8 +428,8 @@ body,
   content: "";
   position: absolute;
   top: 0;
-  left: 52px;
-  right: 14px;
+  left: 56px;
+  right: 16px;
   height: 0.5px;
   background: var(--ui-border-hairline);
   pointer-events: none;
@@ -414,12 +442,13 @@ body,
   margin-inline: auto !important;
   width: 100%;
   max-width: var(--mobile-max-width);
-  max-height: calc(100dvh - 36px - var(--safe-top) - var(--kb-inset, 0px));
+  max-height: calc(100dvh - 20px - var(--safe-top) - var(--kb-inset, 0px));
   padding-bottom: calc(var(--safe-bottom) + var(--kb-inset, 0px));
-  border-top-left-radius: 22px;
-  border-top-right-radius: 22px;
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
   background: var(--ui-surface-elevated);
   box-shadow:
+    inset 0 0.5px 0 var(--ui-border-highlight),
     0 0 0 0.5px var(--ui-border-subtle),
     var(--ui-shadow-popover);
 }
@@ -434,11 +463,11 @@ body,
 .mobile-select,
 .mobile-textarea {
   width: 100%;
-  min-height: 42px;
-  padding: 9px 12px;
+  min-height: 40px;
+  padding: 8px 12px;
   border: 1px solid var(--ui-border-default);
-  border-radius: 10px;
-  background: var(--ui-surface-canvas);
+  border-radius: 12px;
+  background: var(--card-bg);
   color: var(--ui-text-primary);
   font-family: var(--ui-font-sans);
   font-size: 16px;
@@ -466,32 +495,62 @@ body,
   border-color: var(--ui-status-danger-fg);
 }
 
-/* Soft tinted pills for categories, tags, filters */
+/* Elevated clean search field on shell backdrop */
+.mobile-search-field {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 32px 7px 36px;
+  border: 0.5px solid var(--ui-border-hairline);
+  border-radius: 13px;
+  background: var(--card-bg);
+  color: var(--ui-text-primary);
+  font-family: var(--ui-font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  outline: none;
+  box-shadow: var(--ui-shadow-control);
+  transition: border-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
+    box-shadow var(--ui-motion-duration-instant) var(--ui-motion-easing-standard);
+}
+
+.mobile-search-field::placeholder {
+  color: var(--ui-text-quaternary);
+  font-size: 14px;
+}
+
+.mobile-search-field:focus {
+  border-color: var(--ui-border-focus);
+}
+
+/* Soft tinted pills */
 .chip-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0.5px solid var(--ui-border-default);
+  min-height: 30px;
+  padding: 0 11px;
+  border: 0;
   border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface-canvas);
+  background: var(--card-inset-bg);
   color: var(--ui-text-secondary);
   font-family: var(--ui-font-sans);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   line-height: 18px;
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
   transition: background-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
-    border-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
-    color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard);
+    color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
+    transform var(--ui-motion-duration-instant) var(--ui-motion-easing-standard);
+}
+
+.chip-pill:active {
+  transform: scale(0.96);
 }
 
 .chip-pill[data-active="true"] {
-  border-color: transparent;
   background: var(--ui-accent-solid);
   color: var(--ui-accent-contrast);
 }
@@ -501,18 +560,131 @@ body,
   outline-offset: 2px;
 }
 
+/* Tactile mobile numeric keypad keys inside RecordSheet */
+.keypad-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-text-primary);
+  box-shadow:
+    inset 0 0.5px 0 var(--ui-border-highlight),
+    0 0 0 0.5px var(--ui-border-hairline);
+  font-family: var(--ui-font-sans);
+  font-size: 19px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
+    transform var(--ui-motion-duration-instant) var(--ui-motion-easing-standard);
+}
+
+[data-appearance="dark"] .keypad-btn,
+.dark .keypad-btn {
+  background: var(--ui-surface-interactive-hover);
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="mono"]:not([data-appearance="light"]) .keypad-btn {
+    background: var(--ui-surface-interactive-hover);
+  }
+}
+
+.keypad-btn:active {
+  background: var(--ui-surface-interactive-active);
+  transform: scale(0.96);
+}
+
+.keypad-btn--op,
+[data-appearance="dark"] .keypad-btn--op,
+.dark .keypad-btn--op {
+  background: var(--ui-surface-panel);
+  color: var(--ui-text-secondary);
+  font-size: 18px;
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="mono"]:not([data-appearance="light"]) .keypad-btn--op {
+    background: var(--ui-surface-panel);
+  }
+}
+
+.keypad-btn--submit,
+[data-appearance="dark"] .keypad-btn--submit,
+.dark .keypad-btn--submit {
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-contrast);
+  box-shadow: none;
+  font-size: 15px;
+  font-weight: 500;
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="mono"]:not([data-appearance="light"]) .keypad-btn--submit {
+    background: var(--ui-accent-solid);
+  }
+}
+
+.keypad-btn--submit:hover {
+  background: var(--ui-accent-hover);
+}
+
+.keypad-btn--submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Compact visual category tile for fast mobile entry */
+.cat-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-family: var(--ui-font-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 15px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
+    color var(--ui-motion-duration-instant) var(--ui-motion-easing-standard),
+    transform var(--ui-motion-duration-instant) var(--ui-motion-easing-standard);
+}
+
+.cat-tile:active {
+  transform: scale(0.95);
+}
+
+.cat-tile[data-active="true"] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text-primary);
+  font-weight: 500;
+}
+
+.cat-tile:focus-visible {
+  outline: 2px solid var(--ui-border-focus);
+  outline-offset: -2px;
+}
+
 /* Soft status tag (no border, 10-12% soft surface) */
 .soft-tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: var(--ui-radius-pill);
   background: var(--ui-surface-panel);
   color: var(--ui-text-secondary);
   font-size: 11px;
   font-weight: 500;
-  line-height: 16px;
+  line-height: 15px;
   white-space: nowrap;
 }
 
@@ -584,7 +756,7 @@ body,
   }
 }
 
-/* Mobile-only app: pageLevel SegmentedControl stays full-width evenly even inside 430px desktop Web frame */
+/* Mobile-only app: pageLevel SegmentedControl stays full-width evenly */
 .ui-segmented[data-page-group="true"] {
   display: grid;
   width: 100%;

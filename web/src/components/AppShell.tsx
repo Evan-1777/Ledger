@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import type { FC, ReactNode } from 'react';
-import { BarChart3, List, Plus, Repeat, Settings, Wallet } from 'lucide-react';
+import { BarChart3, List, Repeat, Settings, Wallet } from 'lucide-react';
 import type { Transaction, TransactionQuery } from '../lib/api';
 import { lifecycle } from '../native/lifecycle';
 import { useLedger } from '../state/LedgerContext';
@@ -208,8 +208,6 @@ export const AppShell: FC<{
     ]
   );
 
-  const showFab = activeTab === 'stream' && !fabHidden && recordIntent === null;
-
   return (
     <AppShellContext.Provider value={ctxValue}>
       <div className="mobile-stage">
@@ -229,19 +227,8 @@ export const AppShell: FC<{
             </main>
           </div>
 
-          {showFab && (
-            <button
-              type="button"
-              aria-label="记一笔"
-              className="mobile-fab"
-              onClick={() => openCreateRecord()}
-            >
-              <Plus size={22} strokeWidth={2} aria-hidden="true" />
-            </button>
-          )}
-
-          <div className="mobile-dock-wrap">
-            <nav aria-label="主导航" className="mobile-dock">
+          <div className="mobile-tabbar">
+            <nav aria-label="主导航" className="mobile-tabbar__nav">
               {NAV_ITEMS.map(({ id, label, Icon }) => {
                 const active = activeTab === id;
                 return (
@@ -249,10 +236,10 @@ export const AppShell: FC<{
                     key={id}
                     type="button"
                     aria-current={active ? 'page' : undefined}
-                    className="mobile-dock__btn"
+                    className="mobile-tabbar__btn"
                     onClick={() => setActiveTab(id)}
                   >
-                    <Icon size={19} strokeWidth={active ? 2 : 1.65} aria-hidden="true" />
+                    <Icon size={19} strokeWidth={active ? 2 : 1.55} aria-hidden="true" />
                     <span>{label}</span>
                   </button>
                 );

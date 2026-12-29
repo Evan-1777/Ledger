@@ -3,10 +3,12 @@ import type { FC } from 'react';
 import {
   Check,
   CheckSquare,
+  ChevronRight,
   Cloud,
   CloudOff,
   Copy,
   Pencil,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -44,6 +46,7 @@ import {
   ErrorState,
   FittedSheet,
   MobileHeader,
+  MoneyText,
   Skeleton,
 } from '../components/primitives';
 
@@ -60,53 +63,6 @@ const TYPE_NAME: Record<Transaction['type'], string> = {
   income: '收入',
   transfer: '转账',
   repayment: '还款',
-};
-
-/** 7-day compact spark bars computed directly from recent transactions */
-function buildRecent7DayBars(
-  transactions: Transaction[],
-  excludedCategoryIds: ReadonlySet<number>,
-  kind: 'expense' | 'income'
-): number[] {
-  const now = new Date();
-  const keys: string[] = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    keys.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
-  }
-  const totals = new Map<string, number>(keys.map((k) => [k, 0]));
-  for (const tx of transactions) {
-    if (tx.type !== kind) continue;
-    if (excludedCategoryIds.has(tx.category_id)) continue;
-    const key = toLocalDateKey(tx.transacted_at);
-    if (!totals.has(key)) continue;
-    const net = getNetEffectiveAmount(tx);
-    if (net > 0) totals.set(key, (totals.get(key) ?? 0) + net);
-  }
-  return keys.map((k) => totals.get(k) ?? 0);
-}
-
-const MiniSparkBars: FC<{ values: number[]; color: string }> = ({ values, color }) => {
-  const max = Math.max(...values, 1);
-  return (
-    <div className="mt-2 flex h-[22px] items-end gap-[4px]" aria-hidden="true">
-      {values.map((v, i) => {
-        const pct = v <= 0 ? 12 : Math.max(18, Math.round((v / max) * 100));
-        return (
-          <span
-            key={i}
-            className="flex-1 rounded-[3px]"
-            style={{
-              height: `${pct}%`,
-              background: v <= 0 ? 'var(--ui-surface-panel)' : color,
-              opacity: v <= 0 ? 1 : i === values.length - 1 ? 1 : 0.72,
-            }}
-          />
-        );
-      })}
-    </div>
-  );
 };
 
 export const StreamPage: FC = () => {
@@ -262,14 +218,7 @@ export const StreamPage: FC = () => {
     return n;
   }, [transactionQuery]);
 
-  const expenseBars = useMemo(
-    () => buildRecent7DayBars(transactions, excludedCategoryIds, 'expense'),
-    [transactions, excludedCategoryIds]
-  );
-  const incomeBars = useMemo(
-    () => buildRecent7DayBars(transactions, excludedCategoryIds, 'income'),
-    [transactions, excludedCategoryIds]
-  );
+  const currentMonthLabel = `${new Date().getMonth() + 1}月`;
 
   // Refund handlers
   const handleRefundSubmit = async () => {
@@ -464,9 +413,10 @@ export const StreamPage: FC = () => {
   );
 
   return (
-    <div className="mobile-dock-clearance--fab">
+    <div className="mobile-dock-clearance">
       <MobileHeader
         title="账目流水"
+        subtitle={<span className="hidden min-[360px]:inline">{currentMonthLabel}</span>}
         scrolled={scrolled}
         actions={
           <>
@@ -478,170 +428,209 @@ export const StreamPage: FC = () => {
               aria-label={batchMode ? '退出批量选择' : '批量选择'}
               onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
             >
-              <CheckSquare size={17} strokeWidth={1.65} aria-hidden="true" />
+              <CheckSquare size={17} strokeWidth={1.6} aria-hidden="true" />
             </Button>
+            {!batchMode && (
+              <Button
+                variant="solid"
+                size="sm"
+                aria-label="记一笔"
+                onClick={() => openCreateRecord()}
+              >
+                <Plus size={14} strokeWidth={2.1} aria-hidden="true" />
+                记一笔
+              </Button>
+            )}
           </>
         }
       />
 
-      {/* Monthly Dual-Metric Summary (clean canvas strip, baseline-aligned across 320–430px) */}
-      {unfiltered && statsSummary && (
-        <section
-          aria-label="本月收支概览"
-          className="px-4 pt-1 pb-3.5 hairline-b"
-        >
-          <div className="grid grid-cols-2">
+      <div className="flex flex-col gap-3.5 px-4 pt-1">
+        {/* Sculpted Monthly Cashflow Card */}
+        {unfiltered && statsSummary && (
+          <section aria-label="本月收支概览" className="bento-card p-5">
             <button
               type="button"
               onClick={() => setActiveTab('stats')}
-              className="flex min-w-0 flex-col pr-3.5 text-left hairline-r active:opacity-80"
+              className="flex w-full flex-col text-left active:opacity-85"
             >
-              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--ui-text-muted)]">
-                本月支出
-              </span>
-              <span className="mt-1 truncate font-[var(--ui-font-display)] text-[20px] min-[360px]:text-[22px] font-medium leading-7 tracking-tight text-[var(--ui-text-primary)] tabular-nums">
-                {formatMoney(statsSummary.month_expense, { sign: 'none' })}
-              </span>
-              <MiniSparkBars values={expenseBars} color="var(--ui-text-primary)" />
-            </button>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-medium text-[var(--ui-text-muted)]">
+                  本月支出
+                </span>
+                <span className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-[var(--ui-text-muted)]">
+                  <span>收支统计</span>
+                  <ChevronRight size={13} strokeWidth={1.7} aria-hidden="true" />
+                </span>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('stats')}
-              className="flex min-w-0 flex-col pl-3.5 text-left active:opacity-80"
-            >
-              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--ui-text-muted)]">
-                本月收入
-              </span>
-              <span className="mt-1 truncate font-[var(--ui-font-display)] text-[20px] min-[360px]:text-[22px] font-medium leading-7 tracking-tight text-[var(--fin-income)] tabular-nums">
-                {formatMoney(statsSummary.month_income, { sign: 'none' })}
-              </span>
-              <MiniSparkBars values={incomeBars} color="var(--fin-income)" />
-            </button>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-[11px] text-[var(--ui-text-muted)] tabular-nums">
-            <span>本月结余 {formatMoney(statsSummary.month_balance)}</span>
-            {statsSummary.month_income > 0 && (
-              <span>储蓄率 {statsSummary.savings_rate.toFixed(1)}%</span>
-            )}
-          </div>
-        </section>
-      )}
+              <div className="mt-1">
+                <MoneyText
+                  value={formatMoney(statsSummary.month_expense, { sign: 'none' })}
+                  size="hero"
+                  className="text-[var(--ui-text-primary)]"
+                />
+              </div>
 
-      {/* Compact Search & Filter Row */}
-      <div className="px-4 pt-3 pb-2 flex items-center gap-2">
-        <div className="relative flex-1 min-w-0">
-          <Search
-            size={15}
-            strokeWidth={1.7}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            aria-label="搜索账单"
-            value={searchInput}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="搜索用途、分类、账户"
-            className="mobile-input !min-h-[38px] !rounded-full !pl-9 !pr-8 !py-1.5 !bg-[var(--ui-surface-subtle)] !border-transparent"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              aria-label="清空搜索"
-              onClick={clearSearch}
-              className="touch-target absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--ui-text-muted)]"
-            >
-              <X size={14} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-
-        <button
-          type="button"
-          aria-label="筛选账单"
-          onClick={openFilterSheet}
-          data-active={activeFilterCount > 0 ? 'true' : 'false'}
-          className="chip-pill !min-h-[38px] shrink-0 !px-3"
-        >
-          <SlidersHorizontal size={14} strokeWidth={1.7} aria-hidden="true" />
-          <span>筛选</span>
-          {activeFilterCount > 0 && (
-            <span className="tabular-nums text-[11px] opacity-85">{activeFilterCount}</span>
-          )}
-        </button>
-      </div>
-
-      {/* Active filter summary pills */}
-      {!unfiltered && (
-        <div className="px-4 pb-2 flex flex-wrap items-center gap-1.5">
-          {activeSummaryChips.map((chip) => (
-            <span key={chip} className="soft-tag">
-              {chip}
-            </span>
-          ))}
-          <button
-            type="button"
-            onClick={clearAllFilters}
-            className="text-[12px] font-medium text-[var(--ui-text-muted)] underline underline-offset-2 px-1"
-          >
-            清除筛选
-          </button>
-        </div>
-      )}
-
-      {/* Main Transaction List */}
-      {!transactionsLoaded && transactionsLoading ? (
-        <div className="flex flex-col gap-3 px-4 pt-3">
-          <Skeleton className="h-4 w-28" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
-        </div>
-      ) : transactionsError && transactions.length === 0 ? (
-        <ErrorState message={transactionsError} onRetry={() => void refreshTransactions()} />
-      ) : dayGroups.length === 0 ? (
-        <EmptyState
-          title={unfiltered ? '还没有账单记录' : '没有匹配的账单'}
-          action={
-            unfiltered ? (
-              <Button variant="solid" size="sm" onClick={() => openCreateRecord()}>
-                记第一笔
-              </Button>
-            ) : (
-              <Button variant="subtle" size="sm" onClick={clearAllFilters}>
-                清除筛选
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <div className="flex flex-col">
-          {dayGroups.map((group) => (
-            <section key={group.dateKey} aria-label={group.dayInfo.primary} className="pt-3">
-              {/* Day Header */}
-              <div className="flex items-baseline justify-between gap-2 px-4 pb-1.5">
-                <div className="flex items-baseline gap-1.5 min-w-0">
-                  <span className="text-[13px] font-medium text-[var(--ui-text-primary)]">
-                    {group.dayInfo.primary}
-                  </span>
-                  {group.dayInfo.sub && (
-                    <span className="text-[12px] text-[var(--ui-text-muted)]">
-                      {group.dayInfo.sub}
-                    </span>
-                  )}
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <div className="rounded-[13px] bg-[var(--card-inset-bg)] px-3.5 py-2.5">
+                  <div className="text-[11px] text-[var(--ui-text-muted)]">本月收入</div>
+                  <div className="mt-0.5 truncate">
+                    <MoneyText
+                      value={formatMoney(statsSummary.month_income, { sign: 'none' })}
+                      size="md"
+                      className="text-[var(--fin-income)]"
+                    />
+                  </div>
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0 text-[12px] text-[var(--ui-text-muted)] tabular-nums">
-                  {group.incomeTotal > 0 && (
-                    <span className="text-[var(--fin-income)]">
-                      +{formatMoney(group.incomeTotal, { sign: 'none' })}
-                    </span>
-                  )}
-                  {group.expenseTotal > 0 && (
-                    <span>−{formatMoney(group.expenseTotal, { sign: 'none' })}</span>
-                  )}
+                <div className="rounded-[13px] bg-[var(--card-inset-bg)] px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--ui-text-muted)]">
+                    <span>本月结余</span>
+                    {statsSummary.month_income > 0 && (
+                      <span className="tabular-nums text-[10.5px] text-[var(--ui-text-quaternary)]">
+                        {statsSummary.savings_rate.toFixed(0)}%
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 truncate">
+                    <MoneyText
+                      value={formatMoney(statsSummary.month_balance)}
+                      size="md"
+                      className="text-[var(--ui-text-primary)]"
+                    />
+                  </div>
                 </div>
               </div>
+            </button>
+          </section>
+        )}
+
+        {/* Elevated Search & Filter Strip */}
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              size={14}
+              strokeWidth={1.7}
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ui-text-quaternary)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="搜索账单"
+              value={searchInput}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="搜索用途、分类"
+              className="mobile-search-field"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="清空搜索"
+                onClick={clearSearch}
+                className="touch-target absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--ui-text-muted)]"
+              >
+                <X size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            aria-label="筛选账单"
+            onClick={openFilterSheet}
+            data-active={activeFilterCount > 0 ? 'true' : 'false'}
+            className="inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-[13px] px-3 text-[12.5px] font-medium transition-colors"
+            style={{
+              background:
+                activeFilterCount > 0 ? 'var(--ui-accent-solid)' : 'var(--card-bg)',
+              color:
+                activeFilterCount > 0 ? 'var(--ui-accent-contrast)' : 'var(--ui-text-secondary)',
+              boxShadow:
+                activeFilterCount > 0
+                  ? 'none'
+                  : '0 0 0 0.5px var(--ui-border-hairline), var(--ui-shadow-control)',
+            }}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.65} aria-hidden="true" />
+            <span>筛选</span>
+            {activeFilterCount > 0 && (
+              <span className="tabular-nums text-[11px] opacity-85">{activeFilterCount}</span>
+            )}
+          </button>
+        </div>
+
+        {/* Active filter summary pills */}
+        {!unfiltered && (
+          <div className="flex flex-wrap items-center gap-1.5 px-1">
+            {activeSummaryChips.map((chip) => (
+              <span key={chip} className="soft-tag">
+                {chip}
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-[12px] font-medium text-[var(--ui-text-muted)] underline underline-offset-2 px-1"
+            >
+              清除筛选
+            </button>
+          </div>
+        )}
+
+        {/* Main Transaction Day Cards */}
+        {!transactionsLoaded && transactionsLoading ? (
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-32 w-full rounded-[20px]" />
+            <Skeleton className="h-44 w-full rounded-[20px]" />
+          </div>
+        ) : transactionsError && transactions.length === 0 ? (
+          <ErrorState message={transactionsError} onRetry={() => void refreshTransactions()} />
+        ) : dayGroups.length === 0 ? (
+          <EmptyState
+            title={unfiltered ? '还没有账单记录' : '没有匹配的账单'}
+            action={
+              unfiltered ? (
+                <Button variant="solid" size="sm" onClick={() => openCreateRecord()}>
+                  记第一笔
+                </Button>
+              ) : (
+                <Button variant="subtle" size="sm" onClick={clearAllFilters}>
+                  清除筛选
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="flex flex-col gap-3">
+            {dayGroups.map((group) => (
+              <section
+                key={group.dateKey}
+                aria-label={group.dayInfo.primary}
+                className="bento-card"
+              >
+                {/* Day Card Header */}
+                <div className="flex items-baseline justify-between gap-2 px-4 py-2.5 hairline-b">
+                  <div className="flex items-baseline gap-1.5 min-w-0">
+                    <span className="text-[12.5px] font-medium text-[var(--ui-text-primary)]">
+                      {group.dayInfo.primary}
+                    </span>
+                    {group.dayInfo.sub && (
+                      <span className="text-[11.5px] text-[var(--ui-text-quaternary)]">
+                        {group.dayInfo.sub}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0 text-[11.5px] text-[var(--ui-text-muted)] tabular-nums">
+                    {group.incomeTotal > 0 && (
+                      <span className="text-[var(--fin-income)]">
+                        +{formatMoney(group.incomeTotal, { sign: 'none' })}
+                      </span>
+                    )}
+                    {group.expenseTotal > 0 && (
+                      <span>−{formatMoney(group.expenseTotal, { sign: 'none' })}</span>
+                    )}
+                  </div>
+                </div>
 
               {/* Day Rows with 0.5px inset dividers */}
               <div>
@@ -720,27 +709,25 @@ export const StreamPage: FC = () => {
                       <div className="shrink-0 text-right tabular-nums">
                         {partRef ? (
                           <div className="flex flex-col items-end">
-                            <span
-                              className="text-[15px] font-medium leading-5"
-                              style={{ color: amountColor }}
-                            >
-                              {formatted.sign}¥
-                              {netAmt.toLocaleString('zh-CN', {
+                            <MoneyText
+                              value={`${formatted.sign}¥${netAmt.toLocaleString('zh-CN', {
                                 minimumFractionDigits: 2,
                                 maximumFractionDigits: 2,
-                              })}
-                            </span>
+                              })}`}
+                              size="md"
+                              style={{ color: amountColor }}
+                            />
                             <span className="text-[11px] leading-4 text-[var(--ui-text-quaternary)] line-through">
                               {formatted.formattedText}
                             </span>
                           </div>
                         ) : (
-                          <span
-                            className={`text-[15px] font-medium leading-5 ${refunded ? 'line-through' : ''}`}
+                          <MoneyText
+                            value={formatted.formattedText}
+                            size="md"
+                            className={refunded ? 'line-through' : undefined}
                             style={{ color: amountColor }}
-                          >
-                            {formatted.formattedText}
-                          </span>
+                          />
                         )}
                       </div>
                     </button>
@@ -752,7 +739,7 @@ export const StreamPage: FC = () => {
 
           {/* Load More Older Window */}
           {unfiltered && txHasMore && (
-            <div className="flex justify-center pt-5 pb-2">
+            <div className="flex justify-center pt-2 pb-1">
               <Button
                 variant="subtle"
                 size="sm"
@@ -765,8 +752,9 @@ export const StreamPage: FC = () => {
               </Button>
             </div>
           )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* Conditional Floating Batch Action Bar */}
       {batchMode && selectedIds.length > 0 && (
@@ -827,9 +815,11 @@ export const StreamPage: FC = () => {
                 </div>
               </div>
               <div className="text-right tabular-nums shrink-0">
-                <div className="font-[var(--ui-font-display)] text-[22px] font-medium text-[var(--ui-text-primary)]">
-                  {formatAmount(selectedTx.amount, selectedTx.type, selectedTx.amount_cents).formattedText}
-                </div>
+                <MoneyText
+                  value={formatAmount(selectedTx.amount, selectedTx.type, selectedTx.amount_cents).formattedText}
+                  size="lg"
+                  className="text-[var(--ui-text-primary)]"
+                />
                 {isRefunded(selectedTx) && (
                   <div className="text-[12px] text-[var(--ui-status-warning-fg)]">
                     已退 ¥{getRefundAmount(selectedTx).toFixed(2)}

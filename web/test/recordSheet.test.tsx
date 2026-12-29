@@ -156,4 +156,43 @@ describe('Redesigned RecordSheet', () => {
     });
     expect(mockMutated).toHaveBeenCalled();
   });
+
+  it('supports built-in numeric keypad expression evaluation (e.g. 38.5+12=50.5)', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <OverlayStackProvider>
+        <TooltipProvider>
+          <AppShell
+            renderPage={() => <RecordTriggerPage />}
+            renderRecordHost={() => <RecordSheet />}
+          />
+        </TooltipProvider>
+      </OverlayStackProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: '打开记账' }));
+    await user.click(screen.getByRole('button', { name: '3' }));
+    await user.click(screen.getByRole('button', { name: '8' }));
+    await user.click(screen.getByRole('button', { name: '.' }));
+    await user.click(screen.getByRole('button', { name: '5' }));
+    await user.click(screen.getByRole('button', { name: '加' }));
+    await user.click(screen.getByRole('button', { name: '1' }));
+    await user.click(screen.getByRole('button', { name: '2' }));
+    expect(screen.getByLabelText('金额')).toHaveValue('38.5+12');
+
+    await user.click(screen.getByRole('button', { name: '计算结果' }));
+    expect(screen.getByLabelText('金额')).toHaveValue('50.5');
+    expect(api.createTransaction).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(api.createTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'expense',
+          amount: 50.5,
+        })
+      );
+    });
+  });
 });

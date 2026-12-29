@@ -314,7 +314,7 @@ export const SettingsPage: FC = () => {
     <div className="mobile-dock-clearance">
       <MobileHeader title="设置" scrolled={scrolled} />
 
-      <div className="flex flex-col gap-6 px-4 pt-1">
+      <div className="flex flex-col gap-5 px-4 pt-1">
         {/* Appearance & Preferences */}
         <section aria-label="外观与偏好">
           <SectionLabel title="外观与偏好" />
