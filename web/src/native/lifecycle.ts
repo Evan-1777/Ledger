@@ -2,7 +2,12 @@ import { App } from '@capacitor/app';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Keyboard } from '@capacitor/keyboard';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { isMyGoPlatform, mygoBridge } from './mygo';
 import { isNativePlatform } from './platform';
+
+function shouldUseCapacitorLifecycle(): boolean {
+  return !isMyGoPlatform() && isNativePlatform();
+}
 
 export function computeResidualKeyboardInset(params: {
   baselineHeight: number;
@@ -40,7 +45,7 @@ export const lifecycle = {
     const onVisibility = () => { if (document.hidden) callback(); };
     window.addEventListener('blur', callback);
     document.addEventListener('visibilitychange', onVisibility);
-    const stopNative = isNativePlatform() ? watchNativeAppState((active) => { if (!active) callback(); }) : undefined;
+    const stopNative = shouldUseCapacitorLifecycle() ? watchNativeAppState((active) => { if (!active) callback(); }) : undefined;
     return () => {
       window.removeEventListener('blur', callback);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -49,7 +54,20 @@ export const lifecycle = {
   },
 
   onForegroundResume(callback: () => void): () => void {
-    if (isNativePlatform()) return watchNativeAppState((active) => { if (active) callback(); });
+    if (isMyGoPlatform()) {
+      const offMyGo = mygoBridge.onEvent('mobile:app-resume', () => callback());
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
+          callback();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      return () => {
+        offMyGo();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      };
+    }
+    if (shouldUseCapacitorLifecycle()) return watchNativeAppState((active) => { if (active) callback(); });
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -61,7 +79,7 @@ export const lifecycle = {
   },
 
   onBackButton(callback: () => void): () => void {
-    if (!isNativePlatform()) {
+    if (!shouldUseCapacitorLifecycle()) {
       return () => {};
     }
     let active = true;
@@ -82,17 +100,25 @@ export const lifecycle = {
   },
 
   exitApp(): void {
-    if (!isNativePlatform()) return;
+    if (!shouldUseCapacitorLifecycle()) return;
     void App.exitApp();
   },
 
   impactLight(): void {
-    if (!isNativePlatform()) return;
+    if (isMyGoPlatform()) {
+      mygoBridge.impactLight();
+      return;
+    }
+    if (!shouldUseCapacitorLifecycle()) return;
     void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
   },
 
   async syncStatusBar(theme: 'light' | 'dark'): Promise<void> {
-    if (!isNativePlatform()) return;
+    if (isMyGoPlatform()) {
+      mygoBridge.setStatusBar(theme);
+      return;
+    }
+    if (!shouldUseCapacitorLifecycle()) return;
     try {
       await StatusBar.setStyle({ style: theme === 'dark' ? Style.Dark : Style.Light });
       await StatusBar.setBackgroundColor({
@@ -210,7 +236,7 @@ export const lifecycle = {
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     let listening = true;
-    const native = isNativePlatform();
+    const native = shouldUseCapacitorLifecycle();
     const stopNative = native ? watchNativeAppState((active) => {
       nativeActive = active;
       onVisibilityChange();

@@ -1,0 +1,298 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
+
+	"ledger/internal/mobileengine"
+	"ledger/web"
+)
+
+var (
+	SyncChangedEvent    = mygo.NewEvent[mobileengine.SyncStatus]("mobile:sync-changed")
+	AppResumeEvent      = mygo.NewEvent[string]("mobile:app-resume")
+	NetworkChangedEvent = mygo.NewEvent[mobileengine.NetworkState]("mobile:network-changed")
+)
+
+type mygoSecretStore struct{}
+
+func (mygoSecretStore) Get(key string) (string, error) {
+	b, err := mygo.Secrets.Get(key)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func (mygoSecretStore) Set(key, value string) error {
+	return mygo.Secrets.Set(key, []byte(value))
+}
+
+func (mygoSecretStore) Delete(key string) error {
+	err := mygo.Secrets.Delete(key)
+	if errors.Is(err, mygo.ErrSecretNotFound) {
+		return nil
+	}
+	return err
+}
+
+// MobileBridge exposes typed Go methods to the React WebView via MyGo IPC.
+type MobileBridge struct {
+	mu  sync.RWMutex
+	eng *mobileengine.Engine
+}
+
+func (b *MobileBridge) setEngine(eng *mobileengine.Engine) {
+	b.mu.Lock()
+	b.eng = eng
+	b.mu.Unlock()
+}
+
+func (b *MobileBridge) engine() (*mobileengine.Engine, error) {
+	b.mu.RLock()
+	eng := b.eng
+	b.mu.RUnlock()
+	if eng == nil {
+		return nil, errors.New("本地引擎尚未初始化")
+	}
+	return eng, nil
+}
+
+// GetStatus returns current local SQLite & VPS sync status.
+func (b *MobileBridge) GetStatus() (mobileengine.SyncStatus, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	return eng.GetSyncStatus(), nil
+}
+
+// GetSettings returns Android-specific client settings.
+func (b *MobileBridge) GetSettings() (mobileengine.MobileSettings, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.DefaultMobileSettings(), err
+	}
+	return eng.GetSettings(), nil
+}
+
+// UpdateSettings persists Android-specific client settings.
+func (b *MobileBridge) UpdateSettings(next mobileengine.MobileSettings) (mobileengine.MobileSettings, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.DefaultMobileSettings(), err
+	}
+	return eng.UpdateSettings(next)
+}
+
+// ConnectServer validates URL, authenticates against VPS, saves credentials in Android Keystore, and syncs.
+func (b *MobileBridge) ConnectServer(ctx context.Context, serverURL, password string) (mobileengine.SyncStatus, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	return eng.ConnectServer(ctx, serverURL, password)
+}
+
+// DisconnectServer removes VPS credentials while keeping local SQLite data intact.
+func (b *MobileBridge) DisconnectServer() (mobileengine.SyncStatus, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	if err := eng.DisconnectServer(); err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	return eng.GetSyncStatus(), nil
+}
+
+// SyncNow triggers a manual push/pull sync with the connected VPS.
+func (b *MobileBridge) SyncNow(ctx context.Context, forcePull bool) (mobileengine.SyncStatus, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	return eng.SyncNow(ctx, forcePull, true, "manual")
+}
+
+// GetOutbox returns queued and failed offline mutations.
+func (b *MobileBridge) GetOutbox() ([]mobileengine.OutboxItem, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.GetOutbox()
+}
+
+// RetryFailedOps resets failed offline items to pending and immediately retries sync.
+func (b *MobileBridge) RetryFailedOps(ctx context.Context) (mobileengine.SyncStatus, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	if err := eng.RetryFailedOps(); err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	return eng.SyncNow(ctx, false, true, "retry")
+}
+
+// DiscardOp removes a single queued or failed offline operation from the local outbox.
+func (b *MobileBridge) DiscardOp(opID string) (mobileengine.SyncStatus, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	if err := eng.DiscardOp(opID); err != nil {
+		return mobileengine.SyncStatus{}, err
+	}
+	return eng.GetSyncStatus(), nil
+}
+
+// GetSyncLogs returns recent client sync attempts.
+func (b *MobileBridge) GetSyncLogs() ([]mobileengine.SyncLogEntry, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.GetSyncLogs(25)
+}
+
+// ClearSyncLogs clears local sync diagnostic logs.
+func (b *MobileBridge) ClearSyncLogs() error {
+	eng, err := b.engine()
+	if err != nil {
+		return err
+	}
+	return eng.ClearSyncLogs()
+}
+
+// ImpactLight triggers light haptic feedback when enabled in client settings.
+func (b *MobileBridge) ImpactLight() {
+	eng, err := b.engine()
+	if err == nil && !eng.GetSettings().HapticsEnabled {
+		return
+	}
+	mygo.Haptics.Light()
+}
+
+// ImpactSelection triggers selection haptic feedback when enabled in client settings.
+func (b *MobileBridge) ImpactSelection() {
+	eng, err := b.engine()
+	if err == nil && !eng.GetSettings().HapticsEnabled {
+		return
+	}
+	mygo.Haptics.Selection()
+}
+
+// SetStatusBar updates Android system bar icon appearance to match light or dark theme.
+func (b *MobileBridge) SetStatusBar(theme string) {
+	switch theme {
+	case "dark":
+		mygo.SystemBars.SetStyle(mygo.BarStyleLight)
+	case "light":
+		mygo.SystemBars.SetStyle(mygo.BarStyleDark)
+	default:
+		mygo.SystemBars.SetStyle(mygo.BarStyleAuto)
+	}
+}
+
+func initMobileEngine(dataDir string) (*mobileengine.Engine, error) {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, err
+	}
+	staticFS, err := web.DistFS()
+	if err != nil {
+		return nil, err
+	}
+	version := mygo.App.Version()
+	if version == "" {
+		version = "1.1.0beta1"
+	}
+	return mobileengine.New(mobileengine.Options{
+		DBPath:     filepath.Join(dataDir, "ledger_mobile.db"),
+		StaticFS:   staticFS,
+		AppVersion: version,
+		Secrets:    mygoSecretStore{},
+		OnSyncChanged: func(st mobileengine.SyncStatus) {
+			SyncChangedEvent.Broadcast(st)
+		},
+	})
+}
+
+func main() {
+	bridge := &MobileBridge{}
+	mygo.BindAs("MobileBridge", bridge)
+
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+
+	var eng *mobileengine.Engine
+
+	mygo.App.WhenReady(func() {
+		dataDir, err := mygo.App.Path(mygo.PathUserData)
+		if err != nil || dataDir == "" {
+			dataDir = filepath.Join(os.TempDir(), "ledger-mobile")
+		}
+
+		eng, err = initMobileEngine(dataDir)
+		if err != nil {
+			log.Printf("ledger mobile init error: %v", err)
+			return
+		}
+		bridge.setEngine(eng)
+
+		if err := protocol.Handle("mygo", eng.HTTPHandler()); err != nil {
+			log.Printf("ledger protocol handle error: %v", err)
+		}
+
+		netStatus := mygo.Network.Status()
+		eng.SetNetworkState(mobileengine.NetworkState{
+			Online:  netStatus.Online,
+			Metered: netStatus.Metered,
+		})
+
+		mygo.Network.OnChanged(func(ns mygo.NetworkStatus) {
+			st := mobileengine.NetworkState{Online: ns.Online, Metered: ns.Metered}
+			eng.SetNetworkState(st)
+			NetworkChangedEvent.Broadcast(st)
+		})
+
+		mygo.App.OnActivate(func(_ bool) {
+			AppResumeEvent.Broadcast(time.Now().UTC().Format(time.RFC3339))
+			if eng.GetSettings().SyncOnResume {
+				go func() {
+					ctx, cancel := context.WithTimeout(bgCtx, 15*time.Second)
+					defer cancel()
+					_, _ = eng.SyncNow(ctx, false, false, "resume")
+				}()
+			}
+		})
+
+		mygo.Power.OnSuspend(func() {
+			eng.Checkpoint()
+		})
+
+		eng.StartBackgroundSync(bgCtx)
+
+		win := mygo.NewWindow(mygo.WindowOptions{
+			Title: "Ledger",
+			URL:   "/",
+		})
+		win.Show()
+	})
+
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+	if eng != nil {
+		_ = eng.Close()
+	}
+}

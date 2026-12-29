@@ -1,4 +1,5 @@
 import { CapacitorHttp } from '@capacitor/core';
+import { isMyGoPlatform } from './mygo';
 import { isNativePlatform } from './platform';
 import { serverUrlStorage, tokenStorage } from './storage';
 
@@ -154,11 +155,13 @@ export async function httpRequest<T>(path: string, opts: HttpRequestOptions = {}
     }
   }
 
-  const native = isNativePlatform();
+  // MyGo Android serves /api/* locally over same-origin custom scheme backed by embedded SQLite;
+  // only Capacitor uses CapacitorHttp against a remote server URL.
+  const useCapacitorHttp = !isMyGoPlatform() && isNativePlatform();
   let status: number;
   let rawData: unknown;
 
-  if (native) {
+  if (useCapacitorHttp) {
     const baseUrl = await resolveServerUrl(baseUrlOverride);
     if (!baseUrl) {
       throw new ApiError({

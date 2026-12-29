@@ -12,8 +12,10 @@ import type { FC, ReactNode, RefObject } from 'react';
 import type { Transaction, TransactionQuery } from '../lib/api';
 import type { RecordType } from '../pages/recordRules';
 import { lifecycle } from '../native/lifecycle';
+import { isMyGoPlatform } from '../native/mygo';
 import { isNativePlatform } from '../native/platform';
 import { useLedger } from '../state/LedgerContext';
+import { useMobileClient } from '../state/MobileClientContext';
 import { usePreferences } from '../state/PreferencesContext';
 import type { ThemeMode } from '../state/PreferencesContext';
 import { useSession } from '../state/SessionContext';
@@ -44,7 +46,7 @@ import {
 } from './Icons';
 
 export type NavTab = 'stream' | 'stats' | 'subscriptions' | 'assets' | 'settings';
-export type SettingsSection = 'categories' | 'channels' | 'templates' | 'connection';
+export type SettingsSection = 'categories' | 'channels' | 'templates' | 'connection' | 'client';
 
 export interface RecordDraft {
   type: RecordType;
@@ -155,7 +157,8 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const { themeMode, setThemeMode } = usePreferences();
   const { setTransactionQuery, refreshExchangeRate, toasts, dismissToast } = useLedger();
   const overlayStack = useOverlayStack();
-  const native = isNativePlatform();
+  const mobileClient = useMobileClient();
+  const native = !isMyGoPlatform() && isNativePlatform();
   const isMobile = useIsMobileViewport();
 
   const [activeTab, setActiveTabState] = useState<NavTab>('stream');
@@ -649,6 +652,31 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                 </div>
               )}
 
+              {mobileClient.enabled && mobileClient.settings.show_sync_badge && !sidebarCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => navigateToSettings('client')}
+                  className="mb-1 flex w-full items-center justify-between gap-2 rounded-[var(--ui-radius-ctrl)] px-2 py-1 text-[12px] text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-interactive-hover)] cursor-pointer"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <ServerIcon size={13} className="shrink-0" />
+                    <span className="truncate">
+                      {mobileClient.syncing
+                        ? '同步中'
+                        : mobileClient.status?.failed_ops
+                          ? `同步异常 ${mobileClient.status.failed_ops}`
+                          : mobileClient.status?.pending_ops
+                            ? `待同步 ${mobileClient.status.pending_ops}`
+                            : mobileClient.status?.connected
+                              ? mobileClient.status.online
+                                ? '已同步'
+                                : '离线暂存'
+                              : '本地离线'}
+                    </span>
+                  </span>
+                </button>
+              ) : null}
+
               {native && serverUrl && !sidebarCollapsed ? (
                 <button
                   type="button"
@@ -695,9 +723,43 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                 className="mobile-collapse-bar sticky top-0 z-[100] min-[840px]:hidden"
               >
                 <div className="mobile-collapse-inner flex items-center justify-between gap-2 px-4 min-[600px]:px-6">
-                  <h1 className="mobile-collapse-title min-w-0 truncate text-[20px] font-medium leading-none tracking-[-0.02em] text-[var(--ui-text-primary)]">
-                    {displayedMobileTitle}
-                  </h1>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <h1 className="mobile-collapse-title min-w-0 truncate text-[20px] font-medium leading-none tracking-[-0.02em] text-[var(--ui-text-primary)]">
+                      {displayedMobileTitle}
+                    </h1>
+                    {mobileClient.enabled && mobileClient.settings.show_sync_badge ? (
+                      <button
+                        type="button"
+                        onClick={() => navigateToSettings('client')}
+                        className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[var(--ui-radius-pill)] border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-subtle)] px-2 text-[11px] font-medium leading-none text-[var(--ui-text-secondary)] cursor-pointer"
+                      >
+                        <span
+                          className={`inline-block h-1.5 w-1.5 rounded-full ${
+                            mobileClient.status?.failed_ops
+                              ? 'bg-[var(--ui-status-danger-fg)]'
+                              : mobileClient.status?.pending_ops || mobileClient.status?.online === false
+                                ? 'bg-[var(--ui-status-warning-fg)]'
+                                : mobileClient.status?.connected
+                                  ? 'bg-[var(--ui-status-success-fg)]'
+                                  : 'bg-[var(--ui-text-muted)]'
+                          }`}
+                        />
+                        <span>
+                          {mobileClient.syncing
+                            ? '同步中'
+                            : mobileClient.status?.failed_ops
+                              ? `异常 ${mobileClient.status.failed_ops}`
+                              : mobileClient.status?.pending_ops
+                                ? `待同步 ${mobileClient.status.pending_ops}`
+                                : mobileClient.status?.connected
+                                  ? mobileClient.status.online
+                                    ? '已同步'
+                                    : '离线'
+                                  : '本地'}
+                        </span>
+                      </button>
+                    ) : null}
+                  </div>
                   <div ref={setMobileActionHost} className="flex shrink-0 items-center gap-1" />
                 </div>
               </div>

@@ -729,4 +729,14 @@
       animation: none !important;
     }
   }
+
+  /* Compact mobile stream density preference (Android client setting) */
+  html[data-compact-mobile='true'] .mono-list > li {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  html[data-compact-mobile='true'] .mobile-triage-card {
+    gap: 0;
+  }
 }

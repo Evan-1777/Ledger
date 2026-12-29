@@ -3,10 +3,12 @@ import type { FC } from 'react';
 import { api } from '../lib/api';
 import type { Category, CSVImportResult, PaymentMethod, Tag, TransactionTemplate } from '../lib/api';
 import { formatMoney } from '../lib/format';
+import { isMyGoPlatform } from '../native/mygo';
 import { isNativePlatform } from '../native/platform';
 import { validateServerUrlPolicy } from '../native/serverUrl';
 import { useAppShell } from '../components/AppShell';
 import type { SettingsSection } from '../components/AppShell';
+import { MobileClientSettings } from '../components/MobileClientSettings';
 import {
   BookmarkIcon,
   ChevronDownIcon,
@@ -81,7 +83,8 @@ export const SettingsPage: FC = () => {
   const { themeMode, setThemeMode } = usePreferences();
   const { serverUrl, isInsecureLocalHttp, updateServer, logout } = useSession();
 
-  const native = isNativePlatform();
+  const mygoNative = isMyGoPlatform();
+  const capacitorNative = !mygoNative && isNativePlatform();
   const isExpanded = useIsExpandedViewport();
 
   const [section, setSection] = useState<SettingsSection>(settingsSection);
@@ -584,6 +587,7 @@ export const SettingsPage: FC = () => {
   );
 
   const sectionOptions: Array<{ value: SettingsSection; label: string }> = [
+    ...(mygoNative ? [{ value: 'client' as const, label: '客户端' }] : []),
     { value: 'categories', label: '分类与标签' },
     { value: 'channels', label: '资产与负债' },
     { value: 'templates', label: '常用模板' },
@@ -623,6 +627,8 @@ export const SettingsPage: FC = () => {
           <Skeleton className="h-14 w-full" />
           <Skeleton className="h-14 w-full" />
         </div>
+      ) : section === 'client' && mygoNative ? (
+        <MobileClientSettings />
       ) : section === 'categories' ? (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1149,8 +1155,8 @@ export const SettingsPage: FC = () => {
             </div>
           </GroupedCard>
 
-          {/* Native Server Config Card */}
-          {native ? (
+          {/* Native Server Config Card (Capacitor fallback; MyGo uses dedicated 客户端 section) */}
+          {capacitorNative ? (
             <GroupedCard
               title={
                 <span className="inline-flex items-center gap-1.5">

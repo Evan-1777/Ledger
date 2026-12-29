@@ -18,6 +18,7 @@ import {
 import { readAllSnapshots, resolveServerKey } from '../lib/cache';
 import type { ColdStartSnapshots } from '../lib/cache';
 import { lifecycle } from '../native/lifecycle';
+import { isMyGoPlatform } from '../native/mygo';
 import { isNativePlatform } from '../native/platform';
 import { validateServerUrlPolicy } from '../native/serverUrl';
 import { serverUrlStorage, tokenStorage } from '../native/storage';
@@ -90,6 +91,19 @@ export const SessionProvider: FC<{ children: ReactNode }> = ({ children }) => {
 
   const restore = useCallback(async () => {
     const gen = ++generationRef.current;
+
+    // MyGo Android runs an embedded local SQLite engine: enter authenticated offline-first immediately.
+    if (isMyGoPlatform()) {
+      setServerUrl(null);
+      setIsInsecureLocalHttp(false);
+      setHttpServerUrl(null);
+      setHttpAuthToken(null);
+      setInitialSnapshots(null);
+      setLoginError(null);
+      setPhase('authenticated');
+      return;
+    }
+
     const native = isNativePlatform();
 
     const [storedToken, storedServerUrl] = await Promise.all([
@@ -238,7 +252,7 @@ export const SessionProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const clearLoginError = useCallback(() => setLoginError(null), []);
 
   const serverKey = useMemo(
-    () => resolveServerKey(isNativePlatform() ? serverUrl : null),
+    () => resolveServerKey(!isMyGoPlatform() && isNativePlatform() ? serverUrl : null),
     [serverUrl]
   );
 

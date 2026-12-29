@@ -4,7 +4,8 @@ import { TooltipProvider } from './ui';
 import { OverlayStackProvider } from './components/OverlayStack';
 import { SessionProvider } from './state/SessionContext';
 import { PreferencesProvider } from './state/PreferencesContext';
-import { LedgerProvider } from './state/LedgerContext';
+import { LedgerProvider, useLedger } from './state/LedgerContext';
+import { MobileClientProvider } from './state/MobileClientContext';
 import { AuthGate } from './components/AuthGate';
 import { AppShell } from './components/AppShell';
 import type { NavTab } from './components/AppShell';
@@ -64,6 +65,39 @@ function renderTabPage(tab: NavTab) {
   }
 }
 
+const ConnectedAppShell: FC = () => {
+  const {
+    refreshConfig,
+    refreshTransactions,
+    refreshStatsSummary,
+    refreshRangeStats,
+    refreshSubscriptions,
+    refreshTemplates,
+    refreshExchangeRate,
+  } = useLedger();
+
+  const handleRemoteRevisionChanged = () => {
+    void Promise.all([
+      refreshConfig(),
+      refreshTransactions(),
+      refreshStatsSummary(),
+      refreshRangeStats(),
+      refreshSubscriptions(),
+      refreshTemplates(),
+      refreshExchangeRate(),
+    ]);
+  };
+
+  return (
+    <MobileClientProvider onRemoteRevisionChanged={handleRemoteRevisionChanged}>
+      <AppShell
+        renderPage={renderTabPage}
+        renderRecordHost={() => <RecordSheet />}
+      />
+    </MobileClientProvider>
+  );
+};
+
 export default function App() {
   return (
     <OverlayStackProvider>
@@ -73,10 +107,7 @@ export default function App() {
             <SessionProvider>
               <AuthGate>
                 <LedgerProvider>
-                  <AppShell
-                    renderPage={renderTabPage}
-                    renderRecordHost={() => <RecordSheet />}
-                  />
+                  <ConnectedAppShell />
                 </LedgerProvider>
               </AuthGate>
             </SessionProvider>
