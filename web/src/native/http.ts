@@ -1,4 +1,5 @@
 import { CapacitorHttp } from '@capacitor/core';
+import { isMyGoPlatform } from './mygo';
 import { isNativePlatform } from './platform';
 import { serverUrlStorage, tokenStorage } from './storage';
 
@@ -154,11 +155,13 @@ export async function httpRequest<T>(path: string, opts: HttpRequestOptions = {}
     }
   }
 
-  const native = isNativePlatform();
+  // MyGo Android serves /api/* locally over same-origin custom scheme backed by embedded SQLite;
+  // only Capacitor uses CapacitorHttp against a remote server URL.
+  const useCapacitorHttp = !isMyGoPlatform() && isNativePlatform();
   let status: number;
   let rawData: unknown;
 
-  if (native) {
+  if (useCapacitorHttp) {
     const baseUrl = await resolveServerUrl(baseUrlOverride);
     if (!baseUrl) {
       throw new ApiError({
@@ -230,6 +233,15 @@ export async function httpRequest<T>(path: string, opts: HttpRequestOptions = {}
       isConflict: status === 409,
       message: serverMsg || `请求失败 (${status})`,
     });
+  }
+
+  if (
+    isMyGoPlatform() &&
+    method !== 'GET' &&
+    !path.startsWith('/api/mobile/') &&
+    typeof window !== 'undefined'
+  ) {
+    window.dispatchEvent(new CustomEvent('ledger:mobile-mutation'));
   }
 
   return parsed as T;

@@ -117,6 +117,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/export/backup.db", s.requireAuth(s.handleExportBackupDB))
 	s.mux.HandleFunc("POST /api/import/transactions.csv", s.requireAuth(s.handleImportTransactionsCSV))
 
+	// Mobile offline sync routes
+	s.mux.HandleFunc("GET /api/sync/state", s.requireAuth(s.handleSyncState))
+	s.mux.HandleFunc("GET /api/sync/snapshot", s.requireAuth(s.handleSyncSnapshot))
+	s.mux.HandleFunc("POST /api/sync/push", s.requireAuth(s.handleSyncPush))
+
 	// Static & SPA fallback
 	if s.staticFS != nil {
 		s.mux.HandleFunc("/", s.handleSPA)
@@ -197,5 +202,13 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string, 
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if isSyncTrackableMutation(r.Method, r.URL.Path) {
+		capture := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+		s.mux.ServeHTTP(capture, r)
+		if capture.status >= 200 && capture.status < 300 {
+			_, _ = s.bumpSyncRevision()
+		}
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }

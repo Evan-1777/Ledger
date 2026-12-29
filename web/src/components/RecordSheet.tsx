@@ -16,6 +16,7 @@ import {
 } from '../pages/recordRules';
 import type { RecordType } from '../pages/recordRules';
 import { useLedger } from '../state/LedgerContext';
+import { useMobileClient } from '../state/MobileClientContext';
 import { useAppShell } from './AppShell';
 import type { RecordDraft } from './AppShell';
 import { BookmarkIcon, ChevronDownIcon, CloseIcon, PlusIcon } from './Icons';
@@ -57,6 +58,7 @@ export const RecordSheet: FC = () => {
     clearRecordDraft,
     navigateToSettings,
   } = useAppShell();
+  const mobileClient = useMobileClient();
 
   const isEdit = Boolean(editingTransaction);
 
@@ -165,10 +167,20 @@ export const RecordSheet: FC = () => {
       return;
     }
 
-    const defaultType: RecordType = 'expense';
+    const defaultType: RecordType = mobileClient.enabled
+      ? mobileClient.settings.default_entry_type
+      : 'expense';
     const defaultCats = categories.filter((c) => c.type === defaultType);
     const firstCat = defaultCats.find((c) => c.tags.length > 0) ?? defaultCats[0] ?? null;
     const defaultTargets = targetChannels(defaultType, paymentMethods);
+    const preferredPmId = mobileClient.enabled
+      ? mobileClient.settings.default_payment_method_id
+      : 0;
+    const chosenTarget =
+      (preferredPmId > 0 ? defaultTargets.find((p) => p.id === preferredPmId) : undefined) ??
+      defaultTargets[0] ??
+      null;
+    const defaultSources = sourceChannels(defaultType, paymentMethods, chosenTarget?.id ?? null);
 
     setType(defaultType);
     setAmount('');
@@ -177,8 +189,8 @@ export const RecordSheet: FC = () => {
     setDescription('');
     setCategoryId(firstCat?.id ?? null);
     setTagId(firstCat?.tags[0]?.id ?? null);
-    setPaymentMethodId(defaultTargets[0]?.id ?? null);
-    setSourcePaymentMethodId(null);
+    setPaymentMethodId(chosenTarget?.id ?? null);
+    setSourcePaymentMethodId(defaultType === 'transfer' ? (defaultSources[0]?.id ?? null) : null);
     setTransactedAt(nowLocalInput());
 
     // Focus amount input on desktop new record only if user has not already focused another input
@@ -196,7 +208,16 @@ export const RecordSheet: FC = () => {
       });
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [recordSheetOpen, editingTransaction, recordDraft, categories, paymentMethods]);
+  }, [
+    recordSheetOpen,
+    editingTransaction,
+    recordDraft,
+    categories,
+    paymentMethods,
+    mobileClient.enabled,
+    mobileClient.settings.default_entry_type,
+    mobileClient.settings.default_payment_method_id,
+  ]);
 
   // Incremental fallback if config arrives after sheet opens
   useEffect(() => {

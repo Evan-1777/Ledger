@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-
-	_ "modernc.org/sqlite"
 )
 
 // InitDB initializes SQLite database connection with WAL mode and pragmas.
@@ -19,20 +17,9 @@ func InitDB(dbPath string) (*sql.DB, error) {
 		}
 	}
 
-	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", dbPath)
-	database, err := sql.Open("sqlite", dsn)
+	database, err := openSQLite(dbPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open database: %w", err)
-	}
-
-	// ponytail: 10 connections with WAL mode and 5s busy timeout balances concurrency and safety
-	database.SetMaxOpenConns(10)
-	database.SetMaxIdleConns(5)
-
-	// PRAGMA journal_mode is persistent in the database file header once set
-	if _, err := database.Exec("PRAGMA journal_mode = WAL;"); err != nil {
-		_ = database.Close()
-		return nil, fmt.Errorf("failed to execute pragma journal_mode: %w", err)
+		return nil, err
 	}
 
 	if err := database.Ping(); err != nil {
@@ -49,26 +36,24 @@ func InitDB(dbPath string) (*sql.DB, error) {
 }
 
 func migrateAndSeed(db *sql.DB) error {
-	schema := `
-	CREATE TABLE IF NOT EXISTS categories (
+	schemaStmts := []string{
+		`CREATE TABLE IF NOT EXISTS categories (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT UNIQUE NOT NULL,
 		sort_order INTEGER DEFAULT 0,
 		type TEXT NOT NULL DEFAULT 'expense',
 		exclude_from_stats INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE TABLE IF NOT EXISTS tags (
+	)`,
+		`CREATE TABLE IF NOT EXISTS tags (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
 		name TEXT NOT NULL,
 		sort_order INTEGER DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(category_id, name)
-	);
-
-	CREATE TABLE IF NOT EXISTS payment_methods (
+	)`,
+		`CREATE TABLE IF NOT EXISTS payment_methods (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT UNIQUE NOT NULL,
 		sort_order INTEGER DEFAULT 0,
@@ -76,9 +61,8 @@ func migrateAndSeed(db *sql.DB) error {
 		initial_balance_cents INTEGER NOT NULL DEFAULT 0,
 		credit_limit_cents INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE TABLE IF NOT EXISTS transactions (
+	)`,
+		`CREATE TABLE IF NOT EXISTS transactions (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		amount_cents INTEGER NOT NULL,
 		description TEXT NOT NULL,
@@ -92,18 +76,15 @@ func migrateAndSeed(db *sql.DB) error {
 		refunded_at TEXT DEFAULT NULL,
 		refund_amount_cents INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE INDEX IF NOT EXISTS idx_transactions_transacted_at ON transactions(transacted_at);
-	CREATE INDEX IF NOT EXISTS idx_transactions_category_id ON transactions(category_id);
-	CREATE INDEX IF NOT EXISTS idx_transactions_payment_method_id ON transactions(payment_method_id);
-
-	CREATE VIRTUAL TABLE IF NOT EXISTS transactions_fts USING fts5(
+	)`,
+		`CREATE INDEX IF NOT EXISTS idx_transactions_transacted_at ON transactions(transacted_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_transactions_category_id ON transactions(category_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_transactions_payment_method_id ON transactions(payment_method_id)`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS transactions_fts USING fts5(
 		content,
 		tokenize='trigram'
-	);
-
-	CREATE TABLE IF NOT EXISTS transaction_templates (
+	)`,
+		`CREATE TABLE IF NOT EXISTS transaction_templates (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT NOT NULL,
 		type TEXT NOT NULL DEFAULT 'expense' CHECK(type IN ('expense','income','repayment','transfer')),
@@ -116,16 +97,14 @@ func migrateAndSeed(db *sql.DB) error {
 		tag_id INTEGER DEFAULT NULL REFERENCES tags(id) ON DELETE SET NULL,
 		sort_order INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE TABLE IF NOT EXISTS subscription_groups (
+	)`,
+		`CREATE TABLE IF NOT EXISTS subscription_groups (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT NOT NULL COLLATE NOCASE UNIQUE,
 		sort_order INTEGER DEFAULT 0,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE TABLE IF NOT EXISTS subscriptions (
+	)`,
+		`CREATE TABLE IF NOT EXISTS subscriptions (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		group_id INTEGER DEFAULT NULL REFERENCES subscription_groups(id) ON DELETE SET NULL,
 		name TEXT NOT NULL,
@@ -141,27 +120,31 @@ func migrateAndSeed(db *sql.DB) error {
 		payment_method_id INTEGER DEFAULT NULL REFERENCES payment_methods(id) ON DELETE SET NULL,
 		last_recorded_at TEXT DEFAULT NULL,
 		created_at TEXT DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE INDEX IF NOT EXISTS idx_subscriptions_group_id ON subscriptions(group_id);
-
-	CREATE TABLE IF NOT EXISTS budgets (
+	)`,
+		`CREATE INDEX IF NOT EXISTS idx_subscriptions_group_id ON subscriptions(group_id)`,
+		`CREATE TABLE IF NOT EXISTS budgets (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		category_id INTEGER DEFAULT NULL UNIQUE REFERENCES categories(id) ON DELETE CASCADE,
 		amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
 		updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_total_unique ON budgets((1)) WHERE category_id IS NULL;
-
-	CREATE TABLE IF NOT EXISTS system_meta (
+	)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_total_unique ON budgets((1)) WHERE category_id IS NULL`,
+		`CREATE TABLE IF NOT EXISTS system_meta (
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
-	);
-	`
+	)`,
+		`CREATE TABLE IF NOT EXISTS sync_applied_ops (
+		op_id TEXT PRIMARY KEY,
+		status_code INTEGER NOT NULL,
+		remote_id INTEGER NOT NULL DEFAULT 0,
+		applied_at TEXT NOT NULL
+	)`,
+	}
 
-	if _, err := db.Exec(schema); err != nil {
-		return fmt.Errorf("failed to create tables: %w", err)
+	for _, stmt := range schemaStmts {
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("failed to create tables: %w", err)
+		}
 	}
 
 	tx, err := db.Begin()
@@ -553,8 +536,8 @@ func ensureTransactionsIndexes(tx *sql.Tx) error {
 
 func ensureTransactionsFTS(tx *sql.Tx) error {
 	// Ensure triggers always exist so every write (API, batch, or direct SQL) keeps FTS5 consistent.
-	triggers := `
-	CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_ai AFTER INSERT ON transactions BEGIN
+	triggerStmts := []string{
+		`CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_ai AFTER INSERT ON transactions BEGIN
 		INSERT INTO transactions_fts (rowid, content)
 		SELECT NEW.id,
 		       TRIM(COALESCE(NEW.description, '') || ' ' ||
@@ -562,9 +545,8 @@ func ensureTransactionsFTS(tx *sql.Tx) error {
 		            COALESCE((SELECT name FROM tags WHERE id = NEW.tag_id), '') || ' ' ||
 		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.payment_method_id), '') || ' ' ||
 		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.source_payment_method_id), ''));
-	END;
-
-	CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_au AFTER UPDATE OF description, category_id, tag_id, payment_method_id, source_payment_method_id ON transactions BEGIN
+	END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_au AFTER UPDATE OF description, category_id, tag_id, payment_method_id, source_payment_method_id ON transactions BEGIN
 		DELETE FROM transactions_fts WHERE rowid = OLD.id;
 		INSERT INTO transactions_fts (rowid, content)
 		SELECT NEW.id,
@@ -573,13 +555,11 @@ func ensureTransactionsFTS(tx *sql.Tx) error {
 		            COALESCE((SELECT name FROM tags WHERE id = NEW.tag_id), '') || ' ' ||
 		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.payment_method_id), '') || ' ' ||
 		            COALESCE((SELECT name FROM payment_methods WHERE id = NEW.source_payment_method_id), ''));
-	END;
-
-	CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_ad AFTER DELETE ON transactions BEGIN
+	END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_transactions_fts_ad AFTER DELETE ON transactions BEGIN
 		DELETE FROM transactions_fts WHERE rowid = OLD.id;
-	END;
-
-	CREATE TRIGGER IF NOT EXISTS trg_categories_fts_au AFTER UPDATE OF name ON categories BEGIN
+	END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_categories_fts_au AFTER UPDATE OF name ON categories BEGIN
 		DELETE FROM transactions_fts WHERE rowid IN (SELECT id FROM transactions WHERE category_id = NEW.id);
 		INSERT INTO transactions_fts (rowid, content)
 		SELECT t.id,
@@ -590,9 +570,8 @@ func ensureTransactionsFTS(tx *sql.Tx) error {
 		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
 		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
 		WHERE t.category_id = NEW.id;
-	END;
-
-	CREATE TRIGGER IF NOT EXISTS trg_tags_fts_au AFTER UPDATE OF name ON tags BEGIN
+	END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_tags_fts_au AFTER UPDATE OF name ON tags BEGIN
 		DELETE FROM transactions_fts WHERE rowid IN (SELECT id FROM transactions WHERE tag_id = NEW.id);
 		INSERT INTO transactions_fts (rowid, content)
 		SELECT t.id,
@@ -603,9 +582,8 @@ func ensureTransactionsFTS(tx *sql.Tx) error {
 		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
 		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
 		WHERE t.tag_id = NEW.id;
-	END;
-
-	CREATE TRIGGER IF NOT EXISTS trg_payment_methods_fts_au AFTER UPDATE OF name ON payment_methods BEGIN
+	END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_payment_methods_fts_au AFTER UPDATE OF name ON payment_methods BEGIN
 		DELETE FROM transactions_fts WHERE rowid IN (SELECT id FROM transactions WHERE payment_method_id = NEW.id OR source_payment_method_id = NEW.id);
 		INSERT INTO transactions_fts (rowid, content)
 		SELECT t.id,
@@ -616,10 +594,12 @@ func ensureTransactionsFTS(tx *sql.Tx) error {
 		LEFT JOIN payment_methods pm ON t.payment_method_id = pm.id
 		LEFT JOIN payment_methods spm ON t.source_payment_method_id = spm.id
 		WHERE t.payment_method_id = NEW.id OR t.source_payment_method_id = NEW.id;
-	END;
-	`
-	if _, err := tx.Exec(triggers); err != nil {
-		return err
+	END`,
+	}
+	for _, stmt := range triggerStmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
 	}
 
 	var built string

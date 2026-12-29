@@ -1,12 +1,17 @@
 import { Preferences } from '@capacitor/preferences';
+import { isMyGoPlatform } from './mygo';
 import { isNativePlatform } from './platform';
+
+function shouldUseCapacitorPrefs(): boolean {
+  return !isMyGoPlatform() && isNativePlatform();
+}
 
 const TOKEN_KEY = 'ledger_token';
 const SERVER_URL_KEY = 'ledger_server_url';
 
 export const kvStorage = {
   async get(key: string): Promise<string | null> {
-    if (isNativePlatform()) {
+    if (shouldUseCapacitorPrefs()) {
       const res = await Preferences.get({ key });
       return res.value ?? null;
     }
@@ -18,7 +23,7 @@ export const kvStorage = {
   },
 
   async set(key: string, value: string): Promise<void> {
-    if (isNativePlatform()) {
+    if (shouldUseCapacitorPrefs()) {
       await Preferences.set({ key, value });
       return;
     }
@@ -30,7 +35,7 @@ export const kvStorage = {
   },
 
   async remove(key: string): Promise<void> {
-    if (isNativePlatform()) {
+    if (shouldUseCapacitorPrefs()) {
       await Preferences.remove({ key });
       return;
     }

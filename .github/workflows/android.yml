@@ -6,6 +6,11 @@ on:
       - '**'
   pull_request:
     paths:
+      - 'cmd/mobile/**'
+      - 'internal/**'
+      - 'mygo.json'
+      - 'resources/**'
+      - 'VERSION'
       - 'web/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
@@ -46,7 +51,7 @@ jobs:
             exit 0
           fi
           if files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE_SHA}...${CURRENT_SHA}" --jq '.files[].filename' 2>/dev/null); then
-            if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ] || grep -Eq '^(web/(src/|index\.html|package|vite|tsconfig|capacitor|android/)|\.github/workflows/android\.yml$)' <<< "$files"; then
+            if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ] || grep -Eq '^(cmd/mobile/|internal/|mygo\.json$|resources/|VERSION$|web/(src/|index\.html|package|vite|tsconfig)|\.github/workflows/android\.yml$)' <<< "$files"; then
               echo "should_run=true" >> "$GITHUB_OUTPUT"
             else
               echo "should_run=false" >> "$GITHUB_OUTPUT"
@@ -61,12 +66,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.name }}
-    defaults:
-      run:
-        working-directory: web
     env:
+      GOMAXPROCS: '2'
       NODE_OPTIONS: '--max-old-space-size=1536'
-      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2 -Dorg.gradle.daemon=false -Dorg.gradle.caching=true'
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx2048m -Dorg.gradle.workers.max=2 -Dorg.gradle.daemon=false -Dorg.gradle.caching=true'
 
     steps:
       - name: Checkout
@@ -76,14 +79,20 @@ jobs:
         id: version
         shell: bash
         run: |
-          version=$(sed -n 's/^ledgerVersionName=//p' android/gradle.properties)
+          version=$(tr -d '[:space:]' < VERSION)
           if [ -z "$version" ] || ! git check-ref-format "refs/tags/v$version"; then
-            echo "::error::Expected a valid Android version name in android/gradle.properties."
+            echo "::error::Expected a valid version in VERSION."
             exit 1
           fi
           printf 'LEDGER_ANDROID_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
           printf 'VITE_APP_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
           printf 'name=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Set up Node.js 24
         uses: actions/setup-node@v4
@@ -92,20 +101,18 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'web/package-lock.json'
 
-      - name: Install dependencies
-        run: npm ci --prefer-offline --no-audit --no-fund
-
-      - name: Static checks
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
       - name: Build web assets
-        run: npm run build
+        working-directory: web
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run lint
+          npm test
+          npm run build
 
-      - name: Sync Capacitor Android project
-        run: npx cap sync android
+      - name: Run Go mobile & sync tests
+        run: |
+          go vet ./cmd/... ./internal/... ./web
+          go test -count=1 -p 2 -parallel 2 -timeout 120s ./cmd/mobile/... ./internal/mobileengine/... ./internal/server/...
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -113,13 +120,29 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Ensure Android SDK 36, NDK and CMake
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1"
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            "$SDKMANAGER" "ndk;27.2.12479018"
+            NDK_DIR="$SDK/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android SDK=$SDK NDK=$NDK_DIR"
+
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
-
-      - name: Ensure Gradle wrapper is executable
-        run: chmod +x android/gradlew
 
       - name: Detect signing secrets
         env:
@@ -135,39 +158,51 @@ jobs:
             echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
 
-      - name: Build release APK
-        if: env.HAS_KEYSTORE == 'true'
+      - name: Build MyGo Android APK
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          : "${KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is missing}"
-          : "${KEY_ALIAS:?ANDROID_KEY_ALIAS is missing}"
-          : "${KEY_PASSWORD:?ANDROID_KEY_PASSWORD is missing}"
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ledger.jks"
-          cat > android/key.properties <<EOF
-          storeFile=$RUNNER_TEMP/ledger.jks
-          storePassword=$KEYSTORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASSWORD
-          EOF
-          (cd android && ./gradlew --build-cache assembleRelease)
-          cp android/app/build/outputs/apk/release/app-release.apk ledger-release.apk
-
-      - name: Build debug APK
-        if: env.HAS_KEYSTORE != 'true'
-        run: |
-          (cd android && ./gradlew --build-cache assembleDebug)
-          cp android/app/build/outputs/apk/debug/app-debug.apk ledger-debug.apk
+          set -euo pipefail
+          cp mygo.json "$RUNNER_TEMP/mygo.json.bak"
+          if [ "$HAS_KEYSTORE" = "true" ]; then
+            : "${MYGO_ANDROID_KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is missing}"
+            : "${KEY_ALIAS:?ANDROID_KEY_ALIAS is missing}"
+            : "${MYGO_ANDROID_KEY_PASSWORD:?ANDROID_KEY_PASSWORD is missing}"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ledger.jks"
+          fi
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("mygo.json", "utf8"));
+            cfg.version = process.env.LEDGER_ANDROID_VERSION;
+            if (process.env.HAS_KEYSTORE === "true") {
+              cfg.android = cfg.android || {};
+              cfg.android.keystore = process.env.RUNNER_TEMP + "/ledger.jks";
+              cfg.android.keyAlias = process.env.KEY_ALIAS;
+            }
+            fs.writeFileSync("mygo.json", JSON.stringify(cfg, null, 2));
+          '
+          go tool mygo build -platform android
+          apk_path="dist-mobile/android/ledger-${LEDGER_ANDROID_VERSION}.apk"
+          if [ ! -f "$apk_path" ]; then
+            echo "::error::Expected APK not found at $apk_path"
+            ls -la dist-mobile/android || true
+            exit 1
+          fi
+          if [ "$HAS_KEYSTORE" = "true" ]; then
+            cp "$apk_path" ledger-release.apk
+          else
+            cp "$apk_path" ledger-debug.apk
+          fi
 
       - name: Upload release APK
         if: env.HAS_KEYSTORE == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ledger-release
-          path: web/ledger-release.apk
+          path: ledger-release.apk
           retention-days: 7
           if-no-files-found: error
 
@@ -176,14 +211,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ledger-debug
-          path: web/ledger-debug.apk
+          path: ledger-debug.apk
           retention-days: 7
           if-no-files-found: error
 
-      - name: Remove signing files
+      - name: Cleanup signing files
         if: always()
         run: |
-          rm -f android/key.properties
+          if [ -f "$RUNNER_TEMP/mygo.json.bak" ]; then
+            mv "$RUNNER_TEMP/mygo.json.bak" mygo.json
+          fi
           rm -f "$RUNNER_TEMP/ledger.jks"
 
   release:
@@ -212,7 +249,7 @@ jobs:
           refs=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
           tag_commit=$(awk '$2 ~ /\^\{\}$/ { peeled=$1; next } { direct=$1 } END { print (peeled ? peeled : direct) }' <<< "$refs")
           if [ -n "$tag_commit" ] && [ "$tag_commit" != "$GITHUB_SHA" ]; then
-            echo "::error::Tag $tag already points to a different commit. Bump ledgerVersionName in web/android/gradle.properties before publishing."
+            echo "::error::Tag $tag already points to a different commit. Bump VERSION before publishing."
             exit 1
           fi
           asset="ledger-release.apk#ledger-${VERSION}.apk"
