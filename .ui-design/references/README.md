@@ -1,29 +1,49 @@
-# 参考产品、开源标杆与实机对照（v2.0.0）
+# 按设计问题选参照
 
-本规范吸收了成熟大厂公开设计系统与 GitHub 高审美开源项目的真实工程源码，覆盖桌面高密度工具与三类移动端核心架构。包内 11 张 2× WebP 均为本仓库基于随包 `tokens/` 与 `primitives/` 实机渲染（隐藏预览台）。
+【参考】先找首屏要回答的问题，按需打开一节或一组图。每组先看与当前任务更接近的那张，需要判断哪部分应保留时再看另一张。外链指向原始画面或团队文章，正文可离线使用。
 
-## 1. 调研来源与吸收清单
-
-主题色、按钮、输入和卡片参考 [shadcn.io](https://www.shadcn.io/design/) 的 OpenAI 和 Claude 设计文件。暗色扩展和紧凑控件见 `spec/01-foundations.md`。
-
-| 原始来源 | 重点研究内容 | 本规范直接落地的规则 |
+| 用户要做什么 | 选读 | 先检查 |
 |---|---|---|
-| [Kettu iOS / Android](https://github.com/KettuAI/ios) · [Android](https://github.com/KettuAI/android)（实读 `TabTopBar.swift`、`MainView.swift`、`AboveTabBar.swift`、`NeedsYouCard.swift`、`RequestBar.swift`、`ComposerTray.swift`、`MenuCard.swift`、`FittedSheet.swift`、`InboxView.swift`、`InboxDetailPage.swift`、`DiffPage.swift`、`DecisionCards.swift`、`Palette.kt`、`KettuTheme.kt`） | 移动端多场景一体设计：同心圆角悬浮输入托盘（`R_out = R_in + 5`）、键盘弹出折叠作用域条、单开手风琴决策卡片（`0.5px` 左缩进细线）、底栏上方条件 `RequestBar`、内容贴合 `FittedSheet`、双图标成对胶囊、双行号紧凑统一 Diff、自适应时间与字号缩放钳位 | 移动端会话型与审批审阅型架构（`spec/02-layout.md` §3B/C）、同心几何公式（`spec/01-foundations.md` §3）、自适应时间（`spec/03-states-and-copy.md` §5）、原生字号钳位（`spec/05-non-react-guide.md`） |
-| [AppFlowy](https://github.com/AppFlowy-IO/AppFlowy)（实读 `mobile/presentation/`：`mobile_home_page.dart`、`mobile_home_page_header.dart`、`mobile_bottom_navigation_bar.dart`、`notifications/widgets/*`） | 移动端非桌面压缩思路：宽松 `56px` 顶栏（仅 1 个尾钮）、清晰分段节奏、大内距卡片行与底抽屉承载操作 | 移动端分诊清单型架构（`spec/02-layout.md` §3A）：`58px` 简头 ≤ 1 尾钮、时间分组柔底卡片、零行尾双按钮堆积 |
-| [Kettu 桌面端](https://github.com/KettuAI/Kettu)（实读 `tokens.css`、`theme.css`、`scrollbars.css`、`docs/themes.md` 与双主题截图） | 「美就是一种生产力」、平实颜色命名、`0.5px` 细边、中文固定字重 | `0.5px` 单一边界原则、主题化滚动条与 `spec/01-foundations.md` |
-| [Linear 设计系统](https://linear.app/now/how-we-redesigned-the-linear-ui) · [2026 改版实拍](https://linear.app/now/behind-the-latest-design-refresh) | LCH 感知阶梯、弱化非激活侧栏文字、高密度列表与通高详情分权 | 非激活侧栏退至 `secondary`、集合工具栏归列表栏、通高详情栏配 `44px` 独立头与 `0.5px` 接缝 |
-| [Vercel Geist](https://vercel.com/geist/typography) · [Raycast](https://manual.raycast.com/action-panel) · [Claude](https://github.com/VoltAgent/awesome-design-md/tree/main/design-md/claude) | 半透明轮廓、递增暗色层深、暖灰纸面与安静的 `400/500` 显示字重 | 暗阶严格递增、Claude 风格主题、克制起点胶囊与安静度预算 |
-| [Impeccable Craft Floor](https://github.com/pbakaus/impeccable) · [Emil Kowalski](https://github.com/emilkowalski/skills) · [Radix Colors](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale) | 反廉价默认规则、评审量表、强 `ease-out` 动效闸门、12 阶色彩分工 | `spec/06-checklist.md` 100 分评审表、动效曲线与 `culori` 自动对比度测试 |
+| 判断变化、比较贡献 | [读数与记录](compare.md) 第 1 节 | 是否说清了单位、分母与范围 |
+| 核对多条相似记录 | [读数与记录](compare.md) 第 2 节 | 不开详情能否分辨两个同名对象 |
+| 连续阅读、核对引用 | [阅读与浏览](content.md) 第 1 节 | 退出批注后能否回到原句 |
+| 看作品、找分集 | [阅读与浏览](content.md) 第 2 节 | 失去封面后能否定位 |
+| 边看边调整 | [工作区](workbench.md) 第 1 节 | 工具是否遮住正在改变的区域 |
+| 切换对象、调用命令 | [工作区](workbench.md) 第 2 节 | 退出工具能否继续上一次操作 |
 
-## 2. 本包实机视觉锚点（11 张 2× WebP）
+## 同一组内容，两个不同判断
 
-| 视图 | 实机图 | 重点对照细节 |
+| [一周变化](energy-overview.webp) | [逐条核对](energy-records.webp) |
+|---|---|
+| 先读 109.00 kWh 与前一周的变化，再沿同一零点找发电低、用电高的日期。读数与情境插画各占一侧，空间不足时先让出插画。 | 先读区间与两个总量。缩小柱图，腾出连续阅读的高度。固定小数与正负号的右轴，保留来源、去向与每日差额。 |
+| 适合判断周内分布，代价是首屏只够读完一天。 | 390×844 可读完三天。两张小图只提示走势，不用于精读某一天的差值。 |
+
+两图同为 warm 浅色，使用同一组 14 条记录。重点是为判断依据分配面积。插画、图标和图表比例只服务于这个例子。换成另一行业时，先检验用户是否仍需要同时看到两条序列。只有图例、单位、数值、正负关系和记录能互相核对，图表才值得保留。
+
+## 同一系列，如何改变布局
+
+| 先看 | 再看 | 核对两处的关系 |
 |---|---|---|
-| 议题工作区 · 1280×800 | [浅色](workspace-mono-light.webp) · [深色](workspace-mono-dark.webp) | 矢量人像图标头像（零汉字）；零快捷键文案；无底线工具栏 + 行内软色标签与微计数；通高详情栏仅 `0.5px` 左接缝 |
-| 研究创作页 · 1280×800 | [ChatGPT 风格](focus-mono-light.webp) · [Claude 风格](focus-warm-light.webp) | 克制侧栏与无底线顶栏；顶行模式页签 + 右侧圆环上下文指示器；底行统一 `+` 菜单收纳次要工具 + 高频联网 + 模型与唯一发送钮 |
-| 调色工具台 · 1280×800 | [深色](studio-mono-dark.webp) | 四段模式、撤销/重做/软打样/导出；左栏页签；画布悬浮 `0.5px` 工具胶囊；右栏直方图、曲线与分组零点刻线滑块 |
-| 移动收件箱 · 390×844 | [浅色](mobile-inbox-mono-light.webp) · [Claude 深色](mobile-inbox-warm-dark.webp) | AppFlowy 式舒展分诊：`58px` 简头、宽松分段、「今天/更早」分组柔底卡、`38px` 矢量头像、零行尾按钮堆积、点入底抽屉、渐隐遮罩与隐藏滚动条 |
-| 移动会话与任务流 · 390×844 | [浅色](mobile-session-mono-light.webp) · [Claude 深色](mobile-session-warm-dark.webp) | Kettu 式随身工作台：去厚重气泡（长回复平铺画布）、可折叠步骤执行行、顶部进度圆环、内联决策卡片、**同心圆角玻璃 `ComposerTray`（支持键盘折叠作用域条）** |
-| 移动变更审阅台 · 390×844 | [浅色](mobile-review-mono-light.webp) · [Claude 深色](mobile-review-warm-dark.webp) | Kettu 式审批与审阅：**单开手风琴 `NeedsYouCard`（`0.5px` 左缩进细线对齐文字轴）**、双行号紧凑统一 Diff 与行内变更词高亮、底栏上方条件 `RequestBar` 胶囊 |
+| [比较一周空档](week-mono-light.webp) · 1280×800。七天共用一条时间轴，短日程只露名称与起止。 | [赶下一场](week-day-mono-dark.webp) · 390×844。先找今天和当前时刻，再读下一项的时间、地点。上方只保留当天的忙闲比例。 | 找周三的「编辑校对」。分类和起止不变，桌面用高度比较时长，手机用等高行读地点。换平台后，用户还能判断 11:15 到下一场有多久吗？ |
+| [凭外观找作品](prints-mono-light.webp) · 1280×800。封面同底对齐，名称、年代和收藏动作在画面外。 | [精看一件作品](prints-detail-mono-dark.webp) · 1280×800。保留完整画幅，把当前序号和同组缩略图放到旁边。 | 找第三张「河流的纹理」。作品颜色、名称与顺序不变，明暗主题只改变周围的界面。筛选后进入详情，能否在同一组内切换，再回到原位置？ |
 
-对照原则：**学的是信息归属、主次分层、同心几何、安静预算（`≤ 1` 主按钮 / `≥ 80%` 幽灵图标）与跨端双范式思维**，禁止照抄业务名称或硬套具体控件组合。
+若需要精读字段，先试对齐的列表。若只看一件作品，省去切换区。两组图分别展示宽度和任务变化，浅深外观都可独立选择。
+
+## 按任务看一张原图
+
+先选用户需要辨认或操作的对象。打开对应的 WebP，按表内逻辑尺寸查看。每张图都是演示页面的 2× 截图，主题和行业不限制选用。若问题不匹配，可直接跳过。
+
+| 用户要做什么 | 看哪里 | 换成你的内容后再判断 |
+|---|---|---|
+| [比较拼写](words-warm-light.webp) · 390×844 | 词首对齐，变化的字母加色与下划线。例句用斜体标出整词。填空按较长的答案留宽。 | 选择两个长短不同的答案，检查换行和按钮位置。若读的是整段含义，逐字上色反而打断阅读。 |
+| [核对差额](ledger-mono-light.webp) · 1280×800 | 同列金额按小数点对齐。蓝底标出当前流水，绿勾表示相符，橙色差额注明正负。右侧划出 86 与 68，按钮写明更正值。 | 让一笔有差额的记录保持选中，两种状态能同时看清吗？筛选后更正，能否撤销并回到原记录？ |
+| [跨日调节](sleep-mono-dark.webp) · 390×844 | 夜间区间跨过零点，两个端点与下方时间共用图标。中心显示总时长，文字标出次日，按钮提供精调。 | 环形适合有周期的量。只选一个时间时优先用系统选择器。拖过边界后能否看清读数、取消和复位？ |
+| [连续阅读](reader-warm-light.webp) · 390×844 | 器物照片铺到屏边，图注回到正文左边线。刊名、期数和小节号的蓝色呼应釉色，正文保持安静。 | 只在图能解释正文时给它篇幅。换成长标题和大字号，读者还能找到正文起点吗？ |
+| [沿线定位](trail-warm-light.webp) · 390×844 | 地图标点和海拔剖面共用一个里程。看图上亮点，再沿竖线核对读数和地名。 | 保留同一位置的对应关系。只有总量时删去地图。手指遮住曲线时，还能读数和逐点切换吗？ |
+| [边看边调](studio-mono-dark.webp) · 1280×800 | 中间的预览占最大面积。左侧切换对象，右侧把读数、滑块和反馈放在一起，工具避开画面。 | 先保证变化看得清。只调一个值时试着收掉侧栏。切换对象再回来，能否确认调整作用于谁？ |
+
+器物和风景为生成图像，海报由排版、图形和图像合成。路线和日程为虚构示例。截图展示构图，交互和数据准确性仍需在目标项目中验证。
+
+## 既有实现来源
+
+[Kettu iOS](https://github.com/KettuAI/ios)、[Android](https://github.com/KettuAI/android)、[桌面端](https://github.com/KettuAI/Kettu) 与 [AppFlowy](https://github.com/AppFlowy-IO/AppFlowy) 是旧版移动与桌面交互研究来源。只在任务匹配时查阅。[视觉规范](../spec/01-foundations.md) 区分主题采样与产品实际用色。
