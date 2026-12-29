@@ -70,9 +70,10 @@ test('mobile-only layout, .ui-design v3.3.0 mono metrics, and core ledger CRUD f
   const search = page.getByLabel('搜索账单');
   await search.fill('E2E验收午餐');
   await expect(page.getByText('搜索「E2E验收午餐」')).toBeVisible();
-  await expect(page.getByText('E2E验收午餐').first()).toBeVisible();
+  const row = page.locator('button.list-row', { hasText: 'E2E验收午餐' }).first();
+  await expect(row).toBeVisible();
 
-  await page.getByText('E2E验收午餐').first().click();
+  await row.click();
   const detail = page.getByTestId('tx-detail-sheet');
   await expect(detail).toBeVisible();
   await detail.getByRole('button', { name: '删除' }).click();

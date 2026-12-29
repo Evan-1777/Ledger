@@ -462,6 +462,7 @@ export const SettingsPage: FC = () => {
                 type="checkbox"
                 checked={newCatExclude}
                 onChange={(e) => setNewCatExclude(e.target.checked)}
+                className="h-4 w-4 accent-[var(--ui-accent-solid)]"
               />
               不计入收支统计
             </label>
@@ -511,6 +512,7 @@ export const SettingsPage: FC = () => {
                           type="checkbox"
                           checked={Boolean(cat.exclude_from_stats)}
                           onChange={() => void handleToggleExclude(cat)}
+                          className="h-4 w-4 accent-[var(--ui-accent-solid)]"
                         />
                         此分类账单不计入收支统计
                       </label>
