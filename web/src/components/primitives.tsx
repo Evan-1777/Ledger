@@ -37,13 +37,13 @@ export const BrandMark: FC<{ size?: number; className?: string }> = ({
   className = '',
 }) => (
   <span
-    className={`inline-flex items-center justify-center rounded-[8px] bg-[var(--ui-accent-solid)] text-[var(--ui-accent-contrast)] shrink-0 ${className}`.trim()}
+    className={`inline-flex items-center justify-center rounded-[9px] bg-[var(--ui-accent-solid)] text-[var(--ui-accent-contrast)] shrink-0 ${className}`.trim()}
     style={{ width: size, height: size }}
     aria-hidden="true"
   >
     <svg
-      width={Math.round(size * 0.62)}
-      height={Math.round(size * 0.62)}
+      width={Math.round(size * 0.6)}
+      height={Math.round(size * 0.6)}
       viewBox="0 0 20 20"
       fill="none"
     >
@@ -53,6 +53,67 @@ export const BrandMark: FC<{ size?: number; className?: string }> = ({
     </svg>
   </span>
 );
+
+/* ── Editorial Financial Figure (refined prefix & decimal scale) ── */
+const MONEY_PARTS_RE = /^([+−-]?)([¥$€£]?)([\d,]+)(\.\d+)?$/;
+
+export const MoneyText: FC<{
+  value: string;
+  size?: 'hero' | 'lg' | 'md' | 'sm';
+  className?: string;
+  style?: React.CSSProperties;
+}> = ({ value, size = 'md', className = '', style }) => {
+  const match = MONEY_PARTS_RE.exec(value.trim());
+  const sizeClass =
+    size === 'hero'
+      ? 'money-hero text-[34px] leading-[40px]'
+      : size === 'lg'
+        ? 'money-hero text-[24px] leading-[30px]'
+        : size === 'sm'
+          ? 'text-[13px] leading-[18px] font-medium tabular-nums'
+          : 'text-[15px] leading-[20px] font-medium tabular-nums';
+
+  if (!match) {
+    return (
+      <span className={`${sizeClass} ${className}`.trim()} style={style}>
+        {value}
+      </span>
+    );
+  }
+
+  const [, sign, symbol, integer, frac] = match;
+  const isDisplay = size === 'hero' || size === 'lg';
+
+  return (
+    <span className={`${sizeClass} ${className}`.trim()} style={style}>
+      {(sign || symbol) && (
+        <span
+          className="money-prefix"
+          style={{
+            fontSize: isDisplay ? '0.62em' : '0.9em',
+            opacity: isDisplay ? 0.65 : 0.85,
+            marginRight: isDisplay ? '1.5px' : undefined,
+          }}
+        >
+          {sign}
+          {symbol}
+        </span>
+      )}
+      <span>{integer}</span>
+      {frac && (
+        <span
+          className="money-frac"
+          style={{
+            fontSize: isDisplay ? '0.58em' : '0.86em',
+            opacity: isDisplay ? 0.52 : 0.62,
+          }}
+        >
+          {frac}
+        </span>
+      )}
+    </span>
+  );
+};
 
 /* ── Mobile Sticky Header ─────────────────────────────────────── */
 export const MobileHeader: FC<{
@@ -64,10 +125,12 @@ export const MobileHeader: FC<{
 }> = ({ title, subtitle, scrolled = false, actions, below }) => (
   <header className="mobile-header" data-scrolled={scrolled ? 'true' : undefined}>
     <div className="mobile-header__inner">
-      <div className="min-w-0 flex items-center gap-2">
+      <div className="min-w-0 flex items-baseline gap-2">
         <h1 className="mobile-header__title truncate">{title}</h1>
         {subtitle && (
-          <span className="text-[12px] text-[var(--ui-text-muted)] truncate">{subtitle}</span>
+          <span className="text-[12.5px] font-normal text-[var(--ui-text-muted)] truncate">
+            {subtitle}
+          </span>
         )}
       </div>
       {actions && <div className="mobile-header__actions">{actions}</div>}
@@ -203,10 +266,10 @@ export const OverflowMenu: FC<{
   <Menu trigger={trigger} groups={groups} align={align} />
 );
 
-/* ── Semantic Category Icon Badge (zero Chinese char icons) ──── */
+/* ── Semantic Category Icon Badge (squircle, zero Chinese char icons) ── */
 const IDENTITY_TONES = [
-  'var(--ui-identity-lake)',
   'var(--ui-identity-lagoon)',
+  'var(--ui-identity-lake)',
   'var(--ui-identity-copper)',
   'var(--ui-identity-iris)',
   'var(--ui-identity-berry)',
@@ -218,6 +281,13 @@ function hashKey(key: string): number {
     h = (h * 31 + key.charCodeAt(i)) | 0;
   }
   return Math.abs(h);
+}
+
+export function getCategoryTone(name: string, type?: string): string {
+  if (type === 'income') return 'var(--fin-income)';
+  if (type === 'transfer') return 'var(--ui-text-secondary)';
+  if (type === 'repayment') return 'var(--ui-identity-lake)';
+  return IDENTITY_TONES[hashKey(name || 'default') % IDENTITY_TONES.length];
 }
 
 function pickCategoryGlyph(name: string, type?: string) {
@@ -234,9 +304,9 @@ function pickCategoryGlyph(name: string, type?: string) {
   if (/交通|出行|打车|地铁|公交|油|车/.test(name)) return Car;
   if (/旅行|机票|酒店|旅游/.test(name)) return Plane;
   if (/购物|服饰|日用|超市|百货|数码/.test(name)) return ShoppingBag;
-  if (/住|房|租|水电|物业|家居/.test(name)) return Home;
+  if (/住|房|租|水电|物业|家居|居家/.test(name)) return Home;
   if (/话费|宽带|通讯|软件|订阅|会员/.test(name)) return Smartphone;
-  if (/娱乐|游戏|影音|运动/.test(name)) return Gamepad2;
+  if (/娱乐|游戏|影音|运动|休闲/.test(name)) return Gamepad2;
   if (/电影|演出/.test(name)) return Film;
   if (/医疗|药|健康|体检/.test(name)) return HeartPulse;
   if (/学习|教育|书|课程/.test(name)) return BookOpen;
@@ -251,33 +321,32 @@ export const CategoryAvatar: FC<{
   name: string;
   type?: 'expense' | 'income' | 'transfer' | 'repayment' | string;
   size?: number;
-}> = ({ name, type = 'expense', size = 36 }) => {
+  active?: boolean;
+}> = ({ name, type = 'expense', size = 36, active = false }) => {
   const Icon = pickCategoryGlyph(name, type);
-  let fg: string;
-  let bg: string;
+  const tone = getCategoryTone(name, type);
+  const radius = Math.max(8, Math.round(size * 0.3));
 
-  if (type === 'income') {
-    fg = 'var(--ui-status-success-fg)';
-    bg = 'var(--ui-status-success-bg)';
-  } else if (type === 'transfer') {
-    fg = 'var(--ui-text-secondary)';
-    bg = 'var(--ui-surface-panel)';
-  } else if (type === 'repayment') {
-    fg = 'var(--ui-identity-lake)';
-    bg = 'color-mix(in oklch, var(--ui-identity-lake) 12%, transparent)';
-  } else {
-    const tone = IDENTITY_TONES[hashKey(name || 'default') % IDENTITY_TONES.length];
-    fg = tone;
-    bg = `color-mix(in oklch, ${tone} 12%, transparent)`;
-  }
+  const bg = active
+    ? 'var(--ui-accent-solid)'
+    : type === 'transfer'
+      ? 'var(--ui-surface-panel)'
+      : `color-mix(in oklch, ${tone} 11%, transparent)`;
+  const fg = active ? 'var(--ui-accent-contrast)' : tone;
 
   return (
     <span
       aria-hidden="true"
-      className="inline-flex items-center justify-center rounded-full shrink-0"
-      style={{ width: size, height: size, background: bg, color: fg }}
+      className="inline-flex items-center justify-center shrink-0 transition-colors"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: radius,
+        background: bg,
+        color: fg,
+      }}
     >
-      <Icon size={Math.round(size * 0.46)} strokeWidth={1.7} />
+      <Icon size={Math.round(size * 0.48)} strokeWidth={1.65} />
     </span>
   );
 };
@@ -342,7 +411,7 @@ export const SettingRow: FC<{
     {icon && (
       <span
         aria-hidden="true"
-        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
         style={{
           background: danger ? 'var(--ui-status-danger-bg)' : 'var(--ui-surface-panel)',
           color: danger ? 'var(--ui-status-danger-fg)' : 'var(--ui-text-secondary)',
@@ -377,8 +446,8 @@ export const SectionLabel: FC<{
   trailing?: ReactNode;
   className?: string;
 }> = ({ title, trailing, className = '' }) => (
-  <div className={`flex items-center justify-between gap-2 px-1 pb-2 ${className}`.trim()}>
-    <h2 className="m-0 text-[12px] font-medium text-[var(--ui-text-muted)]">{title}</h2>
+  <div className={`flex items-center justify-between gap-2 pb-2.5 ${className}`.trim()}>
+    <h2 className="m-0 text-[13px] font-medium text-[var(--ui-text-secondary)]">{title}</h2>
     {trailing}
   </div>
 );
@@ -386,18 +455,22 @@ export const SectionLabel: FC<{
 /* ── Compact Linear Progress Bar ──────────────────────────────── */
 export const ProgressBar: FC<{
   percent: number;
-  tone?: 'default' | 'success' | 'warning' | 'danger';
+  tone?: 'default' | 'success' | 'warning' | 'danger' | 'lagoon';
+  color?: string;
   height?: number;
-}> = ({ percent, tone = 'default', height = 4 }) => {
+}> = ({ percent, tone = 'default', color, height = 4 }) => {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
   const fill =
-    tone === 'danger'
+    color ??
+    (tone === 'danger'
       ? 'var(--ui-status-danger-fg)'
       : tone === 'warning'
         ? 'var(--ui-status-warning-fg)'
         : tone === 'success'
-          ? 'var(--ui-status-success-fg)'
-          : 'var(--ui-accent-solid)';
+          ? 'var(--fin-income)'
+          : tone === 'lagoon'
+            ? 'var(--ui-identity-lagoon)'
+            : 'var(--ui-accent-solid)');
   return (
     <div
       className="w-full overflow-hidden rounded-full bg-[var(--ui-surface-panel)]"
@@ -416,9 +489,9 @@ export const CircularProgressRing: FC<{
   percent: number;
   size?: number;
   strokeWidth?: number;
-  tone?: 'default' | 'warning' | 'danger' | 'success';
+  tone?: 'default' | 'warning' | 'danger' | 'success' | 'lagoon';
   ariaLabel?: string;
-}> = ({ percent, size = 18, strokeWidth = 2.2, tone = 'default', ariaLabel }) => {
+}> = ({ percent, size = 20, strokeWidth = 2.4, tone = 'lagoon', ariaLabel }) => {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
   const r = (size - strokeWidth) / 2;
   const c = 2 * Math.PI * r;
@@ -429,8 +502,10 @@ export const CircularProgressRing: FC<{
       : tone === 'warning'
         ? 'var(--ui-status-warning-fg)'
         : tone === 'success'
-          ? 'var(--ui-status-success-fg)'
-          : 'var(--ui-accent-solid)';
+          ? 'var(--fin-income)'
+          : tone === 'lagoon'
+            ? 'var(--ui-identity-lagoon)'
+            : 'var(--ui-accent-solid)';
 
   return (
     <svg
@@ -447,7 +522,7 @@ export const CircularProgressRing: FC<{
         cy={size / 2}
         r={r}
         fill="none"
-        stroke="var(--ui-control-track)"
+        stroke="var(--ui-surface-panel)"
         strokeWidth={strokeWidth}
       />
       <circle

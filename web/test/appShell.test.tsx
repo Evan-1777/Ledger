@@ -50,7 +50,7 @@ describe('Mobile-only AppShell & Back-Button Arbitration', () => {
     vi.restoreAllMocks();
   });
 
-  it('switches tabs via mobile dock, shows FAB only on stream, and arbitrates back button', async () => {
+  it('switches tabs via pure 5-tab bottom bar, triggers record host, and arbitrates back button', async () => {
     const user = userEvent.setup();
     const TestPage = ({ tab }: { tab: NavTab }) => {
       const { openCreateRecord, jumpToStream } = useAppShell();
@@ -107,12 +107,19 @@ describe('Mobile-only AppShell & Back-Button Arbitration', () => {
     );
 
     expect(screen.getByTestId('mobile-app-frame')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '记一笔' })).toBeInTheDocument();
+    // Bottom tab bar stays pure 5 tabs (no squeezed create button in tab bar)
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    expect(nav.querySelectorAll('button')).toHaveLength(5);
 
-    // Switch to stats tab -> FAB hides
+    // Open record host via page trigger
+    await user.click(screen.getByRole('button', { name: '触发记账' }));
+    expect(screen.getByTestId('record-host')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '关闭记账' }));
+    expect(screen.queryByTestId('record-host')).not.toBeInTheDocument();
+
+    // Switch to stats tab
     await user.click(screen.getByRole('button', { name: '统计' }));
     expect(screen.getByRole('heading', { name: '页面:stats' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '记一笔' })).not.toBeInTheDocument();
 
     // Open overlay sheet, press hardware back -> closes sheet first
     await user.click(screen.getByRole('button', { name: '打开抽屉' }));

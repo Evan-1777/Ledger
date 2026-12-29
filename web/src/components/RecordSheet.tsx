@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FC, FormEvent } from 'react';
-import { BookmarkPlus, Calendar, Check, ChevronDown } from 'lucide-react';
+import { BookmarkPlus, Calendar, Check, Delete, Equal } from 'lucide-react';
 import { Button, SegmentedControl } from '../ui';
 import type { SegmentedOption } from '../ui';
 import { api } from '../lib/api';
@@ -21,7 +21,7 @@ import type { RecordType } from '../pages/recordRules';
 import { useLedger } from '../state/LedgerContext';
 import { useMobileClient } from '../state/MobileClientContext';
 import { useAppShell } from './AppShell';
-import { FittedSheet } from './primitives';
+import { CategoryAvatar, FittedSheet } from './primitives';
 
 const TYPE_OPTIONS: readonly SegmentedOption<RecordType>[] = [
   { id: 'expense', label: '支出' },
@@ -29,6 +29,22 @@ const TYPE_OPTIONS: readonly SegmentedOption<RecordType>[] = [
   { id: 'transfer', label: '转账' },
   { id: 'repayment', label: '还款' },
 ];
+
+/** Evaluate simple +/- calculator expression safely (e.g. "38.5+12-4") */
+function evaluateAmountExpr(raw: string): number | null {
+  const cleaned = raw.replace(/\s+/g, '');
+  if (!cleaned) return null;
+  if (!/^[\d.+-]+$/.test(cleaned)) return null;
+  const tokens = cleaned.match(/[+-]?[\d.]+/g);
+  if (!tokens || tokens.join('') !== cleaned) return null;
+  let sum = 0;
+  for (const tok of tokens) {
+    const n = Number(tok);
+    if (!Number.isFinite(n)) return null;
+    sum += n;
+  }
+  return Math.round(sum * 100) / 100;
+}
 
 export const RecordSheet: FC = () => {
   const { recordSheetOpen, recordIntent, closeRecordSheet } = useAppShell();
@@ -210,9 +226,40 @@ export const RecordSheet: FC = () => {
     setFieldErrors({});
   };
 
+  const hasExprOp = /[+-]/.test(amountStr.slice(1));
+
+  const appendKey = (key: string) => {
+    lifecycle.impactLight();
+    setFieldErrors((prev) => (prev.amount ? { ...prev, amount: '' } : prev));
+    setAmountStr((prev) => {
+      if (key === 'backspace') return prev.slice(0, -1);
+      if (key === '=') {
+        const res = evaluateAmountExpr(prev);
+        return res !== null && res > 0 ? String(res) : prev;
+      }
+      if (key === '+' || key === '-') {
+        if (!prev) return prev;
+        if (/[+-]$/.test(prev)) return prev.slice(0, -1) + key;
+        return prev + key;
+      }
+      if (key === '.') {
+        const seg = prev.split(/[+-]/).pop() ?? '';
+        if (seg.includes('.')) return prev;
+        return seg === '' ? `${prev}0.` : `${prev}.`;
+      }
+      // Limit decimals to 2 places per operand
+      const seg = prev.split(/[+-]/).pop() ?? '';
+      const dotIdx = seg.indexOf('.');
+      if (dotIdx >= 0 && seg.length - dotIdx > 2) return prev;
+      if (seg === '0') return prev.slice(0, -1) + key;
+      return prev + key;
+    });
+  };
+
   const validateAndBuildPayload = () => {
     const errors: Record<string, string> = {};
-    const parsedAmount = parsePositiveAmount(amountStr);
+    const evaluated = hasExprOp ? evaluateAmountExpr(amountStr) : parsePositiveAmount(amountStr);
+    const parsedAmount = evaluated !== null && evaluated > 0 ? evaluated : null;
     if (parsedAmount === null) {
       errors.amount = '请输入大于 0 的金额';
     }
@@ -374,7 +421,7 @@ export const RecordSheet: FC = () => {
             e.preventDefault();
           }
         }}
-        className="flex flex-col gap-4 pb-2"
+        className="flex flex-col gap-2.5"
         noValidate
       >
         {/* Type segmented control */}
@@ -387,15 +434,69 @@ export const RecordSheet: FC = () => {
           size="sm"
         />
 
-        {/* Quick template strip in create mode */}
+        {/* Centered Editorial Amount Stage (snug ¥ prefix + auto-sized centered input) */}
+        <div className="flex flex-col items-center py-1">
+          <label htmlFor={amountId} className="sr-only">
+            金额
+          </label>
+          <div className="inline-flex max-w-full items-baseline justify-center gap-0.5">
+            <span
+              className="text-[22px] font-normal select-none"
+              style={{
+                color:
+                  type === 'income'
+                    ? 'var(--fin-income)'
+                    : type === 'repayment'
+                      ? 'var(--fin-repay)'
+                      : 'var(--ui-text-muted)',
+              }}
+            >
+              ¥
+            </span>
+            <input
+              ref={amountRef}
+              id={amountId}
+              aria-label="金额"
+              type="text"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={amountStr}
+              aria-invalid={Boolean(fieldErrors.amount)}
+              onChange={(e) => {
+                const v = e.target.value.replace(/[^\d.+-]/g, '');
+                setAmountStr(v);
+                if (fieldErrors.amount) {
+                  setFieldErrors((prev) => ({ ...prev, amount: '' }));
+                }
+              }}
+              style={{
+                width: `${Math.min(Math.max((amountStr || '0.00').length + 0.5, 4.5), 11.5)}ch`,
+                color:
+                  type === 'income'
+                    ? 'var(--fin-income)'
+                    : type === 'repayment'
+                      ? 'var(--fin-repay)'
+                      : 'var(--ui-text-primary)',
+              }}
+              className="money-hero max-w-[260px] border-0 bg-transparent p-0 text-left text-[36px] leading-[42px] outline-none placeholder:text-[var(--ui-text-quaternary)]"
+            />
+          </div>
+          {fieldErrors.amount && (
+            <p role="alert" className="m-0 mt-1 text-[12px] text-[var(--ui-status-danger-fg)]">
+              {fieldErrors.amount}
+            </p>
+          )}
+        </div>
+
+        {/* Compact quick template strip in create mode */}
         {!isEdit && templates.length > 0 && (
-          <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 no-scrollbar">
+          <div className="-mx-1 flex items-center justify-center gap-1.5 overflow-x-auto px-1 no-scrollbar">
             {templates.map((tpl) => (
               <button
                 key={tpl.id}
                 type="button"
                 onClick={() => applyTemplate(tpl)}
-                className="chip-pill shrink-0 !min-h-[28px] !px-2.5 !text-[12px]"
+                className="chip-pill shrink-0 !min-h-[25px] !px-2.5 !text-[11.5px]"
               >
                 <span>{tpl.name}</span>
                 {tpl.amount > 0 && (
@@ -408,91 +509,55 @@ export const RecordSheet: FC = () => {
           </div>
         )}
 
-        {/* Prominent amount input */}
-        <div className="flex flex-col gap-1">
-          <label htmlFor={amountId} className="sr-only">
-            金额
-          </label>
-          <div
-            className="flex items-baseline gap-2 rounded-[14px] bg-[var(--ui-surface-subtle)] px-3.5 py-2.5"
-            style={{
-              boxShadow: fieldErrors.amount
-                ? '0 0 0 1px var(--ui-status-danger-fg)'
-                : '0 0 0 0.5px var(--ui-border-hairline)',
-            }}
-          >
-            <span className="text-[20px] font-medium text-[var(--ui-text-muted)]">¥</span>
-            <input
-              ref={amountRef}
-              id={amountId}
-              aria-label="金额"
-              type="text"
-              inputMode="decimal"
-              autoFocus={!isEdit}
-              placeholder="0.00"
-              value={amountStr}
-              aria-invalid={Boolean(fieldErrors.amount)}
-              onChange={(e) => {
-                const v = e.target.value.replace(/[^\d.]/g, '');
-                setAmountStr(v);
-                if (fieldErrors.amount) {
-                  setFieldErrors((prev) => ({ ...prev, amount: '' }));
-                }
-              }}
-              className="w-full min-w-0 border-0 bg-transparent p-0 font-[var(--ui-font-display)] text-[28px] font-medium leading-9 text-[var(--ui-text-primary)] tabular-nums outline-none placeholder:text-[var(--ui-text-quaternary)]"
-            />
-          </div>
-          {fieldErrors.amount && (
-            <p role="alert" className="m-0 text-[12px] text-[var(--ui-status-danger-fg)]">
-              {fieldErrors.amount}
-            </p>
-          )}
-        </div>
-
-        {/* Category & Tag two-tap pills for expense / income */}
+        {/* Visual 4-column Category Icon Grid + Compact Tag Row */}
         {(type === 'expense' || type === 'income') && (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">分类</span>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="分类">
-                {filteredCategories.map((cat) => {
-                  const active = cat.id === categoryId;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      data-active={active ? 'true' : 'false'}
-                      onClick={() => {
-                        lifecycle.impactLight();
-                        setCategoryId(cat.id);
-                        setTagId(cat.tags[0]?.id ?? 0);
-                        setFieldErrors((prev) => ({ ...prev, category: '', tag: '' }));
-                      }}
-                      className="chip-pill"
-                    >
-                      {cat.name}
-                    </button>
-                  );
-                })}
-              </div>
-              {fieldErrors.category && (
-                <p role="alert" className="m-0 text-[12px] text-[var(--ui-status-danger-fg)]">
-                  {fieldErrors.category}
-                </p>
-              )}
+          <div className="flex flex-col gap-2">
+            <div
+              className="grid grid-cols-4 gap-1 max-h-[126px] overflow-y-auto no-scrollbar"
+              role="radiogroup"
+              aria-label="分类"
+            >
+              {filteredCategories.map((cat) => {
+                const active = cat.id === categoryId;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-active={active ? 'true' : 'false'}
+                    onClick={() => {
+                      lifecycle.impactLight();
+                      setCategoryId(cat.id);
+                      setTagId(cat.tags[0]?.id ?? 0);
+                      setFieldErrors((prev) => ({ ...prev, category: '', tag: '' }));
+                    }}
+                    className="cat-tile"
+                  >
+                    <CategoryAvatar name={cat.name} type={type} size={30} active={active} />
+                    <span className="w-full truncate text-center">{cat.name}</span>
+                  </button>
+                );
+              })}
             </div>
+            {fieldErrors.category && (
+              <p role="alert" className="m-0 text-[12px] text-[var(--ui-status-danger-fg)]">
+                {fieldErrors.category}
+              </p>
+            )}
 
             {selectedCategory && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">标签</span>
+              <div>
                 {selectedCategory.tags.length === 0 ? (
                   <p className="m-0 text-[12px] text-[var(--ui-status-warning-fg)]">
                     该分类下暂无标签，请先在设置中新建
                   </p>
                 ) : (
-                  <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="标签">
+                  <div
+                    className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 no-scrollbar"
+                    role="radiogroup"
+                    aria-label="标签"
+                  >
                     {selectedCategory.tags.map((tag) => {
                       const active = tag.id === tagId;
                       return (
@@ -507,7 +572,7 @@ export const RecordSheet: FC = () => {
                             setTagId(tag.id);
                             setFieldErrors((prev) => ({ ...prev, tag: '' }));
                           }}
-                          className="chip-pill !min-h-[30px] !text-[12px]"
+                          className="chip-pill shrink-0 !min-h-[26px] !px-2.5 !text-[12px]"
                         >
                           {tag.name}
                         </button>
@@ -525,13 +590,14 @@ export const RecordSheet: FC = () => {
           </div>
         )}
 
-        {/* Payment method selectors */}
+        {/* Compact Account Strip (or Transfer/Repayment paired select) */}
         {type === 'expense' || type === 'income' ? (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-              {type === 'income' ? '收款账户' : '支付账户'}
-            </span>
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="账户">
+          <div className="flex flex-col gap-1">
+            <div
+              className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 no-scrollbar"
+              role="radiogroup"
+              aria-label="账户"
+            >
               {targets.map((pm) => {
                 const active = pm.id === paymentMethodId;
                 return (
@@ -546,7 +612,7 @@ export const RecordSheet: FC = () => {
                       setPaymentMethodId(pm.id);
                       setFieldErrors((prev) => ({ ...prev, channel: '' }));
                     }}
-                    className="chip-pill"
+                    className="chip-pill shrink-0 !min-h-[26px] !px-2.5 !text-[12px]"
                   >
                     {pm.name}
                   </button>
@@ -640,9 +706,9 @@ export const RecordSheet: FC = () => {
           </div>
         )}
 
-        {/* Description & Time */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
+        {/* Unified Compact Note + Time + Template Bar */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-1.5">
             <label htmlFor={descId} className="sr-only">
               用途说明
             </label>
@@ -650,94 +716,146 @@ export const RecordSheet: FC = () => {
               id={descId}
               aria-label="用途说明"
               type="text"
-              placeholder="用途说明（选填）"
+              placeholder="备注说明（选填）"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="mobile-input flex-1"
+              className="mobile-input !min-h-[36px] !py-1.5 flex-1 !rounded-[11px]"
             />
             <button
               type="button"
               onClick={() => setShowTimeInput((v) => !v)}
               aria-expanded={showTimeInput}
-              className="chip-pill shrink-0 !min-h-[42px] !rounded-[10px] !px-3"
+              aria-label="设置记账时间"
+              data-active={Boolean(transactedAt) || showTimeInput ? 'true' : 'false'}
+              className="chip-pill shrink-0 !min-h-[36px] !rounded-[11px] !px-2.5"
             >
               <Calendar size={14} strokeWidth={1.6} aria-hidden="true" />
-              <span>{transactedAt ? '已设时间' : '现在'}</span>
-              <ChevronDown size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>{transactedAt ? '已设' : '现在'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => setShowTemplatePrompt((v) => !v)}
+              aria-label="存为模板"
+              data-active={showTemplatePrompt ? 'true' : 'false'}
+              className="chip-pill shrink-0 !min-h-[36px] !rounded-[11px] !px-2.5"
+            >
+              <BookmarkPlus size={14} strokeWidth={1.6} aria-hidden="true" />
             </button>
           </div>
 
           {showTimeInput && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor={dateId} className="text-[12px] text-[var(--ui-text-muted)]">
-                交易时间
+            <input
+              id={dateId}
+              aria-label="交易时间"
+              type="datetime-local"
+              value={transactedAt}
+              onChange={(e) => setTransactedAt(e.target.value)}
+              className="mobile-input !min-h-[36px] tabular-nums"
+            />
+          )}
+
+          {showTemplatePrompt && (
+            <div className="flex items-center gap-2 rounded-[12px] bg-[var(--ui-surface-subtle)] p-2">
+              <label htmlFor={tplNameId} className="sr-only">
+                模板名称
               </label>
               <input
-                id={dateId}
-                type="datetime-local"
-                value={transactedAt}
-                onChange={(e) => setTransactedAt(e.target.value)}
-                className="mobile-input tabular-nums"
+                id={tplNameId}
+                type="text"
+                placeholder="模板名称，如「工作日午餐」"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                className="mobile-input !min-h-[34px] flex-1"
               />
+              <Button
+                type="button"
+                variant="solid"
+                size="sm"
+                loading={savingTemplate}
+                onClick={() => void handleSaveTemplate()}
+              >
+                <Check size={14} aria-hidden="true" />
+                保存模板
+              </Button>
             </div>
           )}
         </div>
 
-        {/* Optional inline save-as-template input */}
-        {showTemplatePrompt && (
-          <div className="flex items-center gap-2 rounded-[12px] bg-[var(--ui-surface-subtle)] p-2.5">
-            <label htmlFor={tplNameId} className="sr-only">
-              模板名称
-            </label>
-            <input
-              id={tplNameId}
-              type="text"
-              placeholder="输入模板名称，如「工作日午餐」"
-              value={templateName}
-              onChange={(e) => setTemplateName(e.target.value)}
-              className="mobile-input !min-h-[36px] flex-1"
-            />
-            <Button
-              type="button"
-              variant="solid"
-              size="sm"
-              loading={savingTemplate}
-              onClick={() => void handleSaveTemplate()}
-            >
-              <Check size={14} aria-hidden="true" />
-              保存
-            </Button>
-          </div>
-        )}
+        {/* Tactile Built-in Mobile Calculator Keypad (100% thumb-zone, zero scroll) */}
+        <div className="grid grid-cols-4 gap-1.5 pt-1" aria-label="快捷数字键盘">
+          {['7', '8', '9'].map((k) => (
+            <button key={k} type="button" className="keypad-btn" onClick={() => appendKey(k)}>
+              {k}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="退格"
+            className="keypad-btn keypad-btn--op"
+            onClick={() => appendKey('backspace')}
+          >
+            <Delete size={18} strokeWidth={1.7} aria-hidden="true" />
+          </button>
 
-        {/* Sticky footer actions */}
-        <div className="flex items-center justify-between gap-2 pt-2 hairline-t">
-          <div className="flex items-center gap-1.5">
-            <Button
+          {['4', '5', '6'].map((k) => (
+            <button key={k} type="button" className="keypad-btn" onClick={() => appendKey(k)}>
+              {k}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="加"
+            className="keypad-btn keypad-btn--op"
+            onClick={() => appendKey('+')}
+          >
+            +
+          </button>
+
+          {['1', '2', '3'].map((k) => (
+            <button key={k} type="button" className="keypad-btn" onClick={() => appendKey(k)}>
+              {k}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="减"
+            className="keypad-btn keypad-btn--op"
+            onClick={() => appendKey('-')}
+          >
+            −
+          </button>
+
+          <button type="button" className="keypad-btn" onClick={() => appendKey('.')}>
+            .
+          </button>
+          <button type="button" className="keypad-btn" onClick={() => appendKey('0')}>
+            0
+          </button>
+          {hasExprOp ? (
+            <button
+              key="calc-eval"
               type="button"
-              variant="ghost"
-              size="sm"
-              disabled={submitting}
-              onClick={() => setShowTemplatePrompt((v) => !v)}
+              aria-label="计算结果"
+              className="keypad-btn keypad-btn--submit col-span-2 gap-1"
+              onClick={(e) => {
+                e.preventDefault();
+                appendKey('=');
+              }}
             >
-              <BookmarkPlus size={15} strokeWidth={1.6} aria-hidden="true" />
-              存为模板
-            </Button>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="subtle"
-              size="md"
+              <Equal size={16} strokeWidth={2} aria-hidden="true" />
+              <span>等于</span>
+            </button>
+          ) : (
+            <button
+              key="calc-submit"
+              type="submit"
               disabled={submitting}
-              onClick={closeRecordSheet}
+              className="keypad-btn keypad-btn--submit col-span-2"
             >
-              取消
-            </Button>
-            <Button type="submit" variant="solid" size="md" loading={submitting}>
-              保存
-            </Button>
-          </div>
+              {submitting ? '保存中…' : '保存'}
+            </button>
+          )}
         </div>
       </form>
     </FittedSheet>
