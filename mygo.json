@@ -9,7 +9,7 @@
   "android": {
     "identifier": "com.evan1777.ledger",
     "minSdk": 26,
-    "versionCode": 10101,
+    "versionCode": 10102,
     "abis": ["arm64", "amd64"],
     "adaptiveIcon": {
       "foreground": "resources/icon-foreground.png",

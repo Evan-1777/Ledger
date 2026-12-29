@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/apptest"
 
 	"ledger/internal/mobileengine"
@@ -53,11 +54,23 @@ func TestMobileBridgeHeadless(t *testing.T) {
 		t.Fatalf("settings mismatch: %+v", settings)
 	}
 
-	// Verify haptics & system bars do not panic in headless apptest mode
+	// Verify haptics & system bars do not panic in headless apptest mode (with and without window)
 	bridge.ImpactLight()
 	bridge.ImpactSelection()
 	bridge.SetStatusBar("dark")
 	bridge.SetStatusBar("light")
+	bridge.SetStatusBar("system")
+
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:           "Ledger",
+		URL:             "/",
+		BackgroundColor: "light-dark(#ffffff, #1f1f1f)",
+	})
+	defer win.Close()
+	bridge.setWindow(win)
+	bridge.SetStatusBar("dark")
+	bridge.SetStatusBar("light")
+	bridge.SetStatusBar("system")
 
 	// Verify local HTTPHandler responds to /api/health, /api/auth/check, and /api/mobile/status
 	h := eng.HTTPHandler()

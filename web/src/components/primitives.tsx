@@ -530,6 +530,7 @@ export interface SegmentedControlProps<T extends string> {
   ariaLabel: string;
   fullWidth?: boolean;
   pageLevel?: boolean;
+  scrollable?: boolean;
   disabled?: boolean;
   className?: string;
 }
@@ -541,9 +542,11 @@ export function CapsuleTabs<T extends string>({
   ariaLabel,
   fullWidth = false,
   pageLevel = false,
+  scrollable = false,
   disabled = false,
   className = '',
 }: SegmentedControlProps<T>) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const optionsRef = useRef(options);
@@ -552,19 +555,34 @@ export function CapsuleTabs<T extends string>({
     .map((o) => `${o.value}:${o.label}:${o.count ?? ''}:${o.disabled ? '1' : '0'}`)
     .join('|');
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+  const [fade, setFade] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
+
+  const updateFades = useCallback(() => {
+    if (!scrollable) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const left = scroller.scrollLeft > 2;
+    const right = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 2;
+    setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, [scrollable]);
 
   const measure = useCallback(() => {
     const idx = optionsRef.current.findIndex((o) => o.value === value);
     const el = idx >= 0 ? itemRefs.current[idx] : null;
-    if (!el) return;
-    const nextLeft = el.offsetLeft;
-    const nextWidth = el.offsetWidth;
-    setIndicator((prev) =>
-      prev && prev.left === nextLeft && prev.width === nextWidth
-        ? prev
-        : { left: nextLeft, width: nextWidth }
-    );
-  }, [value]);
+    if (el) {
+      const nextLeft = el.offsetLeft;
+      const nextWidth = el.offsetWidth;
+      setIndicator((prev) =>
+        prev && prev.left === nextLeft && prev.width === nextWidth
+          ? prev
+          : { left: nextLeft, width: nextWidth }
+      );
+    }
+    updateFades();
+  }, [value, updateFades]);
 
   useLayoutEffect(() => {
     measure();
@@ -572,11 +590,41 @@ export function CapsuleTabs<T extends string>({
 
   useEffect(() => {
     const rail = railRef.current;
+    const scroller = scrollRef.current;
     if (!rail || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => measure());
     ro.observe(rail);
+    if (scrollable && scroller) {
+      ro.observe(scroller);
+    }
     return () => ro.disconnect();
-  }, [measure, optionsKey]);
+  }, [measure, optionsKey, scrollable]);
+
+  useEffect(() => {
+    if (!scrollable) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const onScroll = () => updateFades();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    updateFades();
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [scrollable, optionsKey, updateFades]);
+
+  useEffect(() => {
+    if (!scrollable) return;
+    const idx = optionsRef.current.findIndex((o) => o.value === value);
+    const el = idx >= 0 ? itemRefs.current[idx] : null;
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      inline: 'nearest',
+      block: 'nearest',
+    });
+  }, [value, scrollable]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;
@@ -610,16 +658,8 @@ export function CapsuleTabs<T extends string>({
     }
   };
 
-  return (
-    <div
-      ref={railRef}
-      role="tablist"
-      aria-label={ariaLabel}
-      onKeyDown={handleKeyDown}
-      className={`capsule-rail ${pageLevel ? 'capsule-rail-page' : ''} ${
-        fullWidth ? 'flex w-full' : 'inline-flex'
-      } ${className}`}
-    >
+  const trackContent = (
+    <>
       {indicator && indicator.width > 0 ? (
         <span
           aria-hidden="true"
@@ -653,8 +693,8 @@ export function CapsuleTabs<T extends string>({
               }
             }}
             className={`capsule-item touch-target ${opt.iconOnly ? 'capsule-item-icon' : ''} ${
-              fullWidth ? 'flex-1' : ''
-            }`}
+              scrollable ? 'shrink-0' : ''
+            } ${fullWidth ? 'flex-1' : ''}`}
           >
             {opt.icon}
             {!opt.iconOnly ? <span>{opt.label}</span> : null}
@@ -664,6 +704,45 @@ export function CapsuleTabs<T extends string>({
           </button>
         );
       })}
+    </>
+  );
+
+  if (scrollable) {
+    return (
+      <div
+        className={`capsule-rail capsule-rail-scroll ${pageLevel ? 'capsule-rail-page' : ''} w-full ${className}`}
+      >
+        <div
+          ref={scrollRef}
+          data-fade-left={fade.left ? 'true' : 'false'}
+          data-fade-right={fade.right ? 'true' : 'false'}
+          className="capsule-scroll no-scrollbar"
+        >
+          <div
+            ref={railRef}
+            role="tablist"
+            aria-label={ariaLabel}
+            onKeyDown={handleKeyDown}
+            className="capsule-track"
+          >
+            {trackContent}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={railRef}
+      role="tablist"
+      aria-label={ariaLabel}
+      onKeyDown={handleKeyDown}
+      className={`capsule-rail ${pageLevel ? 'capsule-rail-page' : ''} ${
+        fullWidth ? 'flex w-full' : 'inline-flex'
+      } ${className}`}
+    >
+      {trackContent}
     </div>
   );
 }

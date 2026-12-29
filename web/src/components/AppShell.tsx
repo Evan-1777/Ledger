@@ -175,6 +175,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   const [mobilePrimaryAction, setMobilePrimaryAction] = useState<MobilePrimaryAction | null>(null);
   const [mobileDockHidden, setMobileDockHidden] = useState(false);
   const mobileBarRef = useRef<HTMLDivElement | null>(null);
+  const mobileScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileDockRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -190,10 +191,15 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
 
   useEffect(() => {
     setMobileDockHidden(false);
-    try {
-      window.scrollTo(0, 0);
-    } catch {
-      // Ignore environments without scroll support
+    const scroller = mobileScrollRef.current;
+    if (scroller) {
+      scroller.scrollTop = 0;
+    } else {
+      try {
+        window.scrollTo(0, 0);
+      } catch {
+        // Ignore environments without scroll support
+      }
     }
     const bar = mobileBarRef.current;
     if (bar) {
@@ -205,12 +211,14 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
   // Direct scroll-driven collapsing mobile top bar
   useEffect(() => {
     if (!isMobile || typeof window === 'undefined') return;
+    const scroller = mobileScrollRef.current;
+    if (!scroller) return;
     let rafId: number | null = null;
     const apply = () => {
       rafId = null;
       const bar = mobileBarRef.current;
       if (!bar) return;
-      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      const y = scroller.scrollTop || 0;
       const p = Math.max(0, Math.min(1, y / 36));
       bar.style.setProperty('--collapse-p', p.toFixed(3));
       if (y > 4) {
@@ -223,9 +231,9 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
       if (rafId === null) rafId = window.requestAnimationFrame(apply);
     };
     apply();
-    window.addEventListener('scroll', onScroll, { passive: true });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => {
-      window.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener('scroll', onScroll);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
   }, [isMobile, activeTab]);
@@ -461,7 +469,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
       <MobileHeaderSlotContext.Provider value={mobileHeaderSlot}>
         <div
           ref={rootRef}
-          className="flex min-h-[100dvh] w-full bg-[var(--ui-surface-canvas)] text-[var(--ui-text-primary)] min-[840px]:bg-[var(--ui-surface-shell)] min-[840px]:p-2 min-[840px]:gap-2"
+          className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--ui-surface-canvas)] text-[var(--ui-text-primary)] min-[840px]:h-auto min-[840px]:min-h-[100dvh] min-[840px]:flex-row min-[840px]:overflow-visible min-[840px]:bg-[var(--ui-surface-shell)] min-[840px]:p-2 min-[840px]:gap-2"
         >
           {/* Quiet Linear-grade Desktop Sidebar (216px / 56px, 44px co-linear top bar) */}
           <aside
@@ -716,13 +724,13 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
           </aside>
 
           {/* Framed Desktop Inner Canvas (12px radius, 0.5px ring) / Full Mobile Canvas */}
-          <div className="desktop-workspace flex min-w-0 flex-1 flex-col">
+          <div className="desktop-workspace flex min-h-0 min-w-0 flex-1 flex-col max-[839px]:overflow-hidden">
             {/* Mobile Clean 52px Single-Title Bar (< 840px, <= 1 contextual trailing ghost icon) */}
             {isMobile ? (
               <div
                 ref={mobileBarRef}
                 style={{ paddingTop: 'var(--safe-top)' }}
-                className="mobile-collapse-bar sticky top-0 z-[100] min-[840px]:hidden"
+                className="mobile-collapse-bar relative z-[100] shrink-0 min-[840px]:hidden"
               >
                 <div className="mobile-collapse-inner flex items-center justify-between gap-2 px-4 min-[600px]:px-6">
                   <div className="flex min-w-0 items-center gap-2">
@@ -768,28 +776,48 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
             ) : null}
 
             {/* Workspace Content Container */}
-            <main
-              className={
-                isSplitStreamDesktop
-                  ? 'flex min-h-0 flex-1 flex-col'
-                  : `mx-auto w-full max-w-[1040px] flex-1 px-4 pt-1 min-[600px]:px-6 min-[840px]:px-6 min-[1024px]:px-7 min-[840px]:pt-2 min-[840px]:pb-10 ${
-                      isMobile ? 'ui-mobile-scroll-clearance' : ''
-                    }`
-              }
-            >
-              {returnToRecord && activeTab === 'settings' ? (
-                <div className="mb-3 flex items-center justify-between gap-3 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-accent-soft)] px-3.5 py-2">
-                  <span className="text-[12.5px] font-medium text-[var(--ui-accent-text)]">
-                    返回继续填写草稿
-                  </span>
-                  <Button size="xs" variant="primary" onClick={resumeRecordFromSettings}>
-                    返回记账
-                  </Button>
-                </div>
-              ) : null}
+            {isMobile ? (
+              <div
+                ref={mobileScrollRef}
+                className="mobile-scroll-viewport no-scrollbar flex-1 min-h-0 overflow-y-auto overflow-x-clip"
+              >
+                <main className="mx-auto w-full max-w-[1040px] px-4 pt-1 min-[600px]:px-6 ui-mobile-scroll-clearance">
+                  {returnToRecord && activeTab === 'settings' ? (
+                    <div className="mb-3 flex items-center justify-between gap-3 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-accent-soft)] px-3.5 py-2">
+                      <span className="text-[12.5px] font-medium text-[var(--ui-accent-text)]">
+                        返回继续填写草稿
+                      </span>
+                      <Button size="xs" variant="primary" onClick={resumeRecordFromSettings}>
+                        返回记账
+                      </Button>
+                    </div>
+                  ) : null}
 
-              {renderPage(activeTab)}
-            </main>
+                  {renderPage(activeTab)}
+                </main>
+              </div>
+            ) : (
+              <main
+                className={
+                  isSplitStreamDesktop
+                    ? 'flex min-h-0 flex-1 flex-col'
+                    : 'mx-auto w-full max-w-[1040px] flex-1 px-4 pt-1 min-[600px]:px-6 min-[840px]:px-6 min-[1024px]:px-7 min-[840px]:pt-2 min-[840px]:pb-10'
+                }
+              >
+                {returnToRecord && activeTab === 'settings' ? (
+                  <div className="mb-3 flex items-center justify-between gap-3 rounded-[var(--ui-radius-ctrl)] bg-[var(--ui-accent-soft)] px-3.5 py-2">
+                    <span className="text-[12.5px] font-medium text-[var(--ui-accent-text)]">
+                      返回继续填写草稿
+                    </span>
+                    <Button size="xs" variant="primary" onClick={resumeRecordFromSettings}>
+                      返回记账
+                    </Button>
+                  </div>
+                ) : null}
+
+                {renderPage(activeTab)}
+              </main>
+            )}
           </div>
 
           {/* Mobile bottom fade mask + Floating Glass Dock + Detached Primary Action (< 840px) */}
@@ -799,7 +827,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
               <div
                 ref={mobileDockRef}
                 style={{ bottom: 'calc(var(--safe-bottom) + 12px)' }}
-                className="mobile-dock fixed left-3 right-3 z-[120] flex items-center gap-2 transition-all duration-150 min-[360px]:left-4 min-[360px]:right-4 min-[840px]:hidden"
+                className="mobile-dock absolute left-3 right-3 z-[120] flex items-center gap-2 transition-[opacity,transform] duration-150 ease-out min-[360px]:left-4 min-[360px]:right-4 min-[840px]:hidden"
               >
                 <nav
                   aria-label="底部导航"
@@ -815,7 +843,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                           aria-current={active ? 'page' : undefined}
                           aria-label={item.label}
                           onClick={() => setActiveTab(item.key)}
-                          className={`relative flex h-[48px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--ui-radius-pill)] px-0.5 transition-colors duration-150 active:scale-[0.97] cursor-pointer ${
+                          className={`relative flex h-[48px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--ui-radius-pill)] px-0.5 transition-[color,background-color,transform] duration-100 active:scale-[0.95] cursor-pointer ${
                             active
                               ? 'mobile-nav-pill-active font-medium'
                               : 'text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)]'
@@ -835,7 +863,7 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                     data-testid="mobile-primary-action"
                     aria-label={effectiveMobileAction.label}
                     onClick={effectiveMobileAction.onPress}
-                    className="mobile-fab flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] text-[var(--ui-accent-contrast)] shadow-[var(--ui-shadow-popover)] transition-transform duration-150 active:scale-[0.96] cursor-pointer"
+                    className="mobile-fab flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-full bg-[var(--ui-accent-solid)] text-[var(--ui-accent-contrast)] shadow-[var(--ui-shadow-popover)] transition-transform duration-100 active:scale-[0.95] cursor-pointer"
                   >
                     <PlusIcon size={21} />
                   </button>

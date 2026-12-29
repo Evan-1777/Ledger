@@ -48,12 +48,26 @@ func (mygoSecretStore) Delete(key string) error {
 type MobileBridge struct {
 	mu  sync.RWMutex
 	eng *mobileengine.Engine
+	win *mygo.Window
 }
 
 func (b *MobileBridge) setEngine(eng *mobileengine.Engine) {
 	b.mu.Lock()
 	b.eng = eng
 	b.mu.Unlock()
+}
+
+func (b *MobileBridge) setWindow(win *mygo.Window) {
+	b.mu.Lock()
+	b.win = win
+	b.mu.Unlock()
+}
+
+func (b *MobileBridge) window() *mygo.Window {
+	b.mu.RLock()
+	win := b.win
+	b.mu.RUnlock()
+	return win
 }
 
 func (b *MobileBridge) engine() (*mobileengine.Engine, error) {
@@ -214,15 +228,25 @@ func (b *MobileBridge) ImpactSelection() {
 	mygo.Haptics.Selection()
 }
 
-// SetStatusBar updates Android system bar icon appearance to match light or dark theme.
+// SetStatusBar updates Android system bar icon appearance and window canvas color.
 func (b *MobileBridge) SetStatusBar(theme string) {
+	win := b.window()
 	switch theme {
 	case "dark":
 		mygo.SystemBars.SetStyle(mygo.BarStyleLight)
+		if win != nil {
+			_ = win.SetBackgroundColor("#1f1f1f")
+		}
 	case "light":
 		mygo.SystemBars.SetStyle(mygo.BarStyleDark)
+		if win != nil {
+			_ = win.SetBackgroundColor("#ffffff")
+		}
 	default:
 		mygo.SystemBars.SetStyle(mygo.BarStyleAuto)
+		if win != nil {
+			_ = win.SetBackgroundColor("light-dark(#ffffff, #1f1f1f)")
+		}
 	}
 }
 
@@ -313,9 +337,11 @@ func main() {
 		}
 
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Ledger",
-			URL:   "/",
+			Title:           "Ledger",
+			URL:             "/",
+			BackgroundColor: "light-dark(#ffffff, #1f1f1f)",
 		})
+		bridge.setWindow(win)
 		win.Show()
 	})
 

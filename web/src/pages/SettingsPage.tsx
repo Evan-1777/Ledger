@@ -607,6 +607,7 @@ export const SettingsPage: FC = () => {
       ariaLabel="设置分区"
       fullWidth={!isExpanded}
       pageLevel={!isExpanded}
+      scrollable={!isExpanded}
     />
   );
 
@@ -614,9 +615,7 @@ export const SettingsPage: FC = () => {
     <div className="flex flex-col gap-4">
       <PageHeader title="设置" actions={isExpanded ? sectionTabs : undefined} />
 
-      {!isExpanded ? (
-        <div className="no-scrollbar overflow-x-auto pb-0.5">{sectionTabs}</div>
-      ) : null}
+      {!isExpanded ? sectionTabs : null}
 
       {configError && !configLoaded ? (
         <ErrorState message={configError} onRetry={() => void refreshConfig()} />

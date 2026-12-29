@@ -160,6 +160,65 @@ describe('CapsuleTabs, Button, Badge, OverflowMenu & Toast', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
+  test('CapsuleTabs scrollable mode preserves tablist semantics, arrow navigation, and edge fade flags', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <CapsuleTabs
+        value="client"
+        onChange={onChange}
+        ariaLabel="设置分区"
+        scrollable
+        fullWidth
+        pageLevel
+        options={[
+          { value: 'client', label: '客户端' },
+          { value: 'categories', label: '分类与标签' },
+          { value: 'channels', label: '资产与负债' },
+          { value: 'templates', label: '常用模板' },
+          { value: 'connection', label: '汇率与偏好' },
+        ]}
+      />
+    );
+
+    const rail = container.querySelector('.capsule-rail-scroll');
+    const scroller = container.querySelector('.capsule-scroll') as HTMLDivElement | null;
+    const track = screen.getByRole('tablist', { name: '设置分区' });
+    expect(rail).toBeInTheDocument();
+    expect(scroller).toBeInTheDocument();
+    expect(track).toHaveClass('capsule-track');
+
+    if (scroller) {
+      let currentScrollLeft = 0;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 300 });
+      Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 420 });
+      Object.defineProperty(scroller, 'scrollLeft', {
+        configurable: true,
+        get: () => currentScrollLeft,
+        set: (v: number) => {
+          currentScrollLeft = v;
+        },
+      });
+
+      fireEvent.scroll(scroller);
+      expect(scroller).toHaveAttribute('data-fade-left', 'false');
+      expect(scroller).toHaveAttribute('data-fade-right', 'true');
+
+      currentScrollLeft = 60;
+      fireEvent.scroll(scroller);
+      expect(scroller).toHaveAttribute('data-fade-left', 'true');
+      expect(scroller).toHaveAttribute('data-fade-right', 'true');
+
+      currentScrollLeft = 120;
+      fireEvent.scroll(scroller);
+      expect(scroller).toHaveAttribute('data-fade-left', 'true');
+      expect(scroller).toHaveAttribute('data-fade-right', 'false');
+    }
+
+    const clientTab = screen.getByRole('tab', { name: '客户端' });
+    fireEvent.keyDown(clientTab, { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenCalledWith('categories');
+  });
+
   test('Button renders distinct v2.0.0 solid/danger variants and 28px toolbar size', () => {
     render(
       <div>

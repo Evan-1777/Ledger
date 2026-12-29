@@ -808,7 +808,7 @@ export const StreamPage: FC = () => {
             isMobile ? (
               <div
                 style={{ bottom: 'calc(var(--safe-bottom) + 12px)' }}
-                className="mobile-batch-dock mono-glass fixed left-3 right-3 z-[130] flex h-[54px] items-center justify-between gap-2 rounded-[var(--ui-radius-pill)] px-3 transition-all duration-150 min-[360px]:left-4 min-[360px]:right-4"
+                className="mobile-batch-dock mono-glass fixed left-3 right-3 z-[130] flex h-[54px] items-center justify-between gap-2 rounded-[var(--ui-radius-pill)] px-3 transition-[opacity,transform] duration-150 ease-out min-[360px]:left-4 min-[360px]:right-4"
               >
                 <div className="flex min-w-0 items-center gap-2 pl-1 text-[13px] font-medium text-[var(--ui-text-primary)]">
                   <span className="num whitespace-nowrap">已选 {selectedIds.size}</span>
