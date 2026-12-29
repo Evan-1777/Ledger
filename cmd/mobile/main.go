@@ -165,6 +165,28 @@ func (b *MobileBridge) GetSyncLogs() ([]mobileengine.SyncLogEntry, error) {
 	return eng.GetSyncLogs(25)
 }
 
+// TestConnection checks VPS health endpoint reachability and latency.
+func (b *MobileBridge) TestConnection(ctx context.Context, serverURL string) (mobileengine.ConnectionTestResult, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return mobileengine.ConnectionTestResult{}, err
+	}
+	return eng.TestServerConnection(ctx, serverURL)
+}
+
+// ExportLocalBackup returns a formatted JSON snapshot of local SQLite data.
+func (b *MobileBridge) ExportLocalBackup() (string, error) {
+	eng, err := b.engine()
+	if err != nil {
+		return "", err
+	}
+	data, err := eng.ExportLocalBackupJSON()
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
 // ClearSyncLogs clears local sync diagnostic logs.
 func (b *MobileBridge) ClearSyncLogs() error {
 	eng, err := b.engine()
@@ -281,6 +303,14 @@ func main() {
 		})
 
 		eng.StartBackgroundSync(bgCtx)
+
+		if eng.GetSettings().SyncOnLaunch {
+			go func() {
+				ctx, cancel := context.WithTimeout(bgCtx, 15*time.Second)
+				defer cancel()
+				_, _ = eng.SyncNow(ctx, false, false, "launch")
+			}()
+		}
 
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "Ledger",

@@ -73,27 +73,40 @@ type NetworkState struct {
 
 // MobileSettings holds Android-specific client preferences persisted in local SQLite.
 type MobileSettings struct {
-	AutoSync            bool   `json:"auto_sync"`
-	SyncIntervalMinutes int    `json:"sync_interval_minutes"` // 0 (manual), 5, 15, 30, 60
-	WifiOnlySync        bool   `json:"wifi_only_sync"`
-	SyncOnResume        bool   `json:"sync_on_resume"`
-	HapticsEnabled      bool   `json:"haptics_enabled"`
-	DefaultEntryType    string `json:"default_entry_type"` // expense, income, transfer, repayment
-	CompactDensity      bool   `json:"compact_density"`
-	ShowSyncBadge       bool   `json:"show_sync_badge"`
+	AutoSync               bool   `json:"auto_sync"`
+	SyncIntervalMinutes    int    `json:"sync_interval_minutes"` // 0 (manual), 5, 15, 30, 60
+	WifiOnlySync           bool   `json:"wifi_only_sync"`
+	SyncOnLaunch           bool   `json:"sync_on_launch"`
+	SyncOnResume           bool   `json:"sync_on_resume"`
+	HapticsEnabled         bool   `json:"haptics_enabled"`
+	DefaultEntryType       string `json:"default_entry_type"`        // expense, income, transfer, repayment
+	DefaultPaymentMethodID int64  `json:"default_payment_method_id"` // 0 = auto first matching channel
+	CompactDensity         bool   `json:"compact_density"`
+	ShowSyncBadge          bool   `json:"show_sync_badge"`
 }
 
 func DefaultMobileSettings() MobileSettings {
 	return MobileSettings{
-		AutoSync:            true,
-		SyncIntervalMinutes: 15,
-		WifiOnlySync:        false,
-		SyncOnResume:        true,
-		HapticsEnabled:      true,
-		DefaultEntryType:    "expense",
-		CompactDensity:      false,
-		ShowSyncBadge:       true,
+		AutoSync:               true,
+		SyncIntervalMinutes:    15,
+		WifiOnlySync:           false,
+		SyncOnLaunch:           true,
+		SyncOnResume:           true,
+		HapticsEnabled:         true,
+		DefaultEntryType:       "expense",
+		DefaultPaymentMethodID: 0,
+		CompactDensity:         false,
+		ShowSyncBadge:          true,
 	}
+}
+
+// ConnectionTestResult reports reachability and latency of a Ledger VPS endpoint.
+type ConnectionTestResult struct {
+	OK            bool   `json:"ok"`
+	URL           string `json:"url"`
+	InsecureLocal bool   `json:"insecure_local"`
+	LatencyMs     int64  `json:"latency_ms"`
+	DBStatus      string `json:"db_status"`
 }
 
 // OutboxItem represents one queued offline mutation in local SQLite.
@@ -328,6 +341,9 @@ func sanitizeSettings(s MobileSettings) MobileSettings {
 	default:
 		s.DefaultEntryType = "expense"
 	}
+	if s.DefaultPaymentMethodID < 0 {
+		s.DefaultPaymentMethodID = 0
+	}
 	return s
 }
 
@@ -555,6 +571,26 @@ func (e *Engine) handleMobileAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeOK(updated)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/mobile/ping":
+		var req struct {
+			ServerURL string `json:"server_url"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		res, err := e.TestServerConnection(r.Context(), req.ServerURL)
+		if err != nil {
+			writeErr(http.StatusBadGateway, err.Error())
+			return
+		}
+		writeOK(res)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/mobile/backup.json":
+		data, err := e.ExportLocalBackupJSON()
+		if err != nil {
+			writeErr(http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="ledger-mobile-backup.json"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/mobile/connect":
 		var req struct {
 			ServerURL string `json:"server_url"`

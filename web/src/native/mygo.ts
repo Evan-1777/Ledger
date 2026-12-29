@@ -26,9 +26,11 @@ export interface MobileClientSettings {
   auto_sync: boolean;
   sync_interval_minutes: number;
   wifi_only_sync: boolean;
+  sync_on_launch: boolean;
   sync_on_resume: boolean;
   haptics_enabled: boolean;
   default_entry_type: DefaultEntryType;
+  default_payment_method_id: number;
   compact_density: boolean;
   show_sync_badge: boolean;
 }
@@ -37,12 +39,22 @@ export const DEFAULT_MOBILE_SETTINGS: MobileClientSettings = {
   auto_sync: true,
   sync_interval_minutes: 15,
   wifi_only_sync: false,
+  sync_on_launch: true,
   sync_on_resume: true,
   haptics_enabled: true,
   default_entry_type: 'expense',
+  default_payment_method_id: 0,
   compact_density: false,
   show_sync_badge: true,
 };
+
+export interface MobileConnectionTestResult {
+  ok: boolean;
+  url: string;
+  insecure_local: boolean;
+  latency_ms: number;
+  db_status: string;
+}
 
 export interface MobileSyncStatus {
   platform: string;
@@ -213,6 +225,31 @@ export const mygoBridge = {
       return;
     }
     await fetchMobileAPI('/api/mobile/logs', { method: 'DELETE' });
+  },
+
+  async testConnection(serverUrl = ''): Promise<MobileConnectionTestResult> {
+    const rt = getMyGoRuntime();
+    if (rt) {
+      return (await rt.call('MobileBridge.TestConnection', serverUrl)) as MobileConnectionTestResult;
+    }
+    return fetchMobileAPI<MobileConnectionTestResult>('/api/mobile/ping', {
+      method: 'POST',
+      body: JSON.stringify({ server_url: serverUrl }),
+    });
+  },
+
+  async exportLocalBackup(): Promise<string> {
+    const rt = getMyGoRuntime();
+    if (rt) {
+      return (await rt.call('MobileBridge.ExportLocalBackup')) as string;
+    }
+    const res = await fetch('/api/mobile/backup.json', {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      throw new Error(`导出本地备份失败 (${res.status})`);
+    }
+    return res.text();
   },
 
   impactLight(): void {

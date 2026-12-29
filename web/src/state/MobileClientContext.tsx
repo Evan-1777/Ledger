@@ -15,6 +15,7 @@ import {
 } from '../native/mygo';
 import type {
   MobileClientSettings,
+  MobileConnectionTestResult,
   MobileOutboxItem,
   MobileSyncLogEntry,
   MobileSyncStatus,
@@ -36,6 +37,8 @@ export interface MobileClientContextValue {
   retryFailedOps: () => Promise<MobileSyncStatus>;
   discardOp: (opId: string) => Promise<void>;
   clearLogs: () => Promise<void>;
+  testConnection: (serverUrl?: string) => Promise<MobileConnectionTestResult>;
+  exportLocalBackup: () => Promise<string>;
 }
 
 const MobileClientContext = createContext<MobileClientContextValue | null>(null);
@@ -62,6 +65,12 @@ const NOOP_VALUE: MobileClientContextValue = {
   },
   discardOp: async () => {},
   clearLogs: async () => {},
+  testConnection: async () => {
+    throw new Error('仅在 MyGo 客户端可用');
+  },
+  exportLocalBackup: async () => {
+    throw new Error('仅在 MyGo 客户端可用');
+  },
 };
 
 export const MobileClientProvider: FC<{
@@ -130,9 +139,24 @@ export const MobileClientProvider: FC<{
     const offResume = mygoBridge.onEvent('mobile:app-resume', () => {
       void refreshAll();
     });
+    const onLocalMutation = () => {
+      void Promise.all([mygoBridge.getStatus(), mygoBridge.getOutbox()])
+        .then(([st, box]) => {
+          setStatus(st);
+          setOutbox(box);
+          lastLocalRevRef.current = st.local_revision;
+        })
+        .catch(() => {});
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('ledger:mobile-mutation', onLocalMutation);
+    }
     return () => {
       offSync();
       offResume();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('ledger:mobile-mutation', onLocalMutation);
+      }
     };
   }, [enabled, refreshAll, handleStatusUpdate]);
 
@@ -233,6 +257,14 @@ export const MobileClientProvider: FC<{
     setLogs([]);
   }, []);
 
+  const testConnection = useCallback(async (serverUrl = '') => {
+    return mygoBridge.testConnection(serverUrl);
+  }, []);
+
+  const exportLocalBackup = useCallback(async () => {
+    return mygoBridge.exportLocalBackup();
+  }, []);
+
   const value = useMemo<MobileClientContextValue>(() => {
     if (!enabled) return NOOP_VALUE;
     return {
@@ -251,6 +283,8 @@ export const MobileClientProvider: FC<{
       retryFailedOps,
       discardOp,
       clearLogs,
+      testConnection,
+      exportLocalBackup,
     };
   }, [
     enabled,
@@ -268,6 +302,8 @@ export const MobileClientProvider: FC<{
     retryFailedOps,
     discardOp,
     clearLogs,
+    testConnection,
+    exportLocalBackup,
   ]);
 
   return (

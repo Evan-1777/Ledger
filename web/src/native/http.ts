@@ -235,5 +235,14 @@ export async function httpRequest<T>(path: string, opts: HttpRequestOptions = {}
     });
   }
 
+  if (
+    isMyGoPlatform() &&
+    method !== 'GET' &&
+    !path.startsWith('/api/mobile/') &&
+    typeof window !== 'undefined'
+  ) {
+    window.dispatchEvent(new CustomEvent('ledger:mobile-mutation'));
+  }
+
   return parsed as T;
 }

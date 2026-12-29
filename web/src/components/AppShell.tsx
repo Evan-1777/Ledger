@@ -688,28 +688,30 @@ export const AppShell: FC<AppShellProps> = ({ renderPage, renderRecordHost }) =>
                 </button>
               ) : null}
 
-              {sidebarCollapsed ? (
-                <div className="flex justify-center">
-                  <IconButton
-                    label="退出登录"
-                    size={28}
-                    showTooltip
+              {!mobileClient.enabled ? (
+                sidebarCollapsed ? (
+                  <div className="flex justify-center">
+                    <IconButton
+                      label="退出登录"
+                      size={28}
+                      showTooltip
+                      onClick={() => setLogoutConfirmOpen(true)}
+                    >
+                      <LogoutIcon size={14} />
+                    </IconButton>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="退出登录"
                     onClick={() => setLogoutConfirmOpen(true)}
+                    className="flex h-[30px] w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2 text-[12.5px] text-[var(--ui-text-secondary)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] cursor-pointer"
                   >
-                    <LogoutIcon size={14} />
-                  </IconButton>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  aria-label="退出登录"
-                  onClick={() => setLogoutConfirmOpen(true)}
-                  className="flex h-[30px] w-full items-center gap-2 rounded-[var(--ui-radius-ctrl)] px-2 text-[12.5px] text-[var(--ui-text-secondary)] transition-colors hover:bg-[var(--ui-surface-interactive-hover)] hover:text-[var(--ui-text-primary)] cursor-pointer"
-                >
-                  <LogoutIcon size={14} className="text-[var(--ui-text-muted)]" />
-                  <span>锁定账本</span>
-                </button>
-              )}
+                    <LogoutIcon size={14} className="text-[var(--ui-text-muted)]" />
+                    <span>锁定账本</span>
+                  </button>
+                )
+              ) : null}
             </div>
           </aside>
 

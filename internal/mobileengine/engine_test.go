@@ -84,8 +84,8 @@ func TestOfflineWritePushAndBidirectionalSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConnectServer: %v", err)
 	}
-	if !st.Connected || st.PendingOps != 0 || st.FailedOps != 0 {
-		t.Fatalf("expected connected with 0 pending ops, got %+v", st)
+	if !st.Connected || st.Syncing || st.PendingOps != 0 || st.FailedOps != 0 {
+		t.Fatalf("expected connected, syncing=false, 0 pending ops, got %+v", st)
 	}
 	if st.TransactionRows != 2 {
 		t.Fatalf("expected 2 merged transactions after sync, got %d", st.TransactionRows)
@@ -106,18 +106,29 @@ func TestOfflineWritePushAndBidirectionalSync(t *testing.T) {
 		t.Fatalf("expected 2 transactions locally, got %+v", items)
 	}
 
-	// 6. Test Wi-Fi only guard on auto sync when network is metered
+	// 6. Test Wi-Fi only guard on auto sync when network is metered + connection ping + local backup export
+	pingRes, err := eng.TestServerConnection(context.Background(), vpsHTTP.URL)
+	if err != nil || !pingRes.OK || pingRes.DBStatus != "connected" {
+		t.Fatalf("TestServerConnection failed: %+v, err=%v", pingRes, err)
+	}
+	backupBytes, err := eng.ExportLocalBackupJSON()
+	if err != nil || len(backupBytes) < 100 {
+		t.Fatalf("ExportLocalBackupJSON failed: len=%d err=%v", len(backupBytes), err)
+	}
+
 	updated, err := eng.UpdateSettings(MobileSettings{
-		AutoSync:            true,
-		SyncIntervalMinutes: 30,
-		WifiOnlySync:        true,
-		SyncOnResume:        true,
-		HapticsEnabled:      false,
-		DefaultEntryType:    "income",
-		CompactDensity:      true,
-		ShowSyncBadge:       true,
+		AutoSync:               true,
+		SyncIntervalMinutes:    30,
+		WifiOnlySync:           true,
+		SyncOnLaunch:           true,
+		SyncOnResume:           true,
+		HapticsEnabled:         false,
+		DefaultEntryType:       "income",
+		DefaultPaymentMethodID: 2,
+		CompactDensity:         true,
+		ShowSyncBadge:          true,
 	})
-	if err != nil || updated.DefaultEntryType != "income" || !updated.WifiOnlySync || !updated.CompactDensity {
+	if err != nil || updated.DefaultEntryType != "income" || updated.DefaultPaymentMethodID != 2 || !updated.WifiOnlySync || !updated.CompactDensity {
 		t.Fatalf("UpdateSettings mismatch: %+v, err=%v", updated, err)
 	}
 

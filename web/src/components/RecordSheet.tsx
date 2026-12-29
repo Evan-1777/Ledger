@@ -173,7 +173,14 @@ export const RecordSheet: FC = () => {
     const defaultCats = categories.filter((c) => c.type === defaultType);
     const firstCat = defaultCats.find((c) => c.tags.length > 0) ?? defaultCats[0] ?? null;
     const defaultTargets = targetChannels(defaultType, paymentMethods);
-    const defaultSources = sourceChannels(defaultType, paymentMethods, defaultTargets[0]?.id ?? null);
+    const preferredPmId = mobileClient.enabled
+      ? mobileClient.settings.default_payment_method_id
+      : 0;
+    const chosenTarget =
+      (preferredPmId > 0 ? defaultTargets.find((p) => p.id === preferredPmId) : undefined) ??
+      defaultTargets[0] ??
+      null;
+    const defaultSources = sourceChannels(defaultType, paymentMethods, chosenTarget?.id ?? null);
 
     setType(defaultType);
     setAmount('');
@@ -182,7 +189,7 @@ export const RecordSheet: FC = () => {
     setDescription('');
     setCategoryId(firstCat?.id ?? null);
     setTagId(firstCat?.tags[0]?.id ?? null);
-    setPaymentMethodId(defaultTargets[0]?.id ?? null);
+    setPaymentMethodId(chosenTarget?.id ?? null);
     setSourcePaymentMethodId(defaultType === 'transfer' ? (defaultSources[0]?.id ?? null) : null);
     setTransactedAt(nowLocalInput());
 
@@ -209,6 +216,7 @@ export const RecordSheet: FC = () => {
     paymentMethods,
     mobileClient.enabled,
     mobileClient.settings.default_entry_type,
+    mobileClient.settings.default_payment_method_id,
   ]);
 
   // Incremental fallback if config arrives after sheet opens

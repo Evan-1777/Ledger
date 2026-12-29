@@ -166,7 +166,7 @@ func (e *Engine) DisconnectServer() error {
 }
 
 // SyncNow pushes pending local outbox operations to VPS and pulls the latest snapshot when remote revision advanced.
-func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger string) (SyncStatus, error) {
+func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger string) (status SyncStatus, retErr error) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 
@@ -207,6 +207,7 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 		e.mu.Lock()
 		e.syncing = false
 		e.mu.Unlock()
+		status = e.GetSyncStatus()
 		e.notifySyncChanged()
 	}()
 
@@ -598,4 +599,52 @@ func (e *Engine) GetSyncLogs(limit int) ([]SyncLogEntry, error) {
 func (e *Engine) ClearSyncLogs() error {
 	_, err := e.db.Exec("DELETE FROM mobile_sync_logs")
 	return err
+}
+
+// TestServerConnection checks /api/health on the given or currently saved VPS URL and measures RTT.
+func (e *Engine) TestServerConnection(ctx context.Context, rawURL string) (ConnectionTestResult, error) {
+	target := strings.TrimSpace(rawURL)
+	if target == "" {
+		saved, _ := e.getSecret("server_url")
+		target = saved
+	}
+	normalized, lan, err := ValidateServerURL(target)
+	if err != nil {
+		return ConnectionTestResult{}, err
+	}
+
+	start := time.Now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalized+"/api/health", nil)
+	if err != nil {
+		return ConnectionTestResult{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := e.httpClient.Do(req)
+	if err != nil {
+		return ConnectionTestResult{}, fmt.Errorf("服务器不可达：%w", err)
+	}
+	defer resp.Body.Close()
+	latency := time.Since(start).Milliseconds()
+
+	if resp.StatusCode != http.StatusOK {
+		return ConnectionTestResult{}, fmt.Errorf("健康检查失败 (HTTP %d)", resp.StatusCode)
+	}
+	var health server.HealthResponse
+	_ = json.NewDecoder(resp.Body).Decode(&health)
+	return ConnectionTestResult{
+		OK:            health.Status == "ok",
+		URL:           normalized,
+		InsecureLocal: lan,
+		LatencyMs:     latency,
+		DBStatus:      health.DB,
+	}, nil
+}
+
+// ExportLocalBackupJSON exports a full JSON snapshot directly from the local mobile SQLite database.
+func (e *Engine) ExportLocalBackupJSON() ([]byte, error) {
+	snap, err := e.localServer.BuildSyncSnapshot()
+	if err != nil {
+		return nil, fmt.Errorf("导出本地备份失败：%w", err)
+	}
+	return json.MarshalIndent(snap, "", "  ")
 }

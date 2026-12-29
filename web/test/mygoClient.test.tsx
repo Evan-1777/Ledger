@@ -11,6 +11,10 @@ const mockRefresh = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('../src/state/LedgerContext', () => ({
   useLedger: () => ({
+    paymentMethods: [
+      { id: 1, name: '微信支付', type: 'asset', sort_order: 1, initial_balance: 0, credit_limit: 0 },
+      { id: 2, name: '支付宝', type: 'asset', sort_order: 2, initial_balance: 0, credit_limit: 0 },
+    ],
     showToast: mockShowToast,
     refreshConfig: mockRefresh,
     refreshTransactions: mockRefresh,
@@ -95,6 +99,16 @@ describe('MyGo Android native bridge and client settings', () => {
           return { ...sampleStatus, pending_ops: 0 };
         case 'MobileBridge.DiscardOp':
           return { ...sampleStatus, pending_ops: 0 };
+        case 'MobileBridge.TestConnection':
+          return {
+            ok: true,
+            url: sampleStatus.server_url,
+            insecure_local: true,
+            latency_ms: 14,
+            db_status: 'connected',
+          };
+        case 'MobileBridge.ExportLocalBackup':
+          return '{"revision":4,"transactions":[]}';
         default:
           return null;
       }
@@ -152,6 +166,12 @@ describe('MyGo Android native bridge and client settings', () => {
     fireEvent.click(screen.getByRole('button', { name: '立即同步' }));
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith('MobileBridge.SyncNow', false);
+    });
+
+    // Trigger connection ping
+    fireEvent.click(screen.getByRole('button', { name: '测速' }));
+    await waitFor(() => {
+      expect(screen.getByText('最近检测：连通 · 14 ms')).toBeInTheDocument();
     });
   });
 });

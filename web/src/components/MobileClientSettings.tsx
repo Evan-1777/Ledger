@@ -7,11 +7,12 @@ import { useMobileClient } from '../state/MobileClientContext';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  DownloadIcon,
   RefreshIcon,
   ServerIcon,
   TrashIcon,
 } from './Icons';
-import { Badge, Button, CapsuleTabs, ConfirmDialog, GroupedCard } from './primitives';
+import { Badge, Button, CapsuleTabs, ConfirmDialog, GroupedCard, SelectField } from './primitives';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
@@ -58,13 +59,15 @@ const ToggleRow: FC<{
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
         checked
-          ? 'border-transparent bg-[var(--ui-accent)]'
-          : 'border-[var(--ui-border-default)] bg-[var(--ui-surface-subtle)]'
+          ? 'border-transparent bg-[var(--ui-accent-solid)]'
+          : 'border-[var(--ui-border-default)] bg-[var(--ui-control-track)]'
       }`}
     >
       <span
-        className={`inline-block h-[18px] w-[18px] rounded-full bg-[var(--ui-bg-canvas)] shadow-xs transition-transform ${
-          checked ? 'translate-x-[20px]' : 'translate-x-[2px]'
+        className={`inline-block h-[18px] w-[18px] rounded-full shadow-xs transition-transform ${
+          checked
+            ? 'translate-x-[20px] bg-[var(--ui-accent-contrast)]'
+            : 'translate-x-[2px] bg-[var(--ui-surface-canvas)]'
         }`}
       />
     </button>
@@ -73,6 +76,7 @@ const ToggleRow: FC<{
 
 export const MobileClientSettings: FC = () => {
   const {
+    paymentMethods,
     showToast,
     refreshConfig,
     refreshTransactions,
@@ -106,12 +110,17 @@ export const MobileClientSettings: FC = () => {
     retryFailedOps,
     discardOp,
     clearLogs,
+    testConnection,
+    exportLocalBackup,
   } = useMobileClient();
 
   const [serverInput, setServerInput] = useState(status?.server_url ?? '');
   const [passwordInput, setPasswordInput] = useState('');
   const [editingServer, setEditingServer] = useState(false);
   const [connectBusy, setConnectBusy] = useState(false);
+  const [pingBusy, setPingBusy] = useState(false);
+  const [pingInfo, setPingInfo] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [forcePullOpen, setForcePullOpen] = useState(false);
@@ -188,6 +197,43 @@ export const MobileClientSettings: FC = () => {
     }
   };
 
+  const handlePing = async (targetUrl?: string) => {
+    setPingBusy(true);
+    setPingInfo(null);
+    try {
+      const res = await testConnection(targetUrl ?? '');
+      setPingInfo(`连通 · ${res.latency_ms} ms`);
+      showToast('success', `服务器连通正常 (${res.latency_ms} ms)`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '连接检测失败';
+      setPingInfo(msg);
+      showToast('error', msg);
+    } finally {
+      setPingBusy(false);
+    }
+  };
+
+  const handleExportLocalBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const jsonText = await exportLocalBackup();
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ledger-mobile-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('success', '已导出本地数据库备份');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '导出本地备份失败');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
       {/* Sync status & actions */}
@@ -244,6 +290,14 @@ export const MobileClientSettings: FC = () => {
                 <Button
                   variant="ghost"
                   size="sm"
+                  loading={pingBusy}
+                  onClick={() => void handlePing(status.server_url)}
+                >
+                  测速
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setEditingServer((v) => !v)}
                 >
                   {editingServer ? '收起' : '更换'}
@@ -256,6 +310,12 @@ export const MobileClientSettings: FC = () => {
                   解绑
                 </Button>
               </div>
+            </div>
+          ) : null}
+
+          {pingInfo ? (
+            <div className="text-[12px] text-[var(--ui-text-secondary)]">
+              最近检测：{pingInfo}
             </div>
           ) : null}
 
@@ -309,7 +369,7 @@ export const MobileClientSettings: FC = () => {
                 placeholder="管理员密码"
                 className="mono-input"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="submit"
                   variant={connected ? 'secondary' : 'primary'}
@@ -317,6 +377,16 @@ export const MobileClientSettings: FC = () => {
                   loading={connectBusy}
                 >
                   连接并同步
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  loading={pingBusy}
+                  disabled={!serverInput.trim()}
+                  onClick={() => void handlePing(serverInput)}
+                >
+                  测速
                 </Button>
                 {editingServer ? (
                   <Button
@@ -433,6 +503,12 @@ export const MobileClientSettings: FC = () => {
           />
 
           <ToggleRow
+            label="启动时自动同步"
+            checked={settings.sync_on_launch}
+            onChange={(sync_on_launch) => void handleSettingChange({ sync_on_launch })}
+          />
+
+          <ToggleRow
             label="切回前台自动同步"
             checked={settings.sync_on_resume}
             onChange={(sync_on_resume) => void handleSettingChange({ sync_on_resume })}
@@ -469,6 +545,38 @@ export const MobileClientSettings: FC = () => {
                 { value: 'repayment', label: '还款' },
               ]}
             />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+            <span className="text-[14px] text-[var(--ui-text-primary)]">默认支付渠道</span>
+            <div className="w-[180px]">
+              <SelectField
+                value={String(settings.default_payment_method_id || 0)}
+                onChange={(v) =>
+                  void handleSettingChange({ default_payment_method_id: Number(v) || 0 })
+                }
+                ariaLabel="默认支付渠道"
+                options={[
+                  { value: '0', label: '自动选择首项' },
+                  ...paymentMethods.map((pm) => ({
+                    value: String(pm.id),
+                    label: pm.name,
+                  })),
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-3">
+            <span className="text-[14px] text-[var(--ui-text-primary)]">本地离线备份</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={backupBusy}
+              onClick={() => void handleExportLocalBackup()}
+            >
+              <DownloadIcon size={14} />
+              导出本地 JSON
+            </Button>
           </div>
         </div>
       </GroupedCard>

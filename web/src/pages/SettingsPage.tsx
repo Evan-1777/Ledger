@@ -1147,10 +1147,12 @@ export const SettingsPage: FC = () => {
 
               <div className="flex items-center justify-between border-t border-[var(--ui-border-subtle)] pt-3.5">
                 <span className="text-[13px] text-[var(--ui-text-muted)]">版本 v{APP_VERSION}</span>
-                <Button variant="secondary" size="sm" onClick={() => setLogoutOpen(true)}>
-                  <LogoutIcon size={14} />
-                  锁定账本
-                </Button>
+                {!mygoNative ? (
+                  <Button variant="secondary" size="sm" onClick={() => setLogoutOpen(true)}>
+                    <LogoutIcon size={14} />
+                    锁定账本
+                  </Button>
+                ) : null}
               </div>
             </div>
           </GroupedCard>
