@@ -319,7 +319,7 @@ func initMobileEngine(dataDir string) (*mobileengine.Engine, error) {
 	}
 	version := mygo.App.Version()
 	if version == "" {
-		version = "1.1.0beta2"
+		version = "1.1.1"
 	}
 	return mobileengine.New(mobileengine.Options{
 		DBPath:     filepath.Join(dataDir, "ledger_mobile.db"),
