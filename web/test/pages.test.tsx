@@ -192,9 +192,11 @@ describe('All 5 redesigned mobile pages integration', () => {
       transactionsLoading: false,
       transactionsLoaded: true,
       transactionsError: null,
+      txWindowDays: 31,
       txHasMore: false,
       txLatestOlderAt: null,
       transactionsExpanding: false,
+      ensureTransactionWindowDays: vi.fn(),
       loadMoreTransactions: vi.fn().mockResolvedValue(undefined),
       statsSummary: SUMMARY,
       statsLoading: false,
@@ -246,12 +248,12 @@ describe('All 5 redesigned mobile pages integration', () => {
     vi.restoreAllMocks();
   });
 
-  it('navigates across Stream, Stats, Subscriptions, Assets, and Settings cleanly', async () => {
+  it('navigates across Stream, Stats, Subscriptions, Assets, and independent Settings cleanly', async () => {
     const user = userEvent.setup();
     renderFullShell();
 
     // 1. Stream
-    expect(screen.getByRole('heading', { name: '账目流水' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '流水' })).toBeInTheDocument();
     expect(screen.getByText('手冲咖啡')).toBeInTheDocument();
 
     // Open transaction detail sheet
@@ -273,17 +275,21 @@ describe('All 5 redesigned mobile pages integration', () => {
       expect(api.recordSubscription).toHaveBeenCalledWith(1);
     });
 
-    // 4. Assets & privacy toggle
+    // 4. Assets & privacy toggle (disables account details while hidden)
     await user.click(screen.getByRole('button', { name: '资产' }));
     expect(await screen.findByRole('heading', { name: '资产' })).toBeInTheDocument();
     expect(screen.getByText('招行信用卡')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '隐藏金额' }));
     expect(screen.getAllByText('••••••').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /招行信用卡/ })).toBeDisabled();
 
-    // 5. Settings
+    // 5. Settings via topbar gear button (independent page hiding bottom dock)
     await user.click(screen.getByRole('button', { name: '设置' }));
     expect(await screen.findByRole('heading', { name: '设置' })).toBeInTheDocument();
     expect(screen.getByText(/版本 v/)).toBeInTheDocument();
+    // Returning from Settings restores Assets tab
+    await user.click(screen.getByRole('button', { name: '返回' }));
+    expect(await screen.findByRole('heading', { name: '资产' })).toBeInTheDocument();
   });
 
   it('supports Stream partial refund, Assets balance calibration, and Stats budget save', async () => {

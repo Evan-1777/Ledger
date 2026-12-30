@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FC, FormEvent } from 'react';
-import { BookmarkPlus, Calendar, Check, Delete, Equal } from 'lucide-react';
-import { Button, SegmentedControl } from '../ui';
+import { BookmarkPlus, CalendarDays, Check, Delete, Equal, Wallet } from 'lucide-react';
+import { Button, Input, SegmentedControl } from '../ui';
 import type { SegmentedOption } from '../ui';
 import { api } from '../lib/api';
 import type { TransactionTemplate } from '../lib/api';
@@ -20,8 +20,10 @@ import {
 import type { RecordType } from '../pages/recordRules';
 import { useLedger } from '../state/LedgerContext';
 import { useMobileClient } from '../state/MobileClientContext';
+import { usePreferences } from '../state/PreferencesContext';
+import { useSession } from '../state/SessionContext';
 import { useAppShell } from './AppShell';
-import { CategoryAvatar, FittedSheet } from './primitives';
+import { CategoryGlyph, FittedSheet } from './primitives';
 
 const TYPE_OPTIONS: readonly SegmentedOption<RecordType>[] = [
   { id: 'expense', label: '支出' },
@@ -29,6 +31,19 @@ const TYPE_OPTIONS: readonly SegmentedOption<RecordType>[] = [
   { id: 'transfer', label: '转账' },
   { id: 'repayment', label: '还款' },
 ];
+
+interface RecordDraft {
+  type: RecordType;
+  amountStr: string;
+  feeStr: string;
+  description: string;
+  categoryId: number;
+  tagId: number;
+  paymentMethodId: number;
+  sourcePaymentMethodId: number;
+  transactedAt: string;
+  showTimeInput: boolean;
+}
 
 /** Evaluate simple +/- calculator expression safely (e.g. "38.5+12-4") */
 function evaluateAmountExpr(raw: string): number | null {
@@ -48,6 +63,8 @@ function evaluateAmountExpr(raw: string): number | null {
 
 export const RecordSheet: FC = () => {
   const { recordSheetOpen, recordIntent, closeRecordSheet } = useAppShell();
+  const { serverKey } = useSession();
+  const { defaultPaymentMethodId } = usePreferences();
   const {
     categories,
     paymentMethods,
@@ -64,6 +81,17 @@ export const RecordSheet: FC = () => {
   const dateId = useId();
   const tplNameId = useId();
   const amountRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
+
+  // Draft storage isolated by ledger serverKey + record identity (new vs edit:id)
+  const draftsRef = useRef<Record<string, RecordDraft>>({});
+
+  const activeDraftKey = useMemo(() => {
+    if (!recordIntent) return '';
+    if (recordIntent.mode === 'edit') return `${serverKey}:edit:${recordIntent.transaction.id}`;
+    if (recordIntent.mode === 'duplicate') return `${serverKey}:dup:${recordIntent.transaction.id}`;
+    return `${serverKey}:new`;
+  }, [serverKey, recordIntent]);
 
   const [type, setType] = useState<RecordType>('expense');
   const [amountStr, setAmountStr] = useState('');
@@ -79,7 +107,6 @@ export const RecordSheet: FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Inline save-as-template toggle
   const [showTemplatePrompt, setShowTemplatePrompt] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -111,12 +138,77 @@ export const RecordSheet: FC = () => {
   const canTransfer = useMemo(() => transferReady(paymentMethods), [paymentMethods]);
   const canRepay = useMemo(() => repaymentReady(paymentMethods), [paymentMethods]);
 
+  // Persist current draft whenever form fields change while sheet is open
+  const initializedKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!recordSheetOpen || !activeDraftKey || initializedKeyRef.current !== activeDraftKey) return;
+    if (recordIntent?.mode === 'duplicate') return;
+    draftsRef.current[activeDraftKey] = {
+      type,
+      amountStr,
+      feeStr,
+      description,
+      categoryId,
+      tagId,
+      paymentMethodId,
+      sourcePaymentMethodId,
+      transactedAt,
+      showTimeInput,
+    };
+  }, [
+    recordSheetOpen,
+    activeDraftKey,
+    recordIntent?.mode,
+    type,
+    amountStr,
+    feeStr,
+    description,
+    categoryId,
+    tagId,
+    paymentMethodId,
+    sourcePaymentMethodId,
+    transactedAt,
+    showTimeInput,
+  ]);
+
   // Initialize form whenever sheet opens
   useEffect(() => {
-    if (!recordSheetOpen || !recordIntent) return;
+    if (!recordSheetOpen || !recordIntent) {
+      initializedKeyRef.current = '';
+      return;
+    }
     setFieldErrors({});
     setShowTemplatePrompt(false);
     setTemplateName('');
+
+    const hasExplicitPreset =
+      recordIntent.mode === 'create' &&
+      Boolean(
+        recordIntent.presetType ||
+          recordIntent.presetPaymentMethodId ||
+          recordIntent.presetSourcePaymentMethodId
+      );
+
+    // Restore isolated draft for same ledger & record when no explicit preset overrides it
+    const savedDraft =
+      recordIntent.mode !== 'duplicate' && !hasExplicitPreset
+        ? draftsRef.current[activeDraftKey]
+        : undefined;
+
+    if (savedDraft) {
+      setType(savedDraft.type);
+      setAmountStr(savedDraft.amountStr);
+      setFeeStr(savedDraft.feeStr);
+      setDescription(savedDraft.description);
+      setCategoryId(savedDraft.categoryId);
+      setTagId(savedDraft.tagId);
+      setPaymentMethodId(savedDraft.paymentMethodId);
+      setSourcePaymentMethodId(savedDraft.sourcePaymentMethodId);
+      setTransactedAt(savedDraft.transactedAt);
+      setShowTimeInput(savedDraft.showTimeInput);
+      initializedKeyRef.current = activeDraftKey;
+      return;
+    }
 
     if (recordIntent.mode === 'edit' || recordIntent.mode === 'duplicate') {
       const tx = recordIntent.transaction;
@@ -135,10 +227,11 @@ export const RecordSheet: FC = () => {
         setTransactedAt('');
         setShowTimeInput(false);
       }
+      initializedKeyRef.current = activeDraftKey;
       return;
     }
 
-    // Create mode
+    // Create mode (uses persisted default account without overriding edits or saved drafts)
     const defaultType: RecordType =
       recordIntent.presetType ??
       (mobileClient.enabled ? mobileClient.settings.default_entry_type : 'expense');
@@ -166,6 +259,7 @@ export const RecordSheet: FC = () => {
     const tgt = targetChannels(resolvedType, paymentMethods);
     const preferredPmId =
       recordIntent.presetPaymentMethodId ||
+      defaultPaymentMethodId ||
       (mobileClient.enabled ? mobileClient.settings.default_payment_method_id : 0);
     const initialTarget =
       tgt.find((p) => p.id === preferredPmId)?.id ?? tgt[0]?.id ?? 0;
@@ -175,19 +269,21 @@ export const RecordSheet: FC = () => {
     const initialSource =
       src.find((p) => p.id === recordIntent.presetSourcePaymentMethodId)?.id ?? src[0]?.id ?? 0;
     setSourcePaymentMethodId(initialSource);
+    initializedKeyRef.current = activeDraftKey;
   }, [
     recordSheetOpen,
     recordIntent,
+    activeDraftKey,
     categories,
     paymentMethods,
     canTransfer,
     canRepay,
+    defaultPaymentMethodId,
     mobileClient.enabled,
     mobileClient.settings.default_entry_type,
     mobileClient.settings.default_payment_method_id,
   ]);
 
-  // Keep category / tag / channel selections valid when switching type
   const handleTypeChange = (nextType: RecordType) => {
     lifecycle.impactLight();
     setType(nextType);
@@ -247,7 +343,6 @@ export const RecordSheet: FC = () => {
         if (seg.includes('.')) return prev;
         return seg === '' ? `${prev}0.` : `${prev}.`;
       }
-      // Limit decimals to 2 places per operand
       const seg = prev.split(/[+-]/).pop() ?? '';
       const dotIdx = seg.indexOf('.');
       if (dotIdx >= 0 && seg.length - dotIdx > 2) return prev;
@@ -338,18 +433,22 @@ export const RecordSheet: FC = () => {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submittingRef.current || submitting) return;
     const payload = validateAndBuildPayload();
     if (!payload) return;
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       if (recordIntent?.mode === 'edit') {
         await api.updateTransaction(recordIntent.transaction.id, payload);
-        showToast('success', '账单已更新');
+        showToast('success', '修改已保存');
       } else {
         await api.createTransaction(payload);
-        showToast('success', '已入账');
+        showToast('success', '已记入流水');
+      }
+      if (activeDraftKey) {
+        delete draftsRef.current[activeDraftKey];
       }
       lifecycle.impactSuccess();
       await onTransactionMutated();
@@ -358,6 +457,7 @@ export const RecordSheet: FC = () => {
       lifecycle.impactError();
       showToast('error', err instanceof Error ? err.message : '保存失败，请重试');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -401,10 +501,17 @@ export const RecordSheet: FC = () => {
 
   const title =
     recordIntent?.mode === 'edit'
-      ? '编辑账单'
+      ? '编辑流水'
       : recordIntent?.mode === 'duplicate'
         ? '再记一笔'
         : '记一笔';
+
+  const currentAccountName =
+    targets.find((pm) => pm.id === paymentMethodId)?.name ?? targets[0]?.name ?? '选择账户';
+
+  const formattedDateChip = transactedAt
+    ? transactedAt.slice(5, 10).replace('-', ' 月 ') + ' 日'
+    : '今天';
 
   return (
     <FittedSheet
@@ -421,38 +528,29 @@ export const RecordSheet: FC = () => {
             e.preventDefault();
           }
         }}
-        className="flex flex-col gap-2.5"
+        className="ld-quick flex flex-col gap-1.5"
         noValidate
       >
-        {/* Type segmented control */}
         <SegmentedControl
           ariaLabel="记账类型"
           options={TYPE_OPTIONS}
           value={type}
           onValueChange={handleTypeChange}
-          pageLevel
-          size="sm"
+          shape="pill"
+          className="ld-toggle"
         />
 
-        {/* Centered Editorial Amount Stage (snug ¥ prefix + auto-sized centered input) */}
-        <div className="flex flex-col items-center py-1">
+        {/* Editorial Amount Stage (matches Demo QuickEntry) */}
+        <div>
           <label htmlFor={amountId} className="sr-only">
             金额
           </label>
-          <div className="inline-flex max-w-full items-baseline justify-center gap-0.5">
-            <span
-              className="text-[22px] font-normal select-none"
-              style={{
-                color:
-                  type === 'income'
-                    ? 'var(--fin-income)'
-                    : type === 'repayment'
-                      ? 'var(--fin-repay)'
-                      : 'var(--ui-text-muted)',
-              }}
-            >
-              ¥
-            </span>
+          <div
+            className={`ld-quick-amount ${
+              type === 'income' ? 'ld-gain' : type === 'repayment' ? 'ld-repay' : ''
+            }`}
+          >
+            <span aria-hidden="true">¥</span>
             <input
               ref={amountRef}
               id={amountId}
@@ -469,38 +567,28 @@ export const RecordSheet: FC = () => {
                   setFieldErrors((prev) => ({ ...prev, amount: '' }));
                 }
               }}
-              style={{
-                width: `${Math.min(Math.max((amountStr || '0.00').length + 0.5, 4.5), 11.5)}ch`,
-                color:
-                  type === 'income'
-                    ? 'var(--fin-income)'
-                    : type === 'repayment'
-                      ? 'var(--fin-repay)'
-                      : 'var(--ui-text-primary)',
-              }}
-              className="money-hero max-w-[260px] border-0 bg-transparent p-0 text-left text-[36px] leading-[42px] outline-none placeholder:text-[var(--ui-text-quaternary)]"
             />
           </div>
           {fieldErrors.amount && (
-            <p role="alert" className="m-0 mt-1 text-[12px] text-[var(--ui-status-danger-fg)]">
+            <p role="alert" className="m-0 pb-1 text-[12px] text-[var(--ui-status-danger-fg)]">
               {fieldErrors.amount}
             </p>
           )}
         </div>
 
-        {/* Compact quick template strip in create mode */}
+        {/* Quick Templates Strip */}
         {!isEdit && templates.length > 0 && (
-          <div className="-mx-1 flex items-center justify-center gap-1.5 overflow-x-auto px-1 no-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {templates.map((tpl) => (
               <button
                 key={tpl.id}
                 type="button"
                 onClick={() => applyTemplate(tpl)}
-                className="chip-pill shrink-0 !min-h-[25px] !px-2.5 !text-[11.5px]"
+                className="chip-pill shrink-0 !min-h-[26px] !px-2.5 !text-[12px]"
               >
                 <span>{tpl.name}</span>
                 {tpl.amount > 0 && (
-                  <span className="tabular-nums text-[var(--ui-text-muted)]">
+                  <span className="tabular-nums text-[var(--muted)]">
                     ¥{Math.abs(tpl.amount).toFixed(0)}
                   </span>
                 )}
@@ -509,34 +597,29 @@ export const RecordSheet: FC = () => {
           </div>
         )}
 
-        {/* Visual 4-column Category Icon Grid + Compact Tag Row */}
+        {/* Demo-style Category Icon Grid + Tag Pills */}
         {(type === 'expense' || type === 'income') && (
-          <div className="flex flex-col gap-2">
-            <div
-              className="grid grid-cols-4 gap-1 max-h-[126px] overflow-y-auto no-scrollbar"
-              role="radiogroup"
-              aria-label="分类"
-            >
+          <div className="flex flex-col gap-1.5">
+            <div className="ld-cats no-scrollbar" role="radiogroup" aria-label="分类">
               {filteredCategories.map((cat) => {
                 const active = cat.id === categoryId;
                 return (
-                  <button
+                  <Button
                     key={cat.id}
-                    type="button"
+                    variant="ghost"
                     role="radio"
                     aria-checked={active}
-                    data-active={active ? 'true' : 'false'}
+                    aria-pressed={active}
                     onClick={() => {
                       lifecycle.impactLight();
                       setCategoryId(cat.id);
                       setTagId(cat.tags[0]?.id ?? 0);
                       setFieldErrors((prev) => ({ ...prev, category: '', tag: '' }));
                     }}
-                    className="cat-tile"
                   >
-                    <CategoryAvatar name={cat.name} type={type} size={30} active={active} />
+                    <CategoryGlyph name={cat.name} type={type} size={21} />
                     <span className="w-full truncate text-center">{cat.name}</span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -554,7 +637,7 @@ export const RecordSheet: FC = () => {
                   </p>
                 ) : (
                   <div
-                    className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 no-scrollbar"
+                    className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar"
                     role="radiogroup"
                     aria-label="标签"
                   >
@@ -572,7 +655,7 @@ export const RecordSheet: FC = () => {
                             setTagId(tag.id);
                             setFieldErrors((prev) => ({ ...prev, tag: '' }));
                           }}
-                          className="chip-pill shrink-0 !min-h-[26px] !px-2.5 !text-[12px]"
+                          className="chip-pill shrink-0 !min-h-[28px] !px-2.5 !text-[12px]"
                         >
                           {tag.name}
                         </button>
@@ -590,48 +673,12 @@ export const RecordSheet: FC = () => {
           </div>
         )}
 
-        {/* Compact Account Strip (or Transfer/Repayment paired select) */}
-        {type === 'expense' || type === 'income' ? (
-          <div className="flex flex-col gap-1">
-            <div
-              className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 no-scrollbar"
-              role="radiogroup"
-              aria-label="账户"
-            >
-              {targets.map((pm) => {
-                const active = pm.id === paymentMethodId;
-                return (
-                  <button
-                    key={pm.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-active={active ? 'true' : 'false'}
-                    onClick={() => {
-                      lifecycle.impactLight();
-                      setPaymentMethodId(pm.id);
-                      setFieldErrors((prev) => ({ ...prev, channel: '' }));
-                    }}
-                    className="chip-pill shrink-0 !min-h-[26px] !px-2.5 !text-[12px]"
-                  >
-                    {pm.name}
-                  </button>
-                );
-              })}
-            </div>
-            {fieldErrors.channel && (
-              <p role="alert" className="m-0 text-[12px] text-[var(--ui-status-danger-fg)]">
-                {fieldErrors.channel}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
+        {/* Transfer / Repayment Paired Account Selectors + Fee */}
+        {(type === 'transfer' || type === 'repayment') && (
+          <div className="flex flex-col gap-2 py-1">
             <div className="grid grid-cols-2 gap-2.5">
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-                  转出账户
-                </label>
+                <label className="text-[12px] text-[var(--muted)]">转出账户</label>
                 <select
                   aria-label="转出账户"
                   value={sourcePaymentMethodId}
@@ -650,7 +697,7 @@ export const RecordSheet: FC = () => {
                 </select>
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                <label className="text-[12px] text-[var(--muted)]">
                   {type === 'repayment' ? '还款账户' : '转入账户'}
                 </label>
                 <select
@@ -681,10 +728,9 @@ export const RecordSheet: FC = () => {
                 {fieldErrors.source || fieldErrors.channel}
               </p>
             )}
-
             {type === 'transfer' && (
               <div className="flex flex-col gap-1">
-                <label htmlFor={feeId} className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+                <label htmlFor={feeId} className="text-[12px] text-[var(--muted)]">
                   手续费（选填）
                 </label>
                 <input
@@ -706,157 +752,171 @@ export const RecordSheet: FC = () => {
           </div>
         )}
 
-        {/* Unified Compact Note + Time + Template Bar */}
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={descId} className="sr-only">
-              用途说明
+        {/* Note Input + Template Save Trigger */}
+        <div className="flex items-center gap-1.5">
+          <Input
+            id={descId}
+            aria-label="用途说明"
+            value={description}
+            maxLength={60}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="备注（选填）"
+            className="flex-1"
+          />
+          <Button
+            variant={showTemplatePrompt ? 'subtle' : 'ghost'}
+            iconOnly
+            disabled={submitting}
+            aria-label="存为模板"
+            onClick={() => setShowTemplatePrompt((v) => !v)}
+          >
+            <BookmarkPlus aria-hidden="true" />
+          </Button>
+        </div>
+
+        {/* Account & Date Parameters Row (matches Demo .ld-params) */}
+        <div className="ld-params">
+          {(type === 'expense' || type === 'income') && (
+            <label>
+              <Wallet aria-hidden="true" />
+              {currentAccountName}
+              <select
+                aria-label="账户"
+                value={paymentMethodId}
+                onChange={(e) => {
+                  setPaymentMethodId(Number(e.target.value));
+                  setFieldErrors((prev) => ({ ...prev, channel: '' }));
+                }}
+              >
+                {targets.length === 0 && <option value={0}>无可用账户</option>}
+                {targets.map((pm) => (
+                  <option value={pm.id} key={pm.id}>
+                    {pm.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            type="button"
+            className="ld-param-btn ld-end"
+            aria-expanded={showTimeInput}
+            aria-label="设置记账时间"
+            onClick={() => setShowTimeInput((v) => !v)}
+          >
+            <CalendarDays aria-hidden="true" />
+            <span>{formattedDateChip}</span>
+          </button>
+        </div>
+
+        {fieldErrors.channel && (type === 'expense' || type === 'income') && (
+          <p role="alert" className="m-0 text-[12px] text-[var(--ui-status-danger-fg)]">
+            {fieldErrors.channel}
+          </p>
+        )}
+
+        {showTimeInput && (
+          <input
+            id={dateId}
+            aria-label="交易时间"
+            type="datetime-local"
+            value={transactedAt}
+            onChange={(e) => setTransactedAt(e.target.value)}
+            className="mobile-input !min-h-[38px] tabular-nums"
+          />
+        )}
+
+        {showTemplatePrompt && (
+          <div className="flex items-center gap-2 rounded-[12px] bg-[var(--ui-surface-subtle)] p-2">
+            <label htmlFor={tplNameId} className="sr-only">
+              模板名称
             </label>
             <input
-              id={descId}
-              aria-label="用途说明"
+              id={tplNameId}
               type="text"
-              placeholder="备注说明（选填）"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="mobile-input !min-h-[36px] !py-1.5 flex-1 !rounded-[11px]"
+              placeholder="模板名称，如「工作日午餐」"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+              className="mobile-input !min-h-[36px] flex-1"
             />
-            <button
+            <Button
               type="button"
-              onClick={() => setShowTimeInput((v) => !v)}
-              aria-expanded={showTimeInput}
-              aria-label="设置记账时间"
-              data-active={Boolean(transactedAt) || showTimeInput ? 'true' : 'false'}
-              className="chip-pill shrink-0 !min-h-[36px] !rounded-[11px] !px-2.5"
+              variant="solid"
+              size="sm"
+              loading={savingTemplate}
+              onClick={() => void handleSaveTemplate()}
             >
-              <Calendar size={14} strokeWidth={1.6} aria-hidden="true" />
-              <span>{transactedAt ? '已设' : '现在'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => setShowTemplatePrompt((v) => !v)}
-              aria-label="存为模板"
-              data-active={showTemplatePrompt ? 'true' : 'false'}
-              className="chip-pill shrink-0 !min-h-[36px] !rounded-[11px] !px-2.5"
-            >
-              <BookmarkPlus size={14} strokeWidth={1.6} aria-hidden="true" />
-            </button>
+              <Check size={14} aria-hidden="true" />
+              保存模板
+            </Button>
           </div>
+        )}
 
-          {showTimeInput && (
-            <input
-              id={dateId}
-              aria-label="交易时间"
-              type="datetime-local"
-              value={transactedAt}
-              onChange={(e) => setTransactedAt(e.target.value)}
-              className="mobile-input !min-h-[36px] tabular-nums"
-            />
-          )}
-
-          {showTemplatePrompt && (
-            <div className="flex items-center gap-2 rounded-[12px] bg-[var(--ui-surface-subtle)] p-2">
-              <label htmlFor={tplNameId} className="sr-only">
-                模板名称
-              </label>
-              <input
-                id={tplNameId}
-                type="text"
-                placeholder="模板名称，如「工作日午餐」"
-                value={templateName}
-                onChange={(e) => setTemplateName(e.target.value)}
-                className="mobile-input !min-h-[34px] flex-1"
-              />
-              <Button
-                type="button"
-                variant="solid"
-                size="sm"
-                loading={savingTemplate}
-                onClick={() => void handleSaveTemplate()}
-              >
-                <Check size={14} aria-hidden="true" />
-                保存模板
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {/* Tactile Built-in Mobile Calculator Keypad (100% thumb-zone, zero scroll) */}
-        <div className="grid grid-cols-4 gap-1.5 pt-1" aria-label="快捷数字键盘">
+        {/* Borderless Demo-style Calculator Keypad with +/- Expression Support */}
+        <div className="ld-keys" aria-label="快捷数字键盘">
           {['7', '8', '9'].map((k) => (
-            <button key={k} type="button" className="keypad-btn" onClick={() => appendKey(k)}>
+            <Button key={k} variant="ghost" onClick={() => appendKey(k)}>
               {k}
-            </button>
+            </Button>
           ))}
-          <button
-            type="button"
-            aria-label="退格"
-            className="keypad-btn keypad-btn--op"
-            onClick={() => appendKey('backspace')}
-          >
-            <Delete size={18} strokeWidth={1.7} aria-hidden="true" />
-          </button>
+          <Button variant="ghost" data-op="true" aria-label="退格" onClick={() => appendKey('backspace')}>
+            <Delete aria-hidden="true" />
+          </Button>
 
           {['4', '5', '6'].map((k) => (
-            <button key={k} type="button" className="keypad-btn" onClick={() => appendKey(k)}>
+            <Button key={k} variant="ghost" onClick={() => appendKey(k)}>
               {k}
-            </button>
+            </Button>
           ))}
-          <button
-            type="button"
-            aria-label="加"
-            className="keypad-btn keypad-btn--op"
-            onClick={() => appendKey('+')}
-          >
+          <Button variant="ghost" data-op="true" aria-label="加" onClick={() => appendKey('+')}>
             +
-          </button>
+          </Button>
 
           {['1', '2', '3'].map((k) => (
-            <button key={k} type="button" className="keypad-btn" onClick={() => appendKey(k)}>
+            <Button key={k} variant="ghost" onClick={() => appendKey(k)}>
               {k}
-            </button>
+            </Button>
           ))}
-          <button
-            type="button"
-            aria-label="减"
-            className="keypad-btn keypad-btn--op"
-            onClick={() => appendKey('-')}
-          >
+          <Button variant="ghost" data-op="true" aria-label="减" onClick={() => appendKey('-')}>
             −
-          </button>
+          </Button>
 
-          <button type="button" className="keypad-btn" onClick={() => appendKey('.')}>
+          <Button variant="ghost" onClick={() => appendKey('.')}>
             .
-          </button>
-          <button type="button" className="keypad-btn" onClick={() => appendKey('0')}>
+          </Button>
+          <Button variant="ghost" onClick={() => appendKey('0')}>
             0
-          </button>
-          {hasExprOp ? (
-            <button
-              key="calc-eval"
-              type="button"
-              aria-label="计算结果"
-              className="keypad-btn keypad-btn--submit col-span-2 gap-1"
-              onClick={(e) => {
-                e.preventDefault();
-                appendKey('=');
-              }}
-            >
-              <Equal size={16} strokeWidth={2} aria-hidden="true" />
-              <span>等于</span>
-            </button>
-          ) : (
-            <button
-              key="calc-submit"
-              type="submit"
-              disabled={submitting}
-              className="keypad-btn keypad-btn--submit col-span-2"
-            >
-              {submitting ? '保存中…' : '保存'}
-            </button>
-          )}
+          </Button>
+          <Button
+            variant="ghost"
+            data-op="true"
+            aria-label={hasExprOp ? '计算结果' : '清空金额'}
+            onClick={() => (hasExprOp ? appendKey('=') : setAmountStr(''))}
+          >
+            {hasExprOp ? <Equal aria-hidden="true" /> : 'C'}
+          </Button>
+          <Button
+            variant="ghost"
+            data-op="true"
+            aria-label="00"
+            onClick={() => {
+              appendKey('0');
+              appendKey('0');
+            }}
+          >
+            00
+          </Button>
         </div>
+
+        <Button
+          type="submit"
+          variant="solid"
+          className="ld-save"
+          loading={submitting}
+        >
+          <Check aria-hidden="true" />
+          {isEdit ? '保存修改' : '保存'}
+        </Button>
       </form>
     </FittedSheet>
   );

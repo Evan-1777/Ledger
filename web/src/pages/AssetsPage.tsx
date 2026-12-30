@@ -5,10 +5,11 @@ import {
   ArrowDownUp,
   ArrowLeftRight,
   ArrowUpRight,
+  Building2,
+  ChevronRight,
   CreditCard,
   Eye,
   EyeOff,
-  Landmark,
   Pencil,
   Plus,
   Scale,
@@ -25,17 +26,14 @@ import { deriveAssets } from './assetsUtils';
 import { useLedger } from '../state/LedgerContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { useSession } from '../state/SessionContext';
-import { useAppShell } from '../components/AppShell';
+import { SettingsTriggerButton, useAppShell } from '../components/AppShell';
 import { NetWorthTrendChart } from '../components/Charts';
+import { Figure } from '../components/ledger/Transactions';
 import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
   FittedSheet,
-  MobileHeader,
-  MoneyText,
-  ProgressBar,
-  SectionLabel,
   Skeleton,
 } from '../components/primitives';
 
@@ -91,9 +89,6 @@ export const AssetsPage: FC = () => {
   // Delete confirm
   const [deleteTarget, setDeleteTarget] = useState<PaymentMethod | null>(null);
   const [deleting, setDeleting] = useState(false);
-
-  const mask = (value: number, sign: 'auto' | 'none' = 'none') =>
-    assetsHidden ? '••••••' : formatMoney(value, { sign });
 
   const openCreateAccount = () => {
     setEditingPm(null);
@@ -197,315 +192,180 @@ export const AssetsPage: FC = () => {
     }
   };
 
+  const totalAccountCount = derived ? derived.assets.length + derived.liabilities.length : 0;
+
   return (
     <div className="mobile-dock-clearance">
-      <MobileHeader
-        title="资产"
-        scrolled={scrolled}
-        actions={
+      <header className="ld-header" data-scrolled={scrolled ? 'true' : undefined}>
+        <h1>资产</h1>
+        <div className="ld-end" />
+        <Button variant="ghost" iconOnly aria-label="添加账户" onClick={openCreateAccount}>
+          <Plus aria-hidden="true" />
+        </Button>
+        <SettingsTriggerButton />
+      </header>
+
+      <div className="ld-page">
+        {!statsLoaded && statsLoading ? (
+          <div className="flex flex-col gap-4 pt-4">
+            <Skeleton className="h-24 w-48" />
+            <Skeleton className="h-32 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : statsError && !derived ? (
+          <ErrorState message={statsError} onRetry={() => void refreshStatsSummary()} />
+        ) : derived ? (
           <>
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              aria-label={assetsHidden ? '显示金额' : '隐藏金额'}
-              onClick={() => {
-                lifecycle.impactLight();
-                toggleAssetsHidden();
-              }}
-            >
-              {assetsHidden ? (
-                <EyeOff size={17} strokeWidth={1.65} aria-hidden="true" />
-              ) : (
-                <Eye size={17} strokeWidth={1.65} aria-hidden="true" />
-              )}
-            </Button>
-            <Button variant="subtle" size="sm" onClick={openCreateAccount}>
-              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
-              账户
-            </Button>
-          </>
-        }
-      />
-
-      {!statsLoaded && statsLoading ? (
-        <div className="flex flex-col gap-3.5 px-4 pt-1">
-          <Skeleton className="h-40 w-full rounded-[22px]" />
-          <Skeleton className="h-44 w-full rounded-[20px]" />
-          <Skeleton className="h-44 w-full rounded-[20px]" />
-        </div>
-      ) : statsError && !derived ? (
-        <ErrorState message={statsError} onRetry={() => void refreshStatsSummary()} />
-      ) : derived ? (
-        <div className="flex flex-col gap-3.5 px-4 pt-1">
-          {/* High-Contrast Editorial Net Worth Statement Card */}
-          <section aria-label="净资产概览" className="statement-card p-5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] font-medium opacity-70">净资产</span>
-              <span
-                className="rounded-full px-2.5 py-0.5 text-[11px] font-medium tabular-nums"
-                style={{ background: 'color-mix(in oklch, currentColor 12%, transparent)' }}
-              >
-                负债率{' '}
-                {assetsHidden
-                  ? '••%'
-                  : derived.debtRatio !== null
-                    ? formatPercent(derived.debtRatio)
-                    : '0.0%'}
-              </span>
-            </div>
-
-            <div className="mt-1.5">
-              {assetsHidden ? (
-                <span className="money-hero text-[34px] leading-[40px]">••••••</span>
-              ) : (
-                <MoneyText
-                  value={formatMoney(derived.netAssets, {
-                    sign: derived.netAssets < 0 ? 'auto' : 'none',
-                  })}
-                  size="hero"
-                />
-              )}
-            </div>
-
-            {/* Asset vs Liability visual proportion bar */}
-            {(() => {
-              const total = Math.max(derived.totalAssets + derived.totalLiabilities, 1);
-              const assetPct =
-                derived.totalAssets > 0 ? Math.max(4, (derived.totalAssets / total) * 100) : 0;
-              const debtPct =
-                derived.totalLiabilities > 0
-                  ? Math.max(3, (derived.totalLiabilities / total) * 100)
-                  : 0;
-              return (
-                <div
-                  aria-hidden="true"
-                  className="mt-4 flex h-[6px] w-full gap-[2px] overflow-hidden rounded-full"
-                  style={{ background: 'color-mix(in oklch, currentColor 14%, transparent)' }}
+            {/* Editorial Net Worth Hero (matches Demo Assets) */}
+            <section aria-label="净资产概览" className="ld-report">
+              <div className="ld-line" style={{ maxWidth: 112 }}>
+                <h2>净资产</h2>
+                <Button
+                  variant="ghost"
+                  iconOnly
+                  aria-label={assetsHidden ? '显示金额' : '隐藏金额'}
+                  onClick={() => {
+                    lifecycle.impactLight();
+                    toggleAssetsHidden();
+                  }}
                 >
-                  {assetPct > 0 && (
-                    <span
-                      className="h-full rounded-l-full"
-                      style={{ width: `${assetPct}%`, background: 'var(--ui-identity-lagoon)' }}
-                    />
-                  )}
-                  {debtPct > 0 && (
-                    <span
-                      className="h-full rounded-r-full"
-                      style={{ width: `${debtPct}%`, background: 'var(--ui-identity-copper)' }}
-                    />
-                  )}
-                </div>
-              );
-            })()}
-
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
-              <div
-                className="rounded-[13px] px-3.5 py-2.5"
-                style={{ background: 'color-mix(in oklch, currentColor 9%, transparent)' }}
-              >
-                <div className="flex items-center gap-1.5 text-[11px] opacity-75">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ background: 'var(--ui-identity-lagoon)' }}
-                    aria-hidden="true"
-                  />
-                  <span>总资产</span>
-                </div>
-                <div className="mt-0.5 truncate text-[15px] font-medium tabular-nums">
-                  {mask(derived.totalAssets)}
-                </div>
+                  {assetsHidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                </Button>
               </div>
-              <div
-                className="rounded-[13px] px-3.5 py-2.5"
-                style={{ background: 'color-mix(in oklch, currentColor 9%, transparent)' }}
-              >
-                <div className="flex items-center gap-1.5 text-[11px] opacity-75">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ background: 'var(--ui-identity-copper)' }}
-                    aria-hidden="true"
-                  />
-                  <span>总负债</span>
-                </div>
-                <div className="mt-0.5 truncate text-[15px] font-medium tabular-nums">
-                  {mask(derived.totalLiabilities)}
-                </div>
-              </div>
-            </div>
-          </section>
 
-          {/* 6-Month Net Worth Smooth Spline Card */}
-          {trendQuery.data && trendQuery.data.length > 0 && (
-            <section aria-label="净资产走势" className="bento-card p-4">
-              <SectionLabel title="近 6 个月净资产" />
-              <NetWorthTrendChart data={trendQuery.data} hidden={assetsHidden} />
-            </section>
-          )}
+              {assetsHidden ? (
+                <div className="ld-figure">••••••</div>
+              ) : (
+                <Figure cents={Math.round(derived.netAssets * 100)} />
+              )}
 
-          {/* Asset Accounts Card */}
-          <section aria-label="资产账户" className="bento-card pt-3.5">
-            <div className="px-4">
-              <SectionLabel
-                title="资产账户"
-                trailing={
-                  <span className="text-[12px] tabular-nums text-[var(--ui-text-muted)]">
-                    {derived.assets.length} 个
+              <div className="ld-summary">
+                <span>
+                  资产{' '}
+                  <b>
+                    {assetsHidden
+                      ? '••••'
+                      : formatMoney(derived.totalAssets, { sign: 'none' })}
+                  </b>
+                </span>
+                <span>
+                  负债{' '}
+                  <b>
+                    {assetsHidden
+                      ? '••••'
+                      : formatMoney(derived.totalLiabilities, { sign: 'none' })}
+                  </b>
+                </span>
+                {derived.debtRatio !== null && (
+                  <span>
+                    负债率 <b>{assetsHidden ? '••%' : formatPercent(derived.debtRatio)}</b>
                   </span>
-                }
-              />
-            </div>
-            {derived.assets.length === 0 ? (
+                )}
+              </div>
+
+              {!assetsHidden && trendQuery.data && trendQuery.data.length > 0 && (
+                <div className="ld-history">
+                  <NetWorthTrendChart data={trendQuery.data} />
+                </div>
+              )}
+            </section>
+
+            {/* Accounts Section */}
+            <h2 className="ld-heading">
+              账户
+              <small>{totalAccountCount} 个</small>
+            </h2>
+
+            {totalAccountCount === 0 ? (
               <EmptyState
-                title="暂无资产账户"
+                title="暂无账户"
                 action={
                   <Button variant="subtle" size="sm" onClick={openCreateAccount}>
                     添加账户
                   </Button>
                 }
-                className="py-6"
               />
             ) : (
-              <div>
+              <>
                 {derived.assets.map((ch) => {
                   const pm = paymentMethods.find((p) => p.id === ch.id) ?? null;
-                  const Icon = /银行|卡|储蓄/.test(ch.name) ? Landmark : Wallet;
+                  const Icon = /银行|卡|储蓄/.test(ch.name) ? Building2 : Wallet;
                   return (
-                    <button
-                      key={ch.id}
-                      type="button"
+                    <Button
+                      key={`asset-${ch.id}`}
+                      variant="ghost"
+                      className="ld-row"
+                      disabled={assetsHidden}
                       onClick={() => {
+                        if (assetsHidden) return;
                         setCalibrateMode(false);
                         setTargetBalanceStr(ch.remaining_balance.toFixed(2));
                         setSelected({ kind: 'asset', stat: ch, pm });
                       }}
-                      className="list-row list-row-divider"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
-                        style={{
-                          background: 'color-mix(in oklch, var(--ui-identity-lagoon) 11%, transparent)',
-                          color: 'var(--ui-identity-lagoon)',
-                        }}
-                      >
-                        <Icon size={17} strokeWidth={1.65} />
+                      <Icon className="ld-account" aria-hidden="true" />
+                      <span className="ld-label">
+                        {ch.name}
+                        {!assetsHidden && (
+                          <small>资产占比 {formatPercent(ch.share)}</small>
+                        )}
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[15px] font-medium leading-5 text-[var(--ui-text-primary)]">
-                          {ch.name}
-                        </div>
-                        <div className="mt-0.5 text-[12px] tabular-nums text-[var(--ui-text-muted)]">
-                          占比 {assetsHidden ? '••%' : formatPercent(ch.share)}
-                        </div>
-                      </div>
-                      {assetsHidden ? (
-                        <span className="shrink-0 text-[15px] font-medium tabular-nums text-[var(--ui-text-primary)]">
-                          ••••••
-                        </span>
-                      ) : (
-                        <MoneyText
-                          value={formatMoney(ch.remaining_balance, { sign: 'none' })}
-                          size="md"
-                          className="shrink-0 text-[var(--ui-text-primary)]"
-                        />
-                      )}
-                    </button>
+                      <span className="tabular-nums">
+                        {assetsHidden
+                          ? '••••'
+                          : formatMoney(ch.remaining_balance, {
+                              sign: ch.remaining_balance < 0 ? 'auto' : 'none',
+                            })}
+                      </span>
+                      {!assetsHidden && <ChevronRight aria-hidden="true" />}
+                    </Button>
                   );
                 })}
-              </div>
-            )}
-          </section>
 
-          {/* Liability & Credit Accounts Card */}
-          <section aria-label="信用与负债" className="bento-card pt-3.5">
-            <div className="px-4">
-              <SectionLabel
-                title="信用与负债"
-                trailing={
-                  derived.credit && (
-                    <span className="text-[12px] tabular-nums text-[var(--ui-text-muted)]">
-                      额度使用 {assetsHidden ? '••%' : formatPercent(derived.credit.usage)}
-                    </span>
-                  )
-                }
-              />
-            </div>
-            {derived.liabilities.length === 0 ? (
-              <div className="px-4 pb-4 text-[13px] text-[var(--ui-text-muted)]">
-                暂无信用或负债账户
-              </div>
-            ) : (
-              <div>
                 {derived.liabilities.map((ch) => {
                   const pm = paymentMethods.find((p) => p.id === ch.id) ?? null;
-                  const tone =
-                    ch.usage_rate >= 80
-                      ? 'danger'
-                      : ch.usage_rate >= 50
-                        ? 'warning'
-                        : 'lagoon';
                   return (
-                    <button
-                      key={ch.id}
-                      type="button"
+                    <Button
+                      key={`liability-${ch.id}`}
+                      variant="ghost"
+                      className="ld-row"
+                      disabled={assetsHidden}
                       onClick={() => {
+                        if (assetsHidden) return;
                         setCalibrateMode(false);
                         setTargetBalanceStr(ch.current_debt.toFixed(2));
                         setSelected({ kind: 'liability', stat: ch, pm });
                       }}
-                      className="list-row list-row-divider"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
-                        style={{
-                          background: 'color-mix(in oklch, var(--ui-identity-copper) 12%, transparent)',
-                          color: 'var(--ui-identity-copper)',
-                        }}
-                      >
-                        <CreditCard size={17} strokeWidth={1.65} />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-[15px] font-medium leading-5 text-[var(--ui-text-primary)]">
-                            {ch.name}
-                          </span>
-                          {assetsHidden ? (
-                            <span className="shrink-0 text-[15px] font-medium tabular-nums text-[var(--ui-text-primary)]">
-                              ••••••
-                            </span>
-                          ) : (
-                            <MoneyText
-                              value={formatMoney(ch.current_debt, { sign: 'none' })}
-                              size="md"
-                              className="shrink-0 text-[var(--ui-text-primary)]"
-                            />
-                          )}
-                        </div>
-                        {ch.credit_limit > 0 && (
-                          <div className="mt-1.5 flex items-center gap-2">
-                            <div className="flex-1">
-                              <ProgressBar percent={ch.usage_rate} tone={tone} height={3} />
-                            </div>
-                            <span className="shrink-0 text-[11px] tabular-nums text-[var(--ui-text-muted)]">
-                              可用 {mask(ch.remaining_credit)}
-                            </span>
-                          </div>
+                      <CreditCard className="ld-account" aria-hidden="true" />
+                      <span className="ld-label">
+                        {ch.name}
+                        {!assetsHidden && (
+                          <small>
+                            {ch.credit_limit > 0
+                              ? `负债 · 可用 ${formatMoney(ch.remaining_credit, { sign: 'none' })} (${formatPercent(ch.usage_rate)})`
+                              : '负债'}
+                          </small>
                         )}
-                      </div>
-                    </button>
+                      </span>
+                      <span className="tabular-nums">
+                        {assetsHidden
+                          ? '••••'
+                          : `${ch.current_debt > 0 ? '−' : ''}${formatMoney(Math.abs(ch.current_debt), { sign: 'none' })}`}
+                      </span>
+                      {!assetsHidden && <ChevronRight aria-hidden="true" />}
+                    </Button>
                   );
                 })}
-              </div>
+              </>
             )}
-          </section>
-        </div>
-      ) : null}
+          </>
+        ) : null}
+      </div>
 
       {/* Account Action & Calibration Sheet */}
       <FittedSheet
-        open={selected !== null}
+        open={selected !== null && !assetsHidden}
         onClose={() => {
           setSelected(null);
           setCalibrateMode(false);
@@ -514,11 +374,9 @@ export const AssetsPage: FC = () => {
       >
         {selected && (
           <div className="flex flex-col gap-4 pb-2">
-            <div className="surface-group divide-y divide-[var(--ui-border-hairline)] text-[14px]">
-              <div className="flex justify-between px-4 py-2.5">
-                <span className="text-[var(--ui-text-muted)]">
-                  {selected.kind === 'asset' ? '当前余额' : '当前待还'}
-                </span>
+            <div>
+              <div className="ld-setting">
+                <span>{selected.kind === 'asset' ? '当前余额' : '当前待还'}</span>
                 <span className="font-medium tabular-nums">
                   {formatMoney(
                     selected.kind === 'asset'
@@ -529,8 +387,8 @@ export const AssetsPage: FC = () => {
                 </span>
               </div>
               {selected.kind === 'liability' && selected.stat.credit_limit > 0 && (
-                <div className="flex justify-between px-4 py-2.5">
-                  <span className="text-[var(--ui-text-muted)]">授信额度</span>
+                <div className="ld-setting">
+                  <span>授信额度</span>
                   <span className="font-medium tabular-nums">
                     {formatMoney(selected.stat.credit_limit, { sign: 'none' })}
                   </span>
@@ -659,7 +517,7 @@ export const AssetsPage: FC = () => {
           />
 
           <div className="flex flex-col gap-1">
-            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">账户名称</label>
+            <label className="text-[12px] font-medium text-[var(--muted)]">账户名称</label>
             <input
               type="text"
               placeholder={accType === 'asset' ? '例如 招商储蓄卡、支付宝' : '例如 招行信用卡、花呗'}
@@ -670,7 +528,7 @@ export const AssetsPage: FC = () => {
           </div>
 
           <div className="flex flex-col gap-1">
-            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+            <label className="text-[12px] font-medium text-[var(--muted)]">
               {accType === 'asset' ? '初始余额（元）' : '初始欠款（元）'}
             </label>
             <input
@@ -684,7 +542,7 @@ export const AssetsPage: FC = () => {
 
           {accType === 'liability' && (
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
+              <label className="text-[12px] font-medium text-[var(--muted)]">
                 信用额度（元，无则填 0）
               </label>
               <input
@@ -697,7 +555,7 @@ export const AssetsPage: FC = () => {
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 hairline-t">
+          <div className="flex justify-end gap-2 pt-3 hairline-t">
             <Button
               type="button"
               variant="subtle"

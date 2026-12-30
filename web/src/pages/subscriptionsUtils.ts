@@ -217,3 +217,83 @@ export function buildSubscriptionSections(
 
   return sections;
 }
+
+export interface MonthRenewalDay {
+  day: number;
+  items: Subscription[];
+  cnyTotalCents: number;
+}
+
+export interface MonthRenewalSchedule {
+  year: number;
+  monthIndex: number; // 0-based
+  daysCount: number;
+  firstWeekdayCol: number; // 1=Mon..7=Sun
+  byDay: Map<number, MonthRenewalDay>;
+  monthTotalCents: number;
+}
+
+/**
+ * Computes exact renewal dates & per-item converted CNY totals for all active
+ * subscriptions within a given calendar month (supports weekly/monthly/quarterly/yearly
+ * and clamps billing_day to month-end).
+ */
+export function buildMonthRenewalSchedule(
+  subs: Subscription[],
+  year: number,
+  monthIndex: number,
+  usdCnyRate = 7.25
+): MonthRenewalSchedule {
+  const daysCount = daysInMonth(year, monthIndex);
+  const firstJsDay = new Date(year, monthIndex, 1).getDay(); // 0=Sun..6=Sat
+  const firstWeekdayCol = firstJsDay === 0 ? 7 : firstJsDay;
+  const byDay = new Map<number, MonthRenewalDay>();
+  let monthTotalCents = 0;
+
+  const pushHit = (day: number, sub: Subscription) => {
+    if (day < 1 || day > daysCount) return;
+    const cnyCents = toCnyCents(sub.amount_cents, sub.currency, usdCnyRate);
+    monthTotalCents += cnyCents;
+    let bucket = byDay.get(day);
+    if (!bucket) {
+      bucket = { day, items: [], cnyTotalCents: 0 };
+      byDay.set(day, bucket);
+    }
+    bucket.items.push(sub);
+    bucket.cnyTotalCents += cnyCents;
+  };
+
+  for (const sub of subs) {
+    if (sub.status !== 'active') continue;
+    const cycle = sub.billing_cycle ?? 'monthly';
+    if (cycle === 'monthly') {
+      pushHit(Math.min(sub.billing_day, daysCount), sub);
+    } else if (cycle === 'yearly') {
+      const targetMonth = Math.min(12, Math.max(1, sub.billing_month ?? 1)) - 1;
+      if (targetMonth === monthIndex) {
+        pushHit(Math.min(sub.billing_day, daysCount), sub);
+      }
+    } else if (cycle === 'quarterly') {
+      const offset = Math.min(3, Math.max(1, sub.billing_month ?? 1)) - 1;
+      if (monthIndex % 3 === offset) {
+        pushHit(Math.min(sub.billing_day, daysCount), sub);
+      }
+    } else if (cycle === 'weekly') {
+      const targetJsDay = sub.billing_day % 7; // 1=Mon..7=Sun -> 1..6,0
+      for (let d = 1; d <= daysCount; d++) {
+        if (new Date(year, monthIndex, d).getDay() === targetJsDay) {
+          pushHit(d, sub);
+        }
+      }
+    }
+  }
+
+  return {
+    year,
+    monthIndex,
+    daysCount,
+    firstWeekdayCol,
+    byDay,
+    monthTotalCents,
+  };
+}

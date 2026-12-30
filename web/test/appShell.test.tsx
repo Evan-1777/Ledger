@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { OverlayStackProvider } from '../src/components/OverlayStack';
-import { AppShell, useAppShell } from '../src/components/AppShell';
+import { AppShell, SettingsTriggerButton, useAppShell } from '../src/components/AppShell';
 import type { NavTab } from '../src/components/AppShell';
 import { ConfirmDialog, FittedSheet, MobileHeader } from '../src/components/primitives';
 import { lifecycle } from '../src/native/lifecycle';
@@ -50,15 +50,26 @@ describe('Mobile-only AppShell & Back-Button Arbitration', () => {
     vi.restoreAllMocks();
   });
 
-  it('switches tabs via pure 5-tab bottom bar, triggers record host, and arbitrates back button', async () => {
+  it('switches 4 main tabs + central entry dock, opens independent Settings, and arbitrates back button', async () => {
     const user = userEvent.setup();
     const TestPage = ({ tab }: { tab: NavTab }) => {
-      const { openCreateRecord, jumpToStream } = useAppShell();
+      const { openCreateRecord, jumpToStream, closeSettings } = useAppShell();
       const [sheetOpen, setSheetOpen] = useState(false);
       const [confirmOpen, setConfirmOpen] = useState(false);
       return (
         <div>
-          <MobileHeader title={`页面:${tab}`} />
+          <MobileHeader
+            title={`页面:${tab}`}
+            actions={
+              tab === 'settings' ? (
+                <button type="button" onClick={closeSettings}>
+                  返回来源页
+                </button>
+              ) : (
+                <SettingsTriggerButton />
+              )
+            }
+          />
           <button type="button" onClick={() => setSheetOpen(true)}>
             打开抽屉
           </button>
@@ -107,18 +118,29 @@ describe('Mobile-only AppShell & Back-Button Arbitration', () => {
     );
 
     expect(screen.getByTestId('mobile-app-frame')).toBeInTheDocument();
-    // Bottom tab bar stays pure 5 tabs (no squeezed create button in tab bar)
     const nav = screen.getByRole('navigation', { name: '主导航' });
     expect(nav.querySelectorAll('button')).toHaveLength(5);
 
-    // Open record host via page trigger
-    await user.click(screen.getByRole('button', { name: '触发记账' }));
+    // Open record host via central dock '+' button
+    await user.click(screen.getByRole('button', { name: '记一笔' }));
     expect(screen.getByTestId('record-host')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '关闭记账' }));
     expect(screen.queryByTestId('record-host')).not.toBeInTheDocument();
 
     // Switch to stats tab
     await user.click(screen.getByRole('button', { name: '统计' }));
+    expect(screen.getByRole('heading', { name: '页面:stats' })).toBeInTheDocument();
+
+    // Open Settings via topbar gear button -> Settings page mounts & hides dock
+    await user.click(screen.getByRole('button', { name: '设置' }));
+    expect(screen.getByTestId('settings-page-host')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '页面:settings' })).toBeInTheDocument();
+
+    // Hardware back from Settings returns to stats tab
+    backCallback?.();
+    await waitFor(() => {
+      expect(screen.queryByTestId('settings-page-host')).not.toBeInTheDocument();
+    });
     expect(screen.getByRole('heading', { name: '页面:stats' })).toBeInTheDocument();
 
     // Open overlay sheet, press hardware back -> closes sheet first

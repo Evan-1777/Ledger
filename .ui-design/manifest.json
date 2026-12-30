@@ -1,8 +1,8 @@
 {
   "name": "ui-design-spec",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "theme": "mono",
-  "exportedAt": "2026-12-29T13:51:19.117Z",
+  "exportedAt": "2026-12-30T01:16:34.984Z",
   "overrides": {
     "font": [
       "--ui-override-font-sans",
@@ -19,8 +19,8 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "930f54599c64ec30f5e84a8eca8fda578acba1002b707d9f33159a757584f685",
-      "bytes": 2095
+      "sha256": "d3c96859dd566962f20b26e7f855e7846ee161f23e7e2a977d810078c1be0a6d",
+      "bytes": 2099
     },
     "primitives/primitives.css": {
       "sha256": "d144be5d4745801a1eeab193da2bd745fc944a8718711b427b348ecb5aa18db3",
@@ -155,8 +155,8 @@
       "bytes": 5599
     },
     "spec/01-foundations.md": {
-      "sha256": "708d5a627b8f2047c5d9432c188faaa07b560f2318475a80168942bd67ddbdb9",
-      "bytes": 12536
+      "sha256": "5c2aaba75743cbe0b9f403ff8324c155e51b02badc347f9a556e38103442b9fb",
+      "bytes": 12155
     },
     "spec/02-layout.md": {
       "sha256": "8ae30c6ba415f05489cb180af3475ef8663ce709b794900afe164ad5ab5e86db",
@@ -179,16 +179,16 @@
       "bytes": 5045
     },
     "spec/07-migration.md": {
-      "sha256": "630f54ee09e67dedfc865c12c4b7cb375def4b59acd05e892b4490cf4297805d",
-      "bytes": 8553
+      "sha256": "7a83fd027cde56b40e7cad870128a736c40f97dd966ffec95fef44177b889551",
+      "bytes": 8745
     },
     "tokens/tokens.css": {
       "sha256": "cccf46b1f0f0d3ac5402b354f8b804b7ca2bb404899d9e038b8f75f38f8cb7e6",
       "bytes": 15632
     },
     "tokens/tokens.json": {
-      "sha256": "a25384eee7e71ae43d0ccf7f0c91147b9718ab68553b52b9af7dbe445a0b28c9",
-      "bytes": 12437
+      "sha256": "f55d6a2308aae0f5833aacb79c2c79ee25cd815e5398fcf161b9516ff0b38cfa",
+      "bytes": 12439
     }
   }
 }

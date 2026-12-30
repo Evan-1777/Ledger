@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpRight,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   Cloud,
   CloudOff,
   Copy,
   Pencil,
-  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -16,17 +19,19 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Button, SegmentedControl } from '../ui';
+import { Button, Input, SegmentedControl } from '../ui';
 import type { SegmentedOption } from '../ui';
 import { api } from '../lib/api';
 import type { Transaction, TransactionQuery } from '../lib/api';
-import { formatAmount, formatMoney } from '../lib/format';
+import { formatAmount } from '../lib/format';
 import { lifecycle } from '../native/lifecycle';
 import {
   buildMetaParts,
   buildQuerySummary,
+  daysToCoverMonth,
   formatEarlierDate,
   formatTime,
+  getMonthDaysCount,
   getNetEffectiveAmount,
   getRefundAmount,
   groupTransactionsByDay,
@@ -34,18 +39,21 @@ import {
   isPartiallyRefunded,
   isRefunded,
   isUnfilteredQuery,
+  listRecentMonths,
+  summarizeMonthTransactions,
   toLocalDateKey,
+  toLocalMonthKey,
 } from './streamUtils';
 import { useLedger } from '../state/LedgerContext';
 import { useMobileClient } from '../state/MobileClientContext';
-import { useAppShell } from '../components/AppShell';
+import { SettingsTriggerButton, useAppShell } from '../components/AppShell';
+import { DailySpendPlot, Figure, money, monthName } from '../components/ledger/Transactions';
 import {
-  CategoryAvatar,
+  CategoryGlyph,
   ConfirmDialog,
   EmptyState,
   ErrorState,
   FittedSheet,
-  MobileHeader,
   MoneyText,
   Skeleton,
 } from '../components/primitives';
@@ -74,11 +82,12 @@ export const StreamPage: FC = () => {
     transactionsLoading,
     transactionsLoaded,
     transactionsError,
+    txWindowDays,
     txHasMore,
     txLatestOlderAt,
     transactionsExpanding,
+    ensureTransactionWindowDays,
     loadMoreTransactions,
-    statsSummary,
     setTransactionQuery,
     refreshTransactions,
     onTransactionMutated,
@@ -92,16 +101,27 @@ export const StreamPage: FC = () => {
     openEditRecord,
     openDuplicateRecord,
     setFabHidden,
+    scrollContainerRef,
   } = useAppShell();
 
   const mobileClient = useMobileClient();
 
-  // Search with 300ms debounce
+  const now = useMemo(() => new Date(), []);
+  const currentMonth = useMemo(() => toLocalMonthKey(now), [now]);
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [monthSheetOpen, setMonthSheetOpen] = useState(false);
+
+  // Search mode (global search across all dates, explicitly labeled)
+  const [searchOpen, setSearchOpen] = useState(Boolean(transactionQuery.q));
   const [searchInput, setSearchInput] = useState(transactionQuery.q ?? '');
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setSearchInput(transactionQuery.q ?? '');
+    if (transactionQuery.q) {
+      setSearchOpen(true);
+    }
   }, [transactionQuery.q]);
 
   const handleSearchChange = (value: string) => {
@@ -112,10 +132,13 @@ export const StreamPage: FC = () => {
     }, 300);
   };
 
-  const clearSearch = () => {
+  const exitSearch = () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    setSearchOpen(false);
     setSearchInput('');
-    setTransactionQuery({ ...transactionQuery, q: undefined });
+    if (transactionQuery.q) {
+      setTransactionQuery({ ...transactionQuery, q: undefined });
+    }
   };
 
   useEffect(() => {
@@ -135,6 +158,7 @@ export const StreamPage: FC = () => {
 
   const applyFilter = () => {
     setTransactionQuery({ ...draftQuery, q: searchInput.trim() || undefined });
+    setSelectedDay(null);
     setFilterOpen(false);
   };
 
@@ -142,12 +166,15 @@ export const StreamPage: FC = () => {
     const next: TransactionQuery = { type: 'all', q: searchInput.trim() || undefined };
     setDraftQuery(next);
     setTransactionQuery(next);
+    setSelectedDay(null);
     setFilterOpen(false);
   };
 
   const clearAllFilters = () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    setSearchOpen(false);
     setSearchInput('');
+    setSelectedDay(null);
     setTransactionQuery({ type: 'all' });
   };
 
@@ -158,7 +185,6 @@ export const StreamPage: FC = () => {
   const [actionBusy, setActionBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
 
-  // Sync selectedTx with fresh list data
   useEffect(() => {
     if (!selectedTx) return;
     const fresh = transactions.find((t) => t.id === selectedTx.id);
@@ -194,17 +220,74 @@ export const StreamPage: FC = () => {
     );
   };
 
+  const unfiltered = isUnfilteredQuery(transactionQuery);
+  const isGlobalSearch = searchOpen || Boolean(transactionQuery.q?.trim());
+
+  // Ensure unfiltered window covers from target month's 1st day through today
+  const neededDays = useMemo(
+    () => daysToCoverMonth(selectedMonth, now),
+    [selectedMonth, now]
+  );
+
+  useEffect(() => {
+    if (!unfiltered || isGlobalSearch) return;
+    ensureTransactionWindowDays?.(neededDays);
+  }, [unfiltered, isGlobalSearch, neededDays, ensureTransactionWindowDays]);
+
+  const effectiveCoveredDays =
+    txWindowDays ?? (txHasMore === false ? Number.POSITIVE_INFINITY : 30);
+  const monthCovered =
+    !unfiltered ||
+    txHasMore === false ||
+    effectiveCoveredDays >= neededDays;
+
   const excludedCategoryIds = useMemo(
     () => new Set(categories.filter((c) => c.exclude_from_stats).map((c) => c.id)),
     [categories]
   );
 
-  const dayGroups = useMemo(
-    () => groupTransactionsByDay(transactions, excludedCategoryIds),
-    [transactions, excludedCategoryIds]
+  const monthSummary = useMemo(
+    () => summarizeMonthTransactions(transactions, selectedMonth, excludedCategoryIds, now),
+    [transactions, selectedMonth, excludedCategoryIds, now]
   );
 
-  const unfiltered = isUnfilteredQuery(transactionQuery);
+  const visibleTransactions = useMemo(() => {
+    if (isGlobalSearch) return transactions;
+    if (selectedDay === null) return monthSummary.monthRows;
+    return monthSummary.monthRows.filter(
+      (tx) => Number(toLocalDateKey(tx.transacted_at).slice(8, 10)) === selectedDay
+    );
+  }, [isGlobalSearch, transactions, selectedDay, monthSummary.monthRows]);
+
+  const shownTotals = useMemo(() => {
+    if (selectedDay === null) {
+      return {
+        expenseCents: monthSummary.expenseCents,
+        incomeCents: monthSummary.incomeCents,
+        balanceCents: monthSummary.balanceCents,
+      };
+    }
+    let expenseCents = 0;
+    let incomeCents = 0;
+    for (const tx of visibleTransactions) {
+      if (excludedCategoryIds.has(tx.category_id)) continue;
+      const netCents = Math.round(getNetEffectiveAmount(tx) * 100);
+      if (netCents <= 0) continue;
+      if (tx.type === 'expense') expenseCents += netCents;
+      else if (tx.type === 'income') incomeCents += netCents;
+    }
+    return {
+      expenseCents,
+      incomeCents,
+      balanceCents: incomeCents - expenseCents,
+    };
+  }, [selectedDay, monthSummary, visibleTransactions, excludedCategoryIds]);
+
+  const dayGroups = useMemo(
+    () => groupTransactionsByDay(visibleTransactions, excludedCategoryIds, now),
+    [visibleTransactions, excludedCategoryIds, now]
+  );
+
   const activeSummaryChips = useMemo(
     () => buildQuerySummary(transactionQuery, categories, paymentMethods),
     [transactionQuery, categories, paymentMethods]
@@ -218,7 +301,18 @@ export const StreamPage: FC = () => {
     return n;
   }, [transactionQuery]);
 
-  const currentMonthLabel = `${new Date().getMonth() + 1}月`;
+  const selectableMonths = useMemo(() => {
+    const set = new Set(listRecentMonths(now, 12));
+    set.add(selectedMonth);
+    for (const tx of transactions) {
+      const mk = toLocalDateKey(tx.transacted_at).slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(mk)) set.add(mk);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [now, selectedMonth, transactions]);
+
+  const monthDaysCount = getMonthDaysCount(selectedMonth);
+  const lastDay = selectedMonth === currentMonth ? now.getDate() : monthDaysCount;
 
   // Refund handlers
   const handleRefundSubmit = async () => {
@@ -378,7 +472,7 @@ export const StreamPage: FC = () => {
           }
         }}
         aria-label={`同步状态：${label}`}
-        className="soft-tag cursor-pointer !py-1 !px-2"
+        className="soft-tag cursor-pointer !py-1 !px-2 mr-1"
         data-tone={tone === 'default' ? undefined : tone}
       >
         <Icon
@@ -414,154 +508,89 @@ export const StreamPage: FC = () => {
 
   return (
     <div className="mobile-dock-clearance">
-      <MobileHeader
-        title="账目流水"
-        subtitle={<span className="hidden min-[360px]:inline">{currentMonthLabel}</span>}
-        scrolled={scrolled}
-        actions={
+      <header className="ld-header" data-scrolled={scrolled ? 'true' : undefined}>
+        {searchOpen ? (
           <>
+            <Button iconOnly variant="ghost" aria-label="退出搜索" onClick={exitSearch}>
+              <ArrowLeft aria-hidden="true" />
+            </Button>
+            <Input
+              autoFocus
+              aria-label="搜索账单"
+              placeholder="搜索全部流水：备注、分类或账户"
+              clearable
+              value={searchInput}
+              onClear={() => handleSearchChange('')}
+              onChange={(e) => handleSearchChange(e.target.value)}
+            />
+          </>
+        ) : (
+          <>
+            <h1 className="sr-only">流水</h1>
+            <Button
+              variant="ghost"
+              className="ld-month"
+              aria-label={`选择月份，当前 ${monthName(selectedMonth)}`}
+              onClick={() => setMonthSheetOpen(true)}
+            >
+              {monthName(selectedMonth)}
+              <ChevronDown aria-hidden="true" />
+            </Button>
+            <div className="ld-end" />
             {renderSyncPill()}
             <Button
-              variant={batchMode ? 'solid' : 'ghost'}
-              size="sm"
               iconOnly
+              variant="ghost"
+              aria-label="搜索"
+              onClick={() => setSearchOpen(true)}
+            >
+              <Search aria-hidden="true" />
+            </Button>
+            <Button
+              iconOnly
+              variant={activeFilterCount > 0 ? 'subtle' : 'ghost'}
+              aria-label={activeFilterCount > 0 ? `筛选账单（已选 ${activeFilterCount} 项）` : '筛选账单'}
+              onClick={openFilterSheet}
+            >
+              <SlidersHorizontal aria-hidden="true" />
+            </Button>
+            <Button
+              iconOnly
+              variant={batchMode ? 'subtle' : 'ghost'}
               aria-label={batchMode ? '退出批量选择' : '批量选择'}
               onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
             >
-              <CheckSquare size={17} strokeWidth={1.6} aria-hidden="true" />
+              <CheckSquare aria-hidden="true" />
             </Button>
-            {!batchMode && (
-              <Button
-                variant="solid"
-                size="sm"
-                aria-label="记一笔"
-                onClick={() => openCreateRecord()}
-              >
-                <Plus size={14} strokeWidth={2.1} aria-hidden="true" />
-                记一笔
-              </Button>
-            )}
+            <SettingsTriggerButton />
           </>
-        }
-      />
-
-      <div className="flex flex-col gap-3.5 px-4 pt-1">
-        {/* Sculpted Monthly Cashflow Card */}
-        {unfiltered && statsSummary && (
-          <section aria-label="本月收支概览" className="bento-card p-5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('stats')}
-              className="flex w-full flex-col text-left active:opacity-85"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-medium text-[var(--ui-text-muted)]">
-                  本月支出
-                </span>
-                <span className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-[var(--ui-text-muted)]">
-                  <span>收支统计</span>
-                  <ChevronRight size={13} strokeWidth={1.7} aria-hidden="true" />
-                </span>
-              </div>
-
-              <div className="mt-1">
-                <MoneyText
-                  value={formatMoney(statsSummary.month_expense, { sign: 'none' })}
-                  size="hero"
-                  className="text-[var(--ui-text-primary)]"
-                />
-              </div>
-
-              <div className="mt-4 grid grid-cols-2 gap-2.5">
-                <div className="rounded-[13px] bg-[var(--card-inset-bg)] px-3.5 py-2.5">
-                  <div className="text-[11px] text-[var(--ui-text-muted)]">本月收入</div>
-                  <div className="mt-0.5 truncate">
-                    <MoneyText
-                      value={formatMoney(statsSummary.month_income, { sign: 'none' })}
-                      size="md"
-                      className="text-[var(--fin-income)]"
-                    />
-                  </div>
-                </div>
-                <div className="rounded-[13px] bg-[var(--card-inset-bg)] px-3.5 py-2.5">
-                  <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--ui-text-muted)]">
-                    <span>本月结余</span>
-                    {statsSummary.month_income > 0 && (
-                      <span className="tabular-nums text-[10.5px] text-[var(--ui-text-quaternary)]">
-                        {statsSummary.savings_rate.toFixed(0)}%
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 truncate">
-                    <MoneyText
-                      value={formatMoney(statsSummary.month_balance)}
-                      size="md"
-                      className="text-[var(--ui-text-primary)]"
-                    />
-                  </div>
-                </div>
-              </div>
-            </button>
-          </section>
         )}
+      </header>
 
-        {/* Elevated Search & Filter Strip */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search
-              size={14}
-              strokeWidth={1.7}
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ui-text-quaternary)]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="搜索账单"
-              value={searchInput}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="搜索用途、分类"
-              className="mobile-search-field"
-            />
-            {searchInput && (
+      <div className="ld-page">
+        {/* Global Search Scope Banner */}
+        {isGlobalSearch && (
+          <div className="flex items-center justify-between gap-2 pb-3 text-[13px] text-[var(--muted)]">
+            <span>
+              {transactionQuery.q?.trim()
+                ? `全部时间搜索「${transactionQuery.q.trim()}」 · ${visibleTransactions.length} 笔`
+                : '输入关键词搜索全部时间流水'}
+            </span>
+            {activeSummaryChips.length > 0 && (
               <button
                 type="button"
-                aria-label="清空搜索"
-                onClick={clearSearch}
-                className="touch-target absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--ui-text-muted)]"
+                onClick={clearAllFilters}
+                className="text-[12px] font-medium text-[var(--ui-text-secondary)] underline underline-offset-2"
               >
-                <X size={13} strokeWidth={1.8} aria-hidden="true" />
+                清除条件
               </button>
             )}
           </div>
+        )}
 
-          <button
-            type="button"
-            aria-label="筛选账单"
-            onClick={openFilterSheet}
-            data-active={activeFilterCount > 0 ? 'true' : 'false'}
-            className="inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-[13px] px-3 text-[12.5px] font-medium transition-colors"
-            style={{
-              background:
-                activeFilterCount > 0 ? 'var(--ui-accent-solid)' : 'var(--card-bg)',
-              color:
-                activeFilterCount > 0 ? 'var(--ui-accent-contrast)' : 'var(--ui-text-secondary)',
-              boxShadow:
-                activeFilterCount > 0
-                  ? 'none'
-                  : '0 0 0 0.5px var(--ui-border-hairline), var(--ui-shadow-control)',
-            }}
-          >
-            <SlidersHorizontal size={14} strokeWidth={1.65} aria-hidden="true" />
-            <span>筛选</span>
-            {activeFilterCount > 0 && (
-              <span className="tabular-nums text-[11px] opacity-85">{activeFilterCount}</span>
-            )}
-          </button>
-        </div>
-
-        {/* Active filter summary pills */}
-        {!unfiltered && (
-          <div className="flex flex-wrap items-center gap-1.5 px-1">
+        {/* Active Filter Summary Chips (when filtered without global search) */}
+        {!unfiltered && !isGlobalSearch && (
+          <div className="flex flex-wrap items-center gap-1.5 pb-2">
             {activeSummaryChips.map((chip) => (
               <span key={chip} className="soft-tag">
                 {chip}
@@ -570,28 +599,104 @@ export const StreamPage: FC = () => {
             <button
               type="button"
               onClick={clearAllFilters}
-              className="text-[12px] font-medium text-[var(--ui-text-muted)] underline underline-offset-2 px-1"
+              className="px-1 text-[12px] font-medium text-[var(--muted)] underline underline-offset-2"
             >
               清除筛选
             </button>
           </div>
         )}
 
-        {/* Main Transaction Day Cards */}
-        {!transactionsLoaded && transactionsLoading ? (
-          <div className="flex flex-col gap-3">
-            <Skeleton className="h-32 w-full rounded-[20px]" />
-            <Skeleton className="h-44 w-full rounded-[20px]" />
+        {/* Monthly Overview & Interactive Daily Spend Plot */}
+        {!isGlobalSearch && (
+          !monthCovered || (!transactionsLoaded && transactionsLoading) ? (
+            <section aria-label="月度概览加载中" className="ld-overview">
+              <Skeleton className="h-4 w-16" />
+              <Skeleton className="mt-2 h-11 w-48" />
+              <Skeleton className="mt-4 h-4 w-44" />
+              <Skeleton className="mt-6 h-24 w-full" />
+            </section>
+          ) : (
+            <section aria-label="月度收支概览" className="ld-overview">
+              <div className="ld-line">
+                <div>
+                  <h2>{selectedDay ? `${selectedDay} 日支出` : '月支出'}</h2>
+                  <Figure cents={shownTotals.expenseCents} />
+                </div>
+                {selectedDay !== null ? (
+                  <Button
+                    variant="subtle"
+                    className="ld-link"
+                    onClick={() => setSelectedDay(null)}
+                  >
+                    整月
+                    <X aria-hidden="true" />
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    className="ld-link"
+                    onClick={() => setActiveTab('stats')}
+                  >
+                    收支分析
+                    <ChevronRight aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+
+              <div className="ld-summary">
+                <span>
+                  <ArrowDownLeft className="ld-gain" aria-hidden="true" />
+                  收入 <b>{money(shownTotals.incomeCents)}</b>
+                </span>
+                <span>
+                  <ArrowUpRight aria-hidden="true" />
+                  结余{' '}
+                  <b>
+                    {shownTotals.balanceCents < 0 ? '−' : ''}
+                    {money(shownTotals.balanceCents)}
+                  </b>
+                </span>
+              </div>
+
+              <DailySpendPlot
+                daily={monthSummary.dailyExpenseCents}
+                day={selectedDay}
+                last={lastDay}
+                onSelectDay={(nextDay) => {
+                  lifecycle.impactLight();
+                  setSelectedDay(nextDay);
+                }}
+              />
+            </section>
+          )
+        )}
+
+        {/* Transaction Day Groups */}
+        {(!transactionsLoaded && transactionsLoading) || (!isGlobalSearch && !monthCovered) ? (
+          <div className="flex flex-col gap-3 pt-2">
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
           </div>
         ) : transactionsError && transactions.length === 0 ? (
           <ErrorState message={transactionsError} onRetry={() => void refreshTransactions()} />
         ) : dayGroups.length === 0 ? (
           <EmptyState
-            title={unfiltered ? '还没有账单记录' : '没有匹配的账单'}
+            title={
+              selectedDay !== null
+                ? `${selectedDay} 日暂无流水`
+                : unfiltered
+                  ? `${monthName(selectedMonth)}暂无流水`
+                  : '没有符合条件的流水'
+            }
             action={
-              unfiltered ? (
+              selectedDay !== null ? (
+                <Button variant="subtle" size="sm" onClick={() => setSelectedDay(null)}>
+                  查看整月
+                </Button>
+              ) : unfiltered ? (
                 <Button variant="solid" size="sm" onClick={() => openCreateRecord()}>
-                  记第一笔
+                  记一笔
                 </Button>
               ) : (
                 <Button variant="subtle" size="sm" onClick={clearAllFilters}>
@@ -601,157 +706,134 @@ export const StreamPage: FC = () => {
             }
           />
         ) : (
-          <div className="flex flex-col gap-3">
-            {dayGroups.map((group) => (
-              <section
-                key={group.dateKey}
-                aria-label={group.dayInfo.primary}
-                className="bento-card"
-              >
-                {/* Day Card Header */}
-                <div className="flex items-baseline justify-between gap-2 px-4 py-2.5 hairline-b">
-                  <div className="flex items-baseline gap-1.5 min-w-0">
-                    <span className="text-[12.5px] font-medium text-[var(--ui-text-primary)]">
-                      {group.dayInfo.primary}
-                    </span>
-                    {group.dayInfo.sub && (
-                      <span className="text-[11.5px] text-[var(--ui-text-quaternary)]">
-                        {group.dayInfo.sub}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2.5 shrink-0 text-[11.5px] text-[var(--ui-text-muted)] tabular-nums">
-                    {group.incomeTotal > 0 && (
-                      <span className="text-[var(--fin-income)]">
-                        +{formatMoney(group.incomeTotal, { sign: 'none' })}
-                      </span>
-                    )}
-                    {group.expenseTotal > 0 && (
-                      <span>−{formatMoney(group.expenseTotal, { sign: 'none' })}</span>
-                    )}
-                  </div>
-                </div>
+          <div>
+            {dayGroups.map((group) => {
+              const netDayCents = Math.round((group.incomeTotal - group.expenseTotal) * 100);
+              const dayNetText =
+                group.incomeTotal === 0 && group.expenseTotal === 0
+                  ? ''
+                  : `${netDayCents < 0 ? '−' : '+'}${money(netDayCents)}`;
+              const isTodayOrYesterday =
+                group.dayInfo.primary === '今天' || group.dayInfo.primary === '昨天';
+              const subDateText = isTodayOrYesterday
+                ? group.dayInfo.sub.split(' ')[0] ?? group.dayInfo.sub
+                : group.dayInfo.sub;
 
-              {/* Day Rows with 0.5px inset dividers */}
-              <div>
-                {group.items.map((tx) => {
-                  const formatted = formatAmount(tx.amount, tx.type, tx.amount_cents);
-                  const refunded = isRefunded(tx);
-                  const fullRef = isFullyRefunded(tx);
-                  const partRef = isPartiallyRefunded(tx);
-                  const netAmt = getNetEffectiveAmount(tx);
-                  const refundAmt = getRefundAmount(tx);
-                  const meta = buildMetaParts(tx).join(' · ');
-                  const isSelected = selectedIds.includes(tx.id);
-                  const amountColor =
-                    fullRef
-                      ? 'var(--ui-text-quaternary)'
+              return (
+                <section
+                  key={group.dateKey}
+                  aria-label={group.dayInfo.primary}
+                  className="ld-day"
+                >
+                  <h2>
+                    <strong>{group.dayInfo.primary}</strong>
+                    {subDateText && <span>{subDateText}</span>}
+                    {dayNetText && <span className="ld-end">{dayNetText}</span>}
+                  </h2>
+
+                  {group.items.map((tx) => {
+                    const formatted = formatAmount(tx.amount, tx.type, tx.amount_cents);
+                    const refunded = isRefunded(tx);
+                    const fullRef = isFullyRefunded(tx);
+                    const partRef = isPartiallyRefunded(tx);
+                    const netAmt = getNetEffectiveAmount(tx);
+                    const refundAmt = getRefundAmount(tx);
+                    const meta = buildMetaParts(tx).join(' · ');
+                    const isSelected = selectedIds.includes(tx.id);
+                    const amountClass = fullRef
+                      ? 'ld-muted-ink line-through'
                       : tx.type === 'income'
-                        ? 'var(--fin-income)'
+                        ? 'ld-gain'
                         : tx.type === 'repayment'
-                          ? 'var(--fin-repay)'
-                          : tx.type === 'transfer'
-                            ? 'var(--fin-transfer)'
-                            : 'var(--fin-expense)';
+                          ? 'ld-repay'
+                          : '';
 
-                  return (
-                    <button
-                      key={tx.id}
-                      type="button"
-                      onClick={() => {
-                        if (batchMode) {
-                          toggleSelectTx(tx.id);
-                        } else {
-                          setRefundMode(false);
-                          setRefundAmountStr('');
-                          setSelectedTx(tx);
-                        }
-                      }}
-                      className={`list-row list-row-divider ${isSelected ? 'list-row--selected' : ''}`}
-                    >
-                      {batchMode ? (
-                        <span
-                          aria-hidden="true"
-                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors"
-                          style={{
-                            borderColor: isSelected
-                              ? 'var(--ui-accent-solid)'
-                              : 'var(--ui-border-strong)',
-                            background: isSelected ? 'var(--ui-accent-solid)' : 'transparent',
-                            color: 'var(--ui-accent-contrast)',
-                          }}
-                        >
-                          {isSelected && <Check size={12} strokeWidth={2.5} />}
-                        </span>
-                      ) : (
-                        <CategoryAvatar name={tx.category_name} type={tx.type} size={36} />
-                      )}
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[15px] font-medium leading-5 text-[var(--ui-text-primary)]">
-                            {tx.description || tx.tag_name || tx.category_name}
+                    return (
+                      <Button
+                        key={tx.id}
+                        variant="ghost"
+                        className={`ld-row ${isSelected ? 'ld-row--selected' : ''}`}
+                        onClick={() => {
+                          if (batchMode) {
+                            toggleSelectTx(tx.id);
+                          } else {
+                            setRefundMode(false);
+                            setRefundAmountStr('');
+                            setSelectedTx(tx);
+                          }
+                        }}
+                      >
+                        {batchMode ? (
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors mx-1"
+                            style={{
+                              borderColor: isSelected
+                                ? 'var(--pine)'
+                                : 'var(--ui-border-strong)',
+                              background: isSelected ? 'var(--pine)' : 'transparent',
+                              color: 'var(--ui-accent-contrast)',
+                            }}
+                          >
+                            {isSelected && <Check size={12} strokeWidth={2.5} />}
                           </span>
-                          {fullRef && (
-                            <span className="soft-tag shrink-0">已退款</span>
-                          )}
-                          {partRef && (
-                            <span className="soft-tag shrink-0" data-tone="warning">
-                              退 ¥{refundAmt.toFixed(2)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 truncate text-[12px] leading-4 text-[var(--ui-text-muted)]">
-                          {meta}
-                        </div>
-                      </div>
+                        ) : (
+                          <CategoryGlyph name={tx.category_name} type={tx.type} size={24} />
+                        )}
 
-                      <div className="shrink-0 text-right tabular-nums">
-                        {partRef ? (
-                          <div className="flex flex-col items-end">
-                            <MoneyText
-                              value={`${formatted.sign}¥${netAmt.toLocaleString('zh-CN', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}`}
-                              size="md"
-                              style={{ color: amountColor }}
-                            />
-                            <span className="text-[11px] leading-4 text-[var(--ui-text-quaternary)] line-through">
+                        <span className="ld-label">
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span>{tx.description || tx.tag_name || tx.category_name}</span>
+                            {fullRef && <span className="soft-tag">已退款</span>}
+                            {partRef && (
+                              <span className="soft-tag" data-tone="warning">
+                                退 ¥{refundAmt.toFixed(2)}
+                              </span>
+                            )}
+                          </span>
+                          <small>{meta}</small>
+                        </span>
+
+                        <span className={`shrink-0 text-right tabular-nums ${amountClass}`}>
+                          {partRef ? (
+                            <span className="flex flex-col items-end">
+                              <span>
+                                {formatted.sign}¥
+                                {netAmt.toLocaleString('zh-CN', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </span>
+                              <small className="line-through text-[11px] text-[var(--muted)]">
+                                {formatted.formattedText}
+                              </small>
+                            </span>
+                          ) : (
+                            <span className={refunded ? 'line-through' : undefined}>
                               {formatted.formattedText}
                             </span>
-                          </div>
-                        ) : (
-                          <MoneyText
-                            value={formatted.formattedText}
-                            size="md"
-                            className={refunded ? 'line-through' : undefined}
-                            style={{ color: amountColor }}
-                          />
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+                          )}
+                        </span>
+                      </Button>
+                    );
+                  })}
+                </section>
+              );
+            })}
 
-          {/* Load More Older Window */}
-          {unfiltered && txHasMore && (
-            <div className="flex justify-center pt-2 pb-1">
-              <Button
-                variant="subtle"
-                size="sm"
-                loading={transactionsExpanding}
-                onClick={() => void loadMoreTransactions()}
-              >
-                {txLatestOlderAt
-                  ? `加载更早账单（${formatEarlierDate(txLatestOlderAt)}）`
-                  : '加载更早账单'}
-              </Button>
-            </div>
-          )}
+            {/* Load earlier records hint when unfiltered and older records exist */}
+            {unfiltered && !isGlobalSearch && txHasMore && txLatestOlderAt && (
+              <div className="flex justify-center pt-4 pb-1">
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  loading={transactionsExpanding}
+                  onClick={() => void loadMoreTransactions()}
+                >
+                  加载更早账单（{formatEarlierDate(txLatestOlderAt)}）
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -759,7 +841,7 @@ export const StreamPage: FC = () => {
       {/* Conditional Floating Batch Action Bar */}
       {batchMode && selectedIds.length > 0 && (
         <div className="mobile-floating-bar" role="region" aria-label="批量操作栏">
-          <span className="pl-1 text-[13px] font-medium tabular-nums text-[var(--ui-text-primary)]">
+          <span className="pl-1 text-[13px] font-medium tabular-nums text-[var(--ink)]">
             已选 {selectedIds.length} 笔
           </span>
           <div className="flex items-center gap-1.5">
@@ -789,6 +871,34 @@ export const StreamPage: FC = () => {
         </div>
       )}
 
+      {/* Month Picker Sheet */}
+      <FittedSheet
+        open={monthSheetOpen}
+        onClose={() => setMonthSheetOpen(false)}
+        title="选择月份"
+        testId="month-picker-sheet"
+      >
+        <div className="pb-2">
+          {selectableMonths.map((value) => (
+            <Button
+              key={value}
+              variant="ghost"
+              className="ld-row"
+              onClick={() => {
+                lifecycle.impactLight();
+                setSelectedMonth(value);
+                setSelectedDay(null);
+                setMonthSheetOpen(false);
+                scrollContainerRef.current?.scrollTo(0, 0);
+              }}
+            >
+              <span className="ld-label">{monthName(value)}</span>
+              {selectedMonth === value && <Check className="ld-gain" aria-hidden="true" />}
+            </Button>
+          ))}
+        </div>
+      </FittedSheet>
+
       {/* Transaction Detail & Quick Action Sheet */}
       <FittedSheet
         open={selectedTx !== null}
@@ -801,15 +911,14 @@ export const StreamPage: FC = () => {
       >
         {selectedTx && (
           <div className="flex flex-col gap-4 pb-2">
-            {/* Hero Amount Header */}
-            <div className="flex items-center justify-between gap-3 rounded-[14px] bg-[var(--ui-surface-subtle)] px-4 py-3.5">
+            <div className="flex items-center justify-between gap-3 py-2 border-b border-[var(--line)]">
               <div className="flex items-center gap-3 min-w-0">
-                <CategoryAvatar name={selectedTx.category_name} type={selectedTx.type} size={40} />
+                <CategoryGlyph name={selectedTx.category_name} type={selectedTx.type} size={28} />
                 <div className="min-w-0">
-                  <div className="text-[13px] font-medium text-[var(--ui-text-secondary)]">
+                  <div className="text-[14px] font-medium text-[var(--ink)]">
                     {TYPE_NAME[selectedTx.type]}
                   </div>
-                  <div className="text-[12px] text-[var(--ui-text-muted)]">
+                  <div className="text-[12px] text-[var(--muted)]">
                     {toLocalDateKey(selectedTx.transacted_at)} {formatTime(selectedTx.transacted_at)}
                   </div>
                 </div>
@@ -818,7 +927,7 @@ export const StreamPage: FC = () => {
                 <MoneyText
                   value={formatAmount(selectedTx.amount, selectedTx.type, selectedTx.amount_cents).formattedText}
                   size="lg"
-                  className="text-[var(--ui-text-primary)]"
+                  className={selectedTx.type === 'income' ? 'ld-gain' : ''}
                 />
                 {isRefunded(selectedTx) && (
                   <div className="text-[12px] text-[var(--ui-status-warning-fg)]">
@@ -828,35 +937,33 @@ export const StreamPage: FC = () => {
               </div>
             </div>
 
-            {/* Key-Value Details */}
-            <div className="surface-group divide-y divide-[var(--ui-border-hairline)] text-[14px]">
+            <div>
               {(selectedTx.type === 'expense' || selectedTx.type === 'income') && (
-                <div className="flex items-center justify-between px-4 py-2.5">
-                  <span className="text-[var(--ui-text-muted)]">分类与标签</span>
-                  <span className="font-medium text-[var(--ui-text-primary)]">
+                <div className="ld-setting">
+                  <span>分类与标签</span>
+                  <span className="font-medium">
                     {selectedTx.category_name} · {selectedTx.tag_name}
                   </span>
                 </div>
               )}
-              <div className="flex items-center justify-between px-4 py-2.5">
-                <span className="text-[var(--ui-text-muted)]">账户</span>
-                <span className="font-medium text-[var(--ui-text-primary)]">
+              <div className="ld-setting">
+                <span>账户</span>
+                <span className="font-medium">
                   {selectedTx.source_payment_method_name
                     ? `${selectedTx.source_payment_method_name} → ${selectedTx.payment_method_name}`
                     : selectedTx.payment_method_name}
                 </span>
               </div>
               {selectedTx.fee && selectedTx.fee > 0 ? (
-                <div className="flex items-center justify-between px-4 py-2.5">
-                  <span className="text-[var(--ui-text-muted)]">手续费</span>
-                  <span className="font-medium tabular-nums text-[var(--ui-text-primary)]">
+                <div className="ld-setting">
+                  <span>手续费</span>
+                  <span className="font-medium tabular-nums">
                     ¥{selectedTx.fee.toFixed(2)}
                   </span>
                 </div>
               ) : null}
             </div>
 
-            {/* Inline Partial / Full Refund Form */}
             {refundMode && (
               <div className="flex flex-col gap-2 rounded-[14px] bg-[var(--ui-surface-subtle)] p-3">
                 <span className="text-[12px] font-medium text-[var(--ui-text-secondary)]">
@@ -883,8 +990,7 @@ export const StreamPage: FC = () => {
               </div>
             )}
 
-            {/* Quick Action Buttons */}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 pt-1">
               <Button
                 variant="subtle"
                 size="md"
@@ -954,7 +1060,7 @@ export const StreamPage: FC = () => {
       >
         <div className="flex flex-col gap-4 pb-2">
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">类型</span>
+            <span className="text-[12px] font-medium text-[var(--muted)]">类型</span>
             <SegmentedControl
               ariaLabel="账单类型筛选"
               options={FILTER_TYPE_OPTIONS}
@@ -973,7 +1079,7 @@ export const StreamPage: FC = () => {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">分类</span>
+            <span className="text-[12px] font-medium text-[var(--muted)]">分类</span>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -1007,7 +1113,7 @@ export const StreamPage: FC = () => {
 
           {draftSelectedCategory && draftSelectedCategory.tags.length > 0 && (
             <div className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">标签</span>
+              <span className="text-[12px] font-medium text-[var(--muted)]">标签</span>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -1038,7 +1144,7 @@ export const StreamPage: FC = () => {
           )}
 
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">账户</span>
+            <span className="text-[12px] font-medium text-[var(--muted)]">账户</span>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -1067,7 +1173,7 @@ export const StreamPage: FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 hairline-t">
+          <div className="flex items-center justify-end gap-2 pt-3 hairline-t">
             <Button variant="subtle" size="md" onClick={resetFilter}>
               重置
             </Button>
@@ -1087,7 +1193,7 @@ export const StreamPage: FC = () => {
       >
         <div className="flex flex-col gap-4 pb-2">
           <div className="flex flex-col gap-1">
-            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">修改分类（选填）</label>
+            <label className="text-[12px] font-medium text-[var(--muted)]">修改分类（选填）</label>
             <select
               value={batchCategoryId}
               onChange={(e) => {
@@ -1109,7 +1215,7 @@ export const StreamPage: FC = () => {
 
           {batchSelectedCategory && batchSelectedCategory.tags.length > 0 && (
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">修改标签</label>
+              <label className="text-[12px] font-medium text-[var(--muted)]">修改标签</label>
               <select
                 value={batchTagId}
                 onChange={(e) => setBatchTagId(Number(e.target.value))}
@@ -1125,7 +1231,7 @@ export const StreamPage: FC = () => {
           )}
 
           <div className="flex flex-col gap-1">
-            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">修改账户（选填）</label>
+            <label className="text-[12px] font-medium text-[var(--muted)]">修改账户（选填）</label>
             <select
               value={batchPaymentMethodId}
               onChange={(e) => setBatchPaymentMethodId(Number(e.target.value))}
@@ -1140,7 +1246,7 @@ export const StreamPage: FC = () => {
             </select>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 hairline-t">
+          <div className="flex items-center justify-end gap-2 pt-3 hairline-t">
             <Button variant="subtle" size="md" disabled={batchBusy} onClick={() => setBatchEditOpen(false)}>
               取消
             </Button>
