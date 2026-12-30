@@ -3,15 +3,24 @@ import type { FC, FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
+  CalendarDays,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  Dumbbell,
   FolderPlus,
   MoreHorizontal,
+  Music2,
   Pause,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Trash2,
+  TvMinimalPlay,
+  X,
 } from 'lucide-react';
 import { Button, SegmentedControl } from '../ui';
 import type { SegmentedOption } from '../ui';
@@ -25,6 +34,7 @@ import type {
 import { formatMoney } from '../lib/format';
 import { lifecycle } from '../native/lifecycle';
 import {
+  buildMonthRenewalSchedule,
   buildSubscriptionSections,
   calendarDayDiff,
   CYCLE_LABELS,
@@ -38,14 +48,13 @@ import {
 } from './subscriptionsUtils';
 import type { SubscriptionFilter } from './subscriptionsUtils';
 import { useLedger } from '../state/LedgerContext';
-import { useAppShell } from '../components/AppShell';
+import { SettingsTriggerButton, useAppShell } from '../components/AppShell';
+import { Figure, money } from '../components/ledger/Transactions';
 import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
   FittedSheet,
-  MobileHeader,
-  MoneyText,
   OverflowMenu,
   Skeleton,
 } from '../components/primitives';
@@ -61,6 +70,15 @@ const CURRENCY_OPTIONS: readonly SegmentedOption<SubscriptionCurrency>[] = [
   { id: 'CNY', label: 'CNY ¥' },
   { id: 'USD', label: 'USD $' },
 ];
+
+function pickServiceIcon(name: string) {
+  if (/cloud|网盘|存储|服务器|vps|域名/i.test(name)) return Cloud;
+  if (/music|spotify|音乐|网易云|qq音乐/i.test(name)) return Music2;
+  if (/tv|video|netflix|youtube|bilibili|爱奇艺|腾讯视频|影音/i.test(name)) return TvMinimalPlay;
+  if (/健身|运动|gym|keep/i.test(name)) return Dumbbell;
+  if (/书|阅读|微信读书|知乎|笔记|notion/i.test(name)) return BookOpen;
+  return CalendarDays;
+}
 
 export const SubscriptionsPage: FC = () => {
   const {
@@ -83,6 +101,32 @@ export const SubscriptionsPage: FC = () => {
     showToast,
   } = useLedger();
   const { scrolled } = useAppShell();
+
+  const now = useMemo(() => new Date(), []);
+  const today = useMemo(() => startOfLocalDay(now), [now]);
+
+  // Calendar view month & selected day (persists across opening/closing item detail)
+  const [calMonthOffset, setCalMonthOffset] = useState(0);
+  const [selectedCalDay, setSelectedCalDay] = useState<number | null>(null);
+
+  const calTarget = useMemo(() => {
+    const d = new Date(now.getFullYear(), now.getMonth() + calMonthOffset, 1);
+    return { year: d.getFullYear(), monthIndex: d.getMonth() };
+  }, [now, calMonthOffset]);
+
+  const schedule = useMemo(
+    () =>
+      buildMonthRenewalSchedule(
+        subscriptions,
+        calTarget.year,
+        calTarget.monthIndex,
+        exchangeRate.usd_cny
+      ),
+    [subscriptions, calTarget.year, calTarget.monthIndex, exchangeRate.usd_cny]
+  );
+
+  const selectedDayBucket =
+    selectedCalDay !== null ? schedule.byDay.get(selectedCalDay) ?? null : null;
 
   const [filter, setFilter] = useState<SubscriptionFilter>('all');
   const [selectedSub, setSelectedSub] = useState<Subscription | null>(null);
@@ -120,8 +164,6 @@ export const SubscriptionsPage: FC = () => {
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<SubscriptionGroup | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const now = useMemo(() => new Date(), []);
-  const today = useMemo(() => startOfLocalDay(now), [now]);
   const summary = useMemo(
     () => summarizeSubscriptions(subscriptions, now, exchangeRate.usd_cny),
     [subscriptions, now, exchangeRate.usd_cny]
@@ -364,119 +406,225 @@ export const SubscriptionsPage: FC = () => {
     }
   };
 
+  const calMonthLabel = `${calTarget.year} 年 ${calTarget.monthIndex + 1} 月`;
+
   return (
     <div className="mobile-dock-clearance">
-      <MobileHeader
-        title="订阅"
-        scrolled={scrolled}
-        actions={
-          <>
-            <Button variant="solid" size="sm" onClick={openCreateSub}>
-              <Plus size={14} strokeWidth={2} aria-hidden="true" />
-              添加
+      <header className="ld-header" data-scrolled={scrolled ? 'true' : undefined}>
+        <h1>订阅</h1>
+        <div className="ld-end" />
+        <Button variant="ghost" iconOnly aria-label="添加订阅" onClick={openCreateSub}>
+          <Plus aria-hidden="true" />
+        </Button>
+        <OverflowMenu
+          trigger={
+            <Button variant="ghost" iconOnly aria-label="订阅更多操作">
+              <MoreHorizontal aria-hidden="true" />
             </Button>
-            <OverflowMenu
-              trigger={
-                <Button variant="ghost" size="sm" iconOnly aria-label="订阅更多操作">
-                  <MoreHorizontal size={17} strokeWidth={1.65} aria-hidden="true" />
-                </Button>
-              }
-              groups={[
+          }
+          groups={[
+            {
+              items: [
                 {
-                  items: [
-                    {
-                      id: 'new-group',
-                      label: '新建分组',
-                      icon: <FolderPlus size={15} />,
-                      onSelect: () => {
-                        setEditingGroup(null);
-                        setGroupName('');
-                        setGroupSheetOpen(true);
-                      },
-                    },
-                    {
-                      id: 'rate',
-                      label: `美元汇率 (${exchangeRate.usd_cny.toFixed(2)})`,
-                      icon: <RefreshCw size={15} />,
-                      onSelect: () => {
-                        setRateStr(exchangeRate.usd_cny.toFixed(4));
-                        setRateOpen(true);
-                      },
-                    },
-                  ],
+                  id: 'new-group',
+                  label: '新建分组',
+                  icon: <FolderPlus size={15} />,
+                  onSelect: () => {
+                    setEditingGroup(null);
+                    setGroupName('');
+                    setGroupSheetOpen(true);
+                  },
                 },
-              ]}
-            />
-          </>
-        }
-      />
+                {
+                  id: 'rate',
+                  label: `美元汇率 (${exchangeRate.usd_cny.toFixed(2)})`,
+                  icon: <RefreshCw size={15} />,
+                  onSelect: () => {
+                    setRateStr(exchangeRate.usd_cny.toFixed(4));
+                    setRateOpen(true);
+                  },
+                },
+              ],
+            },
+          ]}
+        />
+        <SettingsTriggerButton />
+      </header>
 
-      <div className="flex flex-col gap-3.5 px-4 pt-1">
-        {/* Sculpted Recurring Summary Card */}
-        <section aria-label="订阅概览" className="bento-card p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-[var(--ui-text-muted)]">月度预估</span>
+      <div className="ld-page">
+        {/* Editorial Renewal Overview & Interactive Calendar (matches Demo Subscriptions) */}
+        <section aria-label="订阅概览与扣款日历" className="ld-report ld-upcoming">
+          <div className="ld-line">
+            <h2>{calTarget.monthIndex + 1} 月预计扣款</h2>
+            <div className="inline-flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                aria-label="上个月"
+                onClick={() => {
+                  setCalMonthOffset((v) => v - 1);
+                  setSelectedCalDay(null);
+                }}
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </Button>
+              <small className="tabular-nums">{calMonthLabel}</small>
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                aria-label="下个月"
+                onClick={() => {
+                  setCalMonthOffset((v) => v + 1);
+                  setSelectedCalDay(null);
+                }}
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+
+          <Figure cents={schedule.monthTotalCents} />
+
+          <div className="ld-summary">
+            <span>
+              月均 <b>{money(summary.monthlyCents)}</b>
+            </span>
+            <span>
+              年化 <b>{money(summary.annualCents)}</b>
+            </span>
+            <span>
+              近 7 天{' '}
+              <b>
+                {summary.upcomingCount > 0
+                  ? `${summary.upcomingCount} 项 · ${money(summary.upcomingCents)}`
+                  : '暂无'}
+              </b>
+            </span>
             {summary.hasActiveUsd && (
-              <span className="text-[11.5px] tabular-nums text-[var(--ui-text-quaternary)]">
-                $1 = ¥{exchangeRate.usd_cny.toFixed(2)}
+              <span>
+                汇率 <b>$1 = ¥{exchangeRate.usd_cny.toFixed(2)}</b>
               </span>
             )}
           </div>
 
-          <div className="mt-1">
-            <MoneyText
-              value={formatMoney(summary.monthlyCents / 100, { sign: 'none' })}
-              size="hero"
-              className="text-[var(--ui-text-primary)]"
-            />
+          {/* True Calendar Grid (Monday-first, accurate first weekday placement) */}
+          <div className="ld-calendar" role="group" aria-label={`${calMonthLabel} 扣款日历`}>
+            {'一二三四五六日'.split('').map((d) => (
+              <small key={d}>{d}</small>
+            ))}
+            {Array.from({ length: schedule.daysCount }, (_, i) => {
+              const dayNum = i + 1;
+              const bucket = schedule.byDay.get(dayNum);
+              const firstDayStyle =
+                dayNum === 1 ? { gridColumnStart: schedule.firstWeekdayCol } : undefined;
+              if (!bucket) {
+                return (
+                  <span key={dayNum} style={firstDayStyle}>
+                    {dayNum}
+                  </span>
+                );
+              }
+              const isSelected = selectedCalDay === dayNum;
+              const labelNames = bucket.items.map((s) => s.name).join('、');
+              return (
+                <Button
+                  key={dayNum}
+                  variant="solid"
+                  style={firstDayStyle}
+                  aria-pressed={isSelected}
+                  aria-label={`${calTarget.monthIndex + 1} 月 ${dayNum} 日 ${labelNames}`}
+                  onClick={() => {
+                    lifecycle.impactLight();
+                    setSelectedCalDay((prev) => (prev === dayNum ? null : dayNum));
+                  }}
+                >
+                  {dayNum}
+                  {bucket.items.length > 1 && <span className="ld-calendar__dot" aria-hidden="true" />}
+                </Button>
+              );
+            })}
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-2.5">
-            <div className="rounded-[13px] bg-[var(--card-inset-bg)] px-3.5 py-2.5">
-              <div className="text-[11px] text-[var(--ui-text-muted)]">年化支出</div>
-              <div className="mt-0.5 truncate">
-                <MoneyText
-                  value={formatMoney(summary.annualCents / 100, { sign: 'none' })}
-                  size="md"
-                  className="text-[var(--ui-text-primary)]"
-                />
-              </div>
-            </div>
-            <div className="rounded-[13px] bg-[var(--card-inset-bg)] px-3.5 py-2.5">
-              <div className="text-[11px] text-[var(--ui-text-muted)]">未来 7 天到期</div>
-              <div className="mt-0.5 truncate">
-                {summary.upcomingCount > 0 ? (
-                  <span className="text-[14px] font-medium tabular-nums text-[var(--ui-status-warning-fg)]">
-                    {summary.upcomingCount} 项 · {formatMoney(summary.upcomingCents / 100, { sign: 'none' })}
+          {/* Same-Day Multi-Subscription Breakdown Panel */}
+          {selectedDayBucket && (
+            <div
+              className="mt-4 rounded-[14px] bg-[var(--ui-surface-subtle)] p-3"
+              role="region"
+              aria-label={`${calTarget.monthIndex + 1} 月 ${selectedDayBucket.day} 日扣款明细`}
+            >
+              <div className="ld-line pb-2 border-b border-[var(--line)]">
+                <strong className="text-[14px] font-semibold">
+                  {calTarget.monthIndex + 1} 月 {selectedDayBucket.day} 日 · {selectedDayBucket.items.length} 项
+                </strong>
+                <div className="inline-flex items-center gap-2">
+                  <span className="text-[13px] font-medium tabular-nums">
+                    合计 {money(selectedDayBucket.cnyTotalCents)}
                   </span>
-                ) : (
-                  <span className="text-[13.5px] font-medium text-[var(--ui-text-muted)]">
-                    暂无待扣款
-                  </span>
-                )}
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    iconOnly
+                    aria-label="关闭当日明细"
+                    onClick={() => setSelectedCalDay(null)}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </Button>
+                </div>
               </div>
+              {selectedDayBucket.items.map((sub) => {
+                const Icon = pickServiceIcon(sub.name);
+                const cnyCents = toCnyCents(sub.amount_cents, sub.currency, exchangeRate.usd_cny);
+                return (
+                  <Button
+                    key={`day-${sub.id}`}
+                    variant="ghost"
+                    className="ld-row"
+                    onClick={() => setSelectedSub(sub)}
+                  >
+                    <Icon className="ld-service" aria-hidden="true" />
+                    <span className="ld-label">
+                      {sub.name}
+                      <small>
+                        {formatBillingSchedule(sub)}
+                        {sub.currency === 'USD' ? ` · ≈${money(cnyCents)}` : ''}
+                      </small>
+                    </span>
+                    <span className="tabular-nums">
+                      {formatMoney(sub.amount_cents / 100, {
+                        sign: 'none',
+                        currency: sub.currency,
+                      })}
+                    </span>
+                    <ChevronRight aria-hidden="true" />
+                  </Button>
+                );
+              })}
             </div>
-          </div>
+          )}
         </section>
 
-        {/* Filter Segmented Control */}
-        <SegmentedControl
-          ariaLabel="订阅状态筛选"
-          options={filterOptions}
-          value={filter}
-          onValueChange={(next) => {
-            lifecycle.impactLight();
-            setFilter(next);
-          }}
-          pageLevel
-          size="sm"
-        />
+        {/* Status Filter */}
+        <div className="pb-4">
+          <SegmentedControl
+            ariaLabel="订阅状态筛选"
+            options={filterOptions}
+            value={filter}
+            onValueChange={(next) => {
+              lifecycle.impactLight();
+              setFilter(next);
+            }}
+            shape="pill"
+            className="ld-toggle"
+          />
+        </div>
 
-        {/* Grouped Subscription Cards */}
+        {/* Grouped Subscription Lists */}
         {!subscriptionsLoaded && subscriptionsLoading ? (
           <div className="flex flex-col gap-3">
-            <Skeleton className="h-28 w-full rounded-[20px]" />
-            <Skeleton className="h-28 w-full rounded-[20px]" />
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
           </div>
         ) : subscriptionsError && subscriptions.length === 0 ? (
           <ErrorState message={subscriptionsError} onRetry={() => void refreshSubscriptions()} />
@@ -496,7 +644,7 @@ export const SubscriptionsPage: FC = () => {
             }
           />
         ) : (
-          <div className="flex flex-col gap-3.5">
+          <div>
             {sections.map((section) => {
               const countText =
                 filter === 'active'
@@ -507,23 +655,16 @@ export const SubscriptionsPage: FC = () => {
               const showSubtotal = filter !== 'paused' && section.monthlyCents > 0;
 
               return (
-                <section key={section.key} aria-label={section.name} className="bento-card">
-                  <div className="flex items-center justify-between gap-2 px-4 py-2.5 hairline-b">
+                <section key={section.key} aria-label={section.name} className="mb-4">
+                  <div className="ld-heading">
                     <div className="flex items-baseline gap-2 min-w-0">
-                      <h2 className="m-0 truncate text-[13px] font-medium text-[var(--ui-text-primary)]">
-                        {section.name}
-                      </h2>
-                      <span className="shrink-0 text-[11.5px] text-[var(--ui-text-quaternary)] tabular-nums">
-                        {countText}
-                      </span>
+                      <span className="truncate">{section.name}</span>
+                      <small className="tabular-nums">{countText}</small>
                     </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[12px] tabular-nums text-[var(--ui-text-muted)]">
-                        {showSubtotal
-                          ? `${formatMoney(section.monthlyCents / 100, { sign: 'none' })}/月`
-                          : '—'}
-                      </span>
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <small className="tabular-nums">
+                        {showSubtotal ? `${money(section.monthlyCents)}/月` : '—'}
+                      </small>
                       {section.group && (
                         <OverflowMenu
                           trigger={
@@ -565,135 +706,77 @@ export const SubscriptionsPage: FC = () => {
                   </div>
 
                   {section.items.length === 0 ? (
-                    <div className="px-4 py-3.5 text-[13px] text-[var(--ui-text-muted)]">
-                      此分组暂无订阅
-                    </div>
+                    <p className="py-3 text-[13px] text-[var(--muted)]">此分组暂无订阅</p>
                   ) : (
-                    <div>
-                      {section.items.map((sub) => {
-                        const cycleVal = sub.billing_cycle ?? 'monthly';
-                        const nextDate = nextRenewalDate(
-                          sub.billing_day,
-                          now,
-                          cycleVal,
-                          sub.billing_month
-                        );
-                        const daysUntil = calendarDayDiff(today, nextDate);
-                        const isPaused = sub.status === 'paused';
-                        const isSoon = !isPaused && daysUntil >= 0 && daysUntil <= 6;
-                        const cnyCents = toCnyCents(
-                          sub.amount_cents,
-                          sub.currency,
-                          exchangeRate.usd_cny
-                        );
-                        const weekDays = ['一', '二', '三', '四', '五', '六', '日'];
-                        const badgeTop =
-                          cycleVal === 'weekly'
-                            ? '周'
-                            : cycleVal === 'yearly' && sub.billing_month
-                              ? `${sub.billing_month}月`
-                              : '每月';
-                        const badgeNum =
-                          cycleVal === 'weekly'
-                            ? weekDays[(sub.billing_day - 1) % 7] ?? String(sub.billing_day)
-                            : String(sub.billing_day);
+                    section.items.map((sub) => {
+                      const cycleVal = sub.billing_cycle ?? 'monthly';
+                      const nextDate = nextRenewalDate(
+                        sub.billing_day,
+                        now,
+                        cycleVal,
+                        sub.billing_month
+                      );
+                      const daysUntil = calendarDayDiff(today, nextDate);
+                      const isPaused = sub.status === 'paused';
+                      const isSoon = !isPaused && daysUntil >= 0 && daysUntil <= 6;
+                      const cnyCents = toCnyCents(
+                        sub.amount_cents,
+                        sub.currency,
+                        exchangeRate.usd_cny
+                      );
+                      const Icon = pickServiceIcon(sub.name);
 
-                        return (
-                          <div
-                            key={sub.id}
-                            className="list-row-divider flex items-center gap-2.5 px-4 py-3"
+                      return (
+                        <div key={sub.id} className="flex items-center gap-2">
+                          <Button
+                            variant="ghost"
+                            className="ld-row flex-1"
+                            onClick={() => setSelectedSub(sub)}
                           >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedSub(sub)}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                            >
-                              {/* Crisp Calendar Renewal Day Badge */}
-                              <span
-                                aria-hidden="true"
-                                className="inline-flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-[11px] tabular-nums"
-                                style={{
-                                  background: isPaused
-                                    ? 'var(--card-inset-bg)'
-                                    : isSoon
-                                      ? 'var(--ui-status-warning-bg)'
-                                      : 'color-mix(in oklch, var(--ui-identity-lagoon) 11%, transparent)',
-                                  color: isPaused
-                                    ? 'var(--ui-text-quaternary)'
-                                    : isSoon
-                                      ? 'var(--ui-status-warning-fg)'
-                                      : 'var(--ui-identity-lagoon)',
-                                }}
-                              >
-                                <span className="text-[9px] font-medium leading-none opacity-80">
-                                  {badgeTop}
-                                </span>
-                                <span className="mt-0.5 text-[14px] font-semibold leading-none">
-                                  {badgeNum}
-                                </span>
-                              </span>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className="truncate text-[15px] font-medium leading-5"
-                                    style={{
-                                      color: isPaused
-                                        ? 'var(--ui-text-muted)'
-                                        : 'var(--ui-text-primary)',
-                                    }}
-                                  >
-                                    {sub.name}
+                            <Icon
+                              className={isPaused ? 'ld-muted-ink' : 'ld-service'}
+                              aria-hidden="true"
+                            />
+                            <span className="ld-label">
+                              <span className="inline-flex flex-wrap items-center gap-1.5">
+                                <span className={isPaused ? 'ld-muted-ink' : ''}>{sub.name}</span>
+                                {isPaused && <span className="soft-tag">已暂停</span>}
+                                {isSoon && (
+                                  <span className="soft-tag" data-tone="warning">
+                                    {daysUntil === 0 ? '今天' : `${daysUntil}天后`}
                                   </span>
-                                  {isPaused && <span className="soft-tag">已暂停</span>}
-                                  {isSoon && (
-                                    <span className="soft-tag" data-tone="warning">
-                                      {daysUntil === 0 ? '今天' : `${daysUntil}天后`}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 truncate text-[12px] leading-4 text-[var(--ui-text-muted)]">
-                                  {isPaused
-                                    ? formatBillingSchedule(sub)
-                                    : `下次 ${formatRenewalDate(nextDate)}`}
-                                  {sub.currency === 'USD' &&
-                                    ` · ≈${formatMoney(cnyCents / 100, { sign: 'none' })}`}
-                                </div>
-                              </div>
-                              <div className="shrink-0 text-right tabular-nums">
-                                <MoneyText
-                                  value={formatMoney(sub.amount_cents / 100, {
-                                    sign: 'none',
-                                    currency: sub.currency,
-                                  })}
-                                  size="md"
-                                  className={
-                                    isPaused
-                                      ? 'text-[var(--ui-text-muted)]'
-                                      : 'text-[var(--ui-text-primary)]'
-                                  }
-                                />
-                                <div className="text-[11px] leading-4 text-[var(--ui-text-quaternary)]">
-                                  {CYCLE_LABELS[cycleVal]}
-                                </div>
-                              </div>
-                            </button>
+                                )}
+                              </span>
+                              <small>
+                                {isPaused
+                                  ? formatBillingSchedule(sub)
+                                  : `下次 ${formatRenewalDate(nextDate)} · ${CYCLE_LABELS[cycleVal]}`}
+                                {sub.currency === 'USD' && ` · ≈${money(cnyCents)}`}
+                              </small>
+                            </span>
+                            <span className={`tabular-nums ${isPaused ? 'ld-muted-ink' : ''}`}>
+                              {formatMoney(sub.amount_cents / 100, {
+                                sign: 'none',
+                                currency: sub.currency,
+                              })}
+                            </span>
+                            <ChevronRight aria-hidden="true" />
+                          </Button>
 
-                            {!isPaused && (
-                              <button
-                                type="button"
-                                disabled={recordingId === sub.id}
-                                aria-label={`入账 ${sub.name}`}
-                                onClick={() => void handleRecordNow(sub)}
-                                className="chip-pill shrink-0 !min-h-[28px] !px-2.5 !text-[12px] disabled:opacity-50"
-                              >
-                                {recordingId === sub.id ? '处理中' : '入账'}
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                          {!isPaused && (
+                            <Button
+                              variant="subtle"
+                              size="xs"
+                              disabled={recordingId === sub.id}
+                              aria-label={`入账 ${sub.name}`}
+                              onClick={() => void handleRecordNow(sub)}
+                            >
+                              {recordingId === sub.id ? '处理中' : '入账'}
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })
                   )}
                 </section>
               );
@@ -710,23 +793,43 @@ export const SubscriptionsPage: FC = () => {
       >
         {selectedSub && (
           <div className="flex flex-col gap-4 pb-2">
-            <div className="surface-group divide-y divide-[var(--ui-border-hairline)] text-[14px]">
-              <div className="flex justify-between px-4 py-2.5">
-                <span className="text-[var(--ui-text-muted)]">周期与金额</span>
-                <span className="font-medium tabular-nums">
-                  {CYCLE_LABELS[selectedSub.billing_cycle ?? 'monthly']}{' '}
+            <div>
+              <Figure
+                cents={toCnyCents(
+                  selectedSub.amount_cents,
+                  selectedSub.currency,
+                  exchangeRate.usd_cny
+                )}
+              />
+              {selectedSub.currency === 'USD' && (
+                <div className="text-[12px] text-[var(--muted)] tabular-nums pb-2">
+                  原币{' '}
                   {formatMoney(selectedSub.amount_cents / 100, {
                     sign: 'none',
-                    currency: selectedSub.currency,
-                  })}
+                    currency: 'USD',
+                  })}{' '}
+                  · 汇率 {exchangeRate.usd_cny.toFixed(4)}
+                </div>
+              )}
+              <div className="ld-setting">
+                <span>下次扣款</span>
+                <span className="font-medium">
+                  {formatRenewalDate(
+                    nextRenewalDate(
+                      selectedSub.billing_day,
+                      now,
+                      selectedSub.billing_cycle ?? 'monthly',
+                      selectedSub.billing_month
+                    )
+                  )}
                 </span>
               </div>
-              <div className="flex justify-between px-4 py-2.5">
-                <span className="text-[var(--ui-text-muted)]">扣款日</span>
+              <div className="ld-setting">
+                <span>扣款周期</span>
                 <span className="font-medium">{formatBillingSchedule(selectedSub)}</span>
               </div>
-              <div className="flex justify-between px-4 py-2.5">
-                <span className="text-[var(--ui-text-muted)]">状态</span>
+              <div className="ld-setting">
+                <span>状态</span>
                 <span className="font-medium">
                   {selectedSub.status === 'active' ? '使用中' : '已暂停'}
                 </span>
@@ -809,9 +912,9 @@ export const SubscriptionsPage: FC = () => {
         title={editingSub ? '编辑订阅' : '添加订阅'}
         locked={submitting}
       >
-        <form onSubmit={(e) => void handleSaveSub(e)} className="flex flex-col gap-3.5 pb-2" noValidate>
+        <form onSubmit={(e) => void handleSaveSub(e)} className="flex flex-col gap-3.5 pb-2">
           <div className="flex flex-col gap-1">
-            <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">名称</label>
+            <label className="text-[12px] font-medium text-[var(--muted)]">名称</label>
             <input
               type="text"
               placeholder="例如 iCloud+、Spotify"
@@ -823,7 +926,7 @@ export const SubscriptionsPage: FC = () => {
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">金额</label>
+              <label className="text-[12px] font-medium text-[var(--muted)]">金额</label>
               <input
                 type="text"
                 inputMode="decimal"
@@ -834,21 +937,22 @@ export const SubscriptionsPage: FC = () => {
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">币种</label>
+              <label className="text-[12px] font-medium text-[var(--muted)]">币种</label>
               <SegmentedControl
                 ariaLabel="币种"
                 options={CURRENCY_OPTIONS}
                 value={currency}
                 onValueChange={setCurrency}
                 size="sm"
+                className="ld-toggle"
               />
             </div>
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">扣款周期</span>
+            <label className="text-[12px] font-medium text-[var(--muted)]">计费周期</label>
             <SegmentedControl
-              ariaLabel="扣款周期"
+              ariaLabel="计费周期"
               options={CYCLE_OPTIONS}
               value={cycle}
               onValueChange={setCycle}
@@ -860,8 +964,8 @@ export const SubscriptionsPage: FC = () => {
           <div className="grid grid-cols-2 gap-2.5">
             {(cycle === 'yearly' || cycle === 'quarterly') && (
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-                  {cycle === 'yearly' ? '月份 (1–12)' : '季内第几月 (1–3)'}
+                <label className="text-[12px] font-medium text-[var(--muted)]">
+                  {cycle === 'yearly' ? '扣款月份 (1-12)' : '季内第几月 (1-3)'}
                 </label>
                 <input
                   type="number"
@@ -874,8 +978,8 @@ export const SubscriptionsPage: FC = () => {
               </div>
             )}
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-                {cycle === 'weekly' ? '星期 (1–7)' : '扣款日 (1–31)'}
+              <label className="text-[12px] font-medium text-[var(--muted)]">
+                {cycle === 'weekly' ? '周几扣款 (1-7)' : '扣款日 (1-31)'}
               </label>
               <input
                 type="number"
@@ -886,8 +990,11 @@ export const SubscriptionsPage: FC = () => {
                 className="mobile-input tabular-nums"
               />
             </div>
+          </div>
+
+          {subscriptionGroups.length > 0 && (
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">分组</label>
+              <label className="text-[12px] font-medium text-[var(--muted)]">分组</label>
               <select
                 value={groupId}
                 onChange={(e) => setGroupId(e.target.value)}
@@ -901,14 +1008,11 @@ export const SubscriptionsPage: FC = () => {
                 ))}
               </select>
             </div>
-          </div>
+          )}
 
-          {/* Optional auto-record defaults */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-                入账分类（选填）
-              </label>
+              <label className="text-[12px] font-medium text-[var(--muted)]">入账分类（选填）</label>
               <select
                 value={categoryId}
                 onChange={(e) => {
@@ -928,9 +1032,7 @@ export const SubscriptionsPage: FC = () => {
               </select>
             </div>
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">
-                入账账户（选填）
-              </label>
+              <label className="text-[12px] font-medium text-[var(--muted)]">入账账户（选填）</label>
               <select
                 value={paymentMethodId}
                 onChange={(e) => setPaymentMethodId(e.target.value)}
@@ -948,7 +1050,7 @@ export const SubscriptionsPage: FC = () => {
 
           {selectedCatObj && selectedCatObj.tags.length > 0 && (
             <div className="flex flex-col gap-1">
-              <label className="text-[12px] font-medium text-[var(--ui-text-muted)]">入账标签</label>
+              <label className="text-[12px] font-medium text-[var(--muted)]">入账标签</label>
               <select
                 value={tagId}
                 onChange={(e) => setTagId(e.target.value)}
@@ -969,7 +1071,7 @@ export const SubscriptionsPage: FC = () => {
             </p>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 hairline-t">
+          <div className="flex justify-end gap-2 pt-3 hairline-t">
             <Button type="button" variant="subtle" size="md" onClick={() => setFormOpen(false)}>
               取消
             </Button>
@@ -980,22 +1082,22 @@ export const SubscriptionsPage: FC = () => {
         </form>
       </FittedSheet>
 
-      {/* Group Create / Rename Sheet */}
+      {/* Group Sheet */}
       <FittedSheet
         open={groupSheetOpen}
         onClose={() => setGroupSheetOpen(false)}
         title={editingGroup ? '重命名分组' : '新建分组'}
         locked={groupSaving}
       >
-        <form onSubmit={(e) => void handleSaveGroup(e)} className="flex flex-col gap-4 pb-2">
+        <form onSubmit={(e) => void handleSaveGroup(e)} className="flex flex-col gap-3.5 pb-2">
           <input
             type="text"
-            placeholder="分组名称，如「数字服务」"
+            placeholder="分组名称，如「云服务」"
             value={groupName}
             onChange={(e) => setGroupName(e.target.value)}
             className="mobile-input"
           />
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="subtle" size="md" onClick={() => setGroupSheetOpen(false)}>
               取消
             </Button>
@@ -1060,9 +1162,7 @@ export const SubscriptionsPage: FC = () => {
       <ConfirmDialog
         open={deleteSubTarget !== null}
         title="删除订阅"
-        description={
-          deleteSubTarget ? `永久删除订阅「${deleteSubTarget.name}」？此操作不可撤销。` : ''
-        }
+        description={deleteSubTarget ? `删除订阅「${deleteSubTarget.name}」？此操作不可撤销。` : ''}
         confirmLabel="删除"
         danger
         busy={deleting}
@@ -1075,7 +1175,7 @@ export const SubscriptionsPage: FC = () => {
         title="删除分组"
         description={
           deleteGroupTarget
-            ? `删除分组「${deleteGroupTarget.name}」？组内订阅将移至「未分组」。`
+            ? `删除分组「${deleteGroupTarget.name}」？组内订阅将移至未分组。`
             : ''
         }
         confirmLabel="删除"

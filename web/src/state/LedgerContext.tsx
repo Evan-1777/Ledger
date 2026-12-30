@@ -55,9 +55,11 @@ export interface LedgerContextValue {
   transactionsLoading: boolean;
   transactionsLoaded: boolean;
   transactionsError: string | null;
+  txWindowDays: number | null;
   txHasMore: boolean | null;
   txLatestOlderAt: string | null;
   transactionsExpanding: boolean;
+  ensureTransactionWindowDays: (days: number) => void;
   loadMoreTransactions: () => Promise<void>;
 
   // Summary stats
@@ -342,6 +344,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
 
   type TxResult = {
     items: Transaction[];
+    windowDays: number | null;
     hasMore: boolean | null;
     nextWindowDays: number | null;
     latestOlderAt: string | null;
@@ -353,6 +356,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
     }
     return {
       items: initialSnapshots.transactions,
+      windowDays: null,
       hasMore: null,
       nextWindowDays: null,
       latestOlderAt: null,
@@ -373,6 +377,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
         }
         return {
           items: res.items,
+          windowDays: res.window_days,
           hasMore: res.has_more,
           nextWindowDays: res.next_window_days,
           latestOlderAt: res.latest_older_at,
@@ -381,6 +386,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
       const items = await api.getTransactions({ ...transactionQuery, all: true });
       return {
         items,
+        windowDays: null,
         hasMore: null,
         nextWindowDays: null,
         latestOlderAt: null,
@@ -517,6 +523,11 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
     [queryClient, serverKey, transactionQuery]
   );
 
+  const ensureTransactionWindowDays = useCallback((days: number) => {
+    const normalized = Math.max(DEFAULT_WINDOW_DAYS, Math.ceil(days));
+    setWindowDays((prev) => (normalized > prev ? normalized : prev));
+  }, []);
+
   const loadMoreTransactions = useCallback(async () => {
     if (!unfiltered || !txQuery.data?.hasMore || !txQuery.data.nextWindowDays || transactionsExpanding) {
       return;
@@ -541,6 +552,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
         ],
         {
           items: res.items,
+          windowDays: res.window_days,
           hasMore: res.has_more,
           nextWindowDays: res.next_window_days,
           latestOlderAt: res.latest_older_at,
@@ -743,9 +755,11 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
       transactionsLoading: txQuery.isLoading || txQuery.isFetching,
       transactionsLoaded: Boolean(txQuery.data),
       transactionsError: !txQuery.data && txQuery.error ? errorText(txQuery.error, '加载流水失败') || null : null,
+      txWindowDays: txQuery.data?.windowDays ?? null,
       txHasMore: txQuery.data?.hasMore ?? null,
       txLatestOlderAt: txQuery.data?.latestOlderAt ?? null,
       transactionsExpanding,
+      ensureTransactionWindowDays,
       loadMoreTransactions,
 
       statsSummary: statsSummaryQuery.data ?? null,
@@ -815,6 +829,7 @@ const LedgerProviderInner: FC<{ children: ReactNode }> = ({ children }) => {
       txQuery.error,
       transactionQuery,
       transactionsExpanding,
+      ensureTransactionWindowDays,
       loadMoreTransactions,
       statsSummaryQuery.data,
       statsSummaryQuery.isLoading,

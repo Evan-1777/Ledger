@@ -15,6 +15,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 const THEME_KEY = 'ledger_theme';
 const ASSETS_HIDDEN_KEY = 'ledger_assets_hidden';
+const DEFAULT_PM_KEY = 'ledger_default_payment_method_id';
 
 function getSystemPrefersDark(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -41,6 +42,17 @@ function readSyncInitialAssetsHidden(): boolean {
   }
 }
 
+function readSyncInitialDefaultPmId(): number | null {
+  try {
+    const raw = window.localStorage.getItem(DEFAULT_PM_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface PreferencesContextValue {
   themeMode: ThemeMode;
   resolvedTheme: 'light' | 'dark';
@@ -48,6 +60,8 @@ export interface PreferencesContextValue {
   assetsHidden: boolean;
   setAssetsHidden: (hidden: boolean) => void;
   toggleAssetsHidden: () => void;
+  defaultPaymentMethodId: number | null;
+  setDefaultPaymentMethodId: (id: number | null) => void;
 }
 
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
@@ -56,21 +70,30 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readSyncInitialThemeMode);
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
   const [assetsHidden, setAssetsHiddenState] = useState<boolean>(readSyncInitialAssetsHidden);
+  const [defaultPaymentMethodId, setDefaultPmIdState] = useState<number | null>(
+    readSyncInitialDefaultPmId
+  );
   const hasMountedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([kvStorage.get(THEME_KEY), kvStorage.get(ASSETS_HIDDEN_KEY)]).then(
-      ([storedTheme, storedHidden]) => {
-        if (!active) return;
-        if (storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system') {
-          setThemeModeState(storedTheme);
-        }
-        if (storedHidden === '1' || storedHidden === '0') {
-          setAssetsHiddenState(storedHidden === '1');
-        }
+    void Promise.all([
+      kvStorage.get(THEME_KEY),
+      kvStorage.get(ASSETS_HIDDEN_KEY),
+      kvStorage.get(DEFAULT_PM_KEY),
+    ]).then(([storedTheme, storedHidden, storedPm]) => {
+      if (!active) return;
+      if (storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system') {
+        setThemeModeState(storedTheme);
       }
-    );
+      if (storedHidden === '1' || storedHidden === '0') {
+        setAssetsHiddenState(storedHidden === '1');
+      }
+      if (storedPm !== null) {
+        const parsed = Number(storedPm);
+        setDefaultPmIdState(Number.isInteger(parsed) && parsed > 0 ? parsed : null);
+      }
+    });
     return () => {
       active = false;
     };
@@ -139,6 +162,12 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
     });
   }, []);
 
+  const setDefaultPaymentMethodId = useCallback((id: number | null) => {
+    const normalized = id && Number.isInteger(id) && id > 0 ? id : null;
+    setDefaultPmIdState(normalized);
+    void kvStorage.set(DEFAULT_PM_KEY, normalized ? String(normalized) : '');
+  }, []);
+
   const value = useMemo<PreferencesContextValue>(
     () => ({
       themeMode,
@@ -147,8 +176,19 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
       assetsHidden,
       setAssetsHidden,
       toggleAssetsHidden,
+      defaultPaymentMethodId,
+      setDefaultPaymentMethodId,
     }),
-    [themeMode, resolvedTheme, setThemeMode, assetsHidden, setAssetsHidden, toggleAssetsHidden]
+    [
+      themeMode,
+      resolvedTheme,
+      setThemeMode,
+      assetsHidden,
+      setAssetsHidden,
+      toggleAssetsHidden,
+      defaultPaymentMethodId,
+      setDefaultPaymentMethodId,
+    ]
   );
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;

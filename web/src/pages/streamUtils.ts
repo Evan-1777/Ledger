@@ -185,6 +185,103 @@ export function toLocalDateKey(isoStr: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+export function toLocalMonthKey(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
+}
+
+/** Number of local calendar days from target YYYY-MM-01 through today (inclusive). */
+export function daysToCoverMonth(monthKey: string, now: Date = new Date()): number {
+  const [yStr, mStr] = monthKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return 30;
+  }
+  const monthStartUtc = Date.UTC(year, month - 1, 1);
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.floor((todayUtc - monthStartUtc) / 86_400_000);
+  return Math.max(1, diff + 1);
+}
+
+export function getMonthDaysCount(monthKey: string): number {
+  const [yStr, mStr] = monthKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return 30;
+  }
+  return new Date(year, month, 0).getDate();
+}
+
+export function listRecentMonths(now: Date = new Date(), count: number = 12): string[] {
+  const result: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    result.push(toLocalMonthKey(d));
+  }
+  return result;
+}
+
+export interface MonthlyStreamSummary {
+  monthRows: Transaction[];
+  dailyExpenseCents: number[];
+  expenseCents: number;
+  incomeCents: number;
+  balanceCents: number;
+}
+
+/**
+ * Slices transactions to the target local month (capped at today for current month)
+ * and computes consistent daily & total effective net cents (excluding excluded categories,
+ * refunded portions, transfers, and repayments).
+ */
+export function summarizeMonthTransactions(
+  transactions: Transaction[],
+  monthKey: string,
+  excludedCategoryIds: ReadonlySet<number> = new Set(),
+  now: Date = new Date()
+): MonthlyStreamSummary {
+  const daysCount = getMonthDaysCount(monthKey);
+  const currentMonthKey = toLocalMonthKey(now);
+  const todayKey = toLocalDateKey(now.toISOString());
+  const capToday = monthKey === currentMonthKey;
+
+  const dailyExpenseCents = Array<number>(daysCount).fill(0);
+  const monthRows: Transaction[] = [];
+  let expenseCents = 0;
+  let incomeCents = 0;
+
+  for (const tx of transactions) {
+    const dateKey = toLocalDateKey(tx.transacted_at);
+    if (!dateKey.startsWith(monthKey)) continue;
+    if (capToday && dateKey > todayKey) continue;
+    monthRows.push(tx);
+
+    if (excludedCategoryIds.has(tx.category_id)) continue;
+    const netCents = Math.round(getNetEffectiveAmount(tx) * 100);
+    if (netCents <= 0) continue;
+
+    if (tx.type === 'expense') {
+      expenseCents += netCents;
+      const dayIdx = Number(dateKey.slice(8, 10)) - 1;
+      if (dayIdx >= 0 && dayIdx < daysCount) {
+        dailyExpenseCents[dayIdx] += netCents;
+      }
+    } else if (tx.type === 'income') {
+      incomeCents += netCents;
+    }
+  }
+
+  return {
+    monthRows,
+    dailyExpenseCents,
+    expenseCents,
+    incomeCents,
+    balanceCents: incomeCents - expenseCents,
+  };
+}
+
 export interface TransactionDayGroup {
   dateKey: string;
   dayInfo: DayInfo;

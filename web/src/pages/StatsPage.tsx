@@ -3,9 +3,9 @@ import type { FC } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronRight,
-  Plus,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -18,26 +18,23 @@ import { lifecycle } from '../native/lifecycle';
 import {
   buildStatsDimensionSummary,
   dailyAverage,
+  formatYmd,
   monthOverMonth,
   resolveStatsRange,
   statsRangeLabel,
 } from './statsUtils';
 import type { StatsRangePreset } from './statsUtils';
+import { listRecentMonths } from './streamUtils';
 import { useLedger } from '../state/LedgerContext';
 import { useSession } from '../state/SessionContext';
-import { useAppShell } from '../components/AppShell';
+import { SettingsTriggerButton, useAppShell } from '../components/AppShell';
 import { MonthlyTrendChart } from '../components/Charts';
+import { BudgetDial } from '../components/ledger/Reports';
+import { Figure, money, monthName } from '../components/ledger/Transactions';
 import {
-  CategoryAvatar,
-  CircularProgressRing,
-  EmptyState,
+  CategoryGlyph,
   ErrorState,
   FittedSheet,
-  getCategoryTone,
-  MobileHeader,
-  MoneyText,
-  ProgressBar,
-  SectionLabel,
   Skeleton,
 } from '../components/primitives';
 
@@ -47,11 +44,11 @@ const MODE_OPTIONS: readonly SegmentedOption<'expense' | 'income'>[] = [
 ];
 
 const PRESET_LIST: ReadonlyArray<{ id: StatsRangePreset; label: string }> = [
-  { id: 'week', label: '本周' },
   { id: 'month', label: '本月' },
   { id: 'lastMonth', label: '上月' },
-  { id: 'last30', label: '近30天' },
-  { id: 'custom', label: '自定义' },
+  { id: 'week', label: '本周' },
+  { id: 'last30', label: '近 30 天' },
+  { id: 'custom', label: '自定义区间' },
 ];
 
 export const StatsPage: FC = () => {
@@ -73,7 +70,8 @@ export const StatsPage: FC = () => {
 
   const [mode, setMode] = useState<'expense' | 'income'>('expense');
   const [preset, setPreset] = useState<StatsRangePreset>('month');
-  const [customOpen, setCustomOpen] = useState(false);
+  const [pickedMonth, setPickedMonth] = useState<string | null>(null);
+  const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
   const [customStart, setCustomStart] = useState(statsQuery.start ?? '');
   const [customEnd, setCustomEnd] = useState(statsQuery.end ?? '');
 
@@ -85,7 +83,7 @@ export const StatsPage: FC = () => {
   // Single-open accordion for category breakdown
   const [expandedCategoryId, setExpandedCategoryId] = useState<number | null>(null);
 
-  // Budgets query & manager sheet
+  // Budgets query & manager sheet (shared queryKey with SettingsPage)
   const budgetsQuery = useQuery<BudgetProgress[]>({
     queryKey: ['ledger', serverKey, 'budgets'],
     queryFn: () => api.getBudgets(),
@@ -97,6 +95,9 @@ export const StatsPage: FC = () => {
   const [budgetAmountStr, setBudgetAmountStr] = useState('');
   const [budgetSaving, setBudgetSaving] = useState(false);
 
+  const now = useMemo(() => new Date(), []);
+  const recentMonths = useMemo(() => listRecentMonths(now, 6), [now]);
+
   const activeRange = useMemo(
     () =>
       resolveStatsRange(preset, {
@@ -106,32 +107,51 @@ export const StatsPage: FC = () => {
     [preset, statsQuery.start, statsQuery.end]
   );
 
-  const handlePresetClick = (next: StatsRangePreset) => {
+  const handlePresetSelect = (next: StatsRangePreset) => {
     lifecycle.impactLight();
     setPreset(next);
+    setPickedMonth(null);
     if (next === 'custom') {
       setCustomStart(statsQuery.start ?? activeRange.start);
       setCustomEnd(statsQuery.end ?? activeRange.end);
-      setCustomOpen(true);
       return;
     }
-    setCustomOpen(false);
     const resolved = resolveStatsRange(next);
     setStatsQuery({
       ...statsQuery,
       start: resolved.start,
       end: resolved.end,
     });
+    setPeriodSheetOpen(false);
+  };
+
+  const handleMonthSelect = (monthKey: string) => {
+    lifecycle.impactLight();
+    const [y, m] = monthKey.split('-').map(Number);
+    const start = formatYmd(new Date(y, m - 1, 1));
+    const monthEnd = new Date(y, m, 0);
+    const isCurrentMonth = y === now.getFullYear() && m === now.getMonth() + 1;
+    const end = formatYmd(isCurrentMonth ? now : monthEnd);
+    setPreset('custom');
+    setPickedMonth(monthKey);
+    setStatsQuery({
+      ...statsQuery,
+      start,
+      end,
+    });
+    setPeriodSheetOpen(false);
   };
 
   const applyCustomRange = () => {
     const resolved = resolveStatsRange('custom', { start: customStart, end: customEnd });
+    setPreset('custom');
+    setPickedMonth(null);
     setStatsQuery({
       ...statsQuery,
       start: resolved.start,
       end: resolved.end,
     });
-    setCustomOpen(false);
+    setPeriodSheetOpen(false);
   };
 
   const openDimFilter = () => {
@@ -244,480 +264,401 @@ export const StatsPage: FC = () => {
   const totalBudget = budgets.find((b) => b.category_id === null) ?? null;
   const categoryBudgets = budgets.filter((b) => b.category_id !== null);
 
+  const periodButtonLabel = pickedMonth
+    ? monthName(pickedMonth)
+    : preset === 'month'
+      ? monthName(recentMonths[0])
+      : statsRangeLabel(preset, activeRange);
+
+  const maxCatAmount = categoryDist.length > 0 ? Math.max(...categoryDist.map((c) => c.amount), 0) : 0;
+  const maxPmAmount = paymentDist.length > 0 ? Math.max(...paymentDist.map((p) => p.amount), 0) : 0;
+
   return (
     <div className="mobile-dock-clearance">
-      <MobileHeader
-        title="统计"
-        scrolled={scrolled}
-        actions={
-          <>
-            <Button
-              variant={hasDimFilter ? 'solid' : 'ghost'}
-              size="sm"
-              iconOnly
-              aria-label={`维度筛选：${dimSummary}`}
-              onClick={openDimFilter}
+      <header className="ld-header" data-scrolled={scrolled ? 'true' : undefined}>
+        <h1 className="sr-only">统计</h1>
+        <Button
+          variant="ghost"
+          className="ld-month"
+          aria-label={`统计周期：${periodButtonLabel}`}
+          onClick={() => {
+            setCustomStart(statsQuery.start ?? activeRange.start);
+            setCustomEnd(statsQuery.end ?? activeRange.end);
+            setPeriodSheetOpen(true);
+          }}
+        >
+          {periodButtonLabel}
+          <ChevronDown aria-hidden="true" />
+        </Button>
+        <div className="ld-end" />
+        <Button
+          variant={hasDimFilter ? 'subtle' : 'ghost'}
+          iconOnly
+          aria-label={`维度筛选：${dimSummary}`}
+          onClick={openDimFilter}
+        >
+          <SlidersHorizontal aria-hidden="true" />
+        </Button>
+        <SettingsTriggerButton />
+      </header>
+
+      <div className="ld-page">
+        <SegmentedControl
+          ariaLabel="收支范围"
+          options={MODE_OPTIONS}
+          value={mode}
+          onValueChange={(next) => {
+            lifecycle.impactLight();
+            setMode(next);
+            setExpandedCategoryId(null);
+          }}
+          shape="pill"
+          className="ld-toggle"
+        />
+
+        {hasDimFilter && (
+          <div className="flex items-center gap-2 pt-3">
+            <span className="soft-tag" data-tone="info">
+              维度：{dimSummary}
+            </span>
+            <button
+              type="button"
+              onClick={clearDimFilter}
+              className="text-[12px] font-medium text-[var(--muted)] underline underline-offset-2"
             >
-              <SlidersHorizontal size={16} strokeWidth={1.65} aria-hidden="true" />
-            </Button>
-            <SegmentedControl
-              ariaLabel="统计视角"
-              options={MODE_OPTIONS}
-              value={mode}
-              onValueChange={(next) => {
-                lifecycle.impactLight();
-                setMode(next);
-                setExpandedCategoryId(null);
-              }}
-              size="sm"
-              shape="pill"
-            />
-          </>
-        }
-      />
-
-      {/* Clean 5-Option Period Strip */}
-      <div className="px-4 pt-1 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {PRESET_LIST.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-active={preset === item.id ? 'true' : 'false'}
-            onClick={() => handlePresetClick(item.id)}
-            className="chip-pill shrink-0 !min-h-[30px] !px-3 !text-[12px]"
-            style={
-              preset === item.id
-                ? undefined
-                : {
-                    background: 'var(--card-bg)',
-                    boxShadow: '0 0 0 0.5px var(--ui-border-hairline)',
-                  }
-            }
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      {hasDimFilter && (
-        <div className="px-4 pb-2.5 flex items-center gap-2">
-          <span className="soft-tag" data-tone="info">
-            维度：{dimSummary}
-          </span>
-          <button
-            type="button"
-            onClick={clearDimFilter}
-            className="text-[11.5px] font-medium text-[var(--ui-text-muted)] underline underline-offset-2"
-          >
-            清除
-          </button>
-        </div>
-      )}
-
-      {/* Custom Date Range Inline Editor */}
-      {customOpen && (
-        <div className="mx-4 mb-3 bento-card flex flex-col gap-2.5 p-3.5">
-          <div className="grid grid-cols-2 gap-2">
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-[var(--ui-text-muted)]">开始日期</label>
-              <input
-                type="date"
-                value={customStart}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="mobile-input !min-h-[38px] tabular-nums"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-[var(--ui-text-muted)]">结束日期</label>
-              <input
-                type="date"
-                value={customEnd}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="mobile-input !min-h-[38px] tabular-nums"
-              />
-            </div>
+              清除
+            </button>
           </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setCustomOpen(false)}>
-              取消
-            </Button>
-            <Button variant="solid" size="sm" onClick={applyCustomRange}>
-              应用区间
-            </Button>
+        )}
+
+        {!rangeLoaded && rangeLoading ? (
+          <div className="flex flex-col gap-4 pt-5">
+            <Skeleton className="h-16 w-48" />
+            <Skeleton className="h-20 w-full rounded-[14px]" />
+            <Skeleton className="h-40 w-full" />
           </div>
-        </div>
-      )}
+        ) : rangeError && !rangeStats ? (
+          <ErrorState message={rangeError} onRetry={() => void refreshRangeStats()} />
+        ) : rangeStats ? (
+          <>
+            {/* Editorial Hero Readout + Budget Ring (matches Demo Stats) */}
+            <section aria-label="区间汇总" className="ld-report">
+              <div className="ld-line">
+                <h2>{mode === 'expense' ? '累计支出' : '累计收入'}</h2>
+                <small className="tabular-nums">
+                  {activeRange.start} 至 {activeRange.end}
+                </small>
+              </div>
+              <Figure cents={Math.round(primaryAmount * 100)} />
 
-      {!rangeLoaded && rangeLoading ? (
-        <div className="flex flex-col gap-3.5 px-4 pt-1">
-          <Skeleton className="h-32 w-full rounded-[20px]" />
-          <Skeleton className="h-44 w-full rounded-[20px]" />
-          <Skeleton className="h-44 w-full rounded-[20px]" />
-        </div>
-      ) : rangeError && !rangeStats ? (
-        <ErrorState message={rangeError} onRetry={() => void refreshRangeStats()} />
-      ) : rangeStats ? (
-        <div className="flex flex-col gap-3.5 px-4 pt-0.5">
-          {/* Editorial Period Readout Bento Card */}
-          <section aria-label="区间汇总" className="bento-card p-5">
-            <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--ui-text-muted)]">
-              <span className="tabular-nums">
-                {statsRangeLabel(preset, activeRange)}
-                {preset !== 'custom' ? ` · ${activeRange.start} 至 ${activeRange.end}` : ''}
-              </span>
-              <span className="tabular-nums">{txCount} 笔</span>
-            </div>
-
-            <div className="mt-1.5 flex items-baseline gap-2.5 flex-wrap">
-              <MoneyText
-                value={formatMoney(primaryAmount, { sign: 'none' })}
-                size="hero"
-                style={{
-                  color: mode === 'income' ? 'var(--fin-income)' : 'var(--ui-text-primary)',
-                }}
-              />
-              {mom !== null && (
-                <span
-                  className="soft-tag tabular-nums"
-                  data-tone={
-                    mode === 'expense'
-                      ? mom > 0
-                        ? 'warning'
-                        : 'success'
-                      : mom >= 0
-                        ? 'success'
-                        : 'warning'
-                  }
-                >
-                  较上期 {mom >= 0 ? '+' : ''}
-                  {formatPercent(mom)}
+              <div className="ld-summary">
+                <span>
+                  日均 <b>{formatMoney(avgDaily, { sign: 'none' })}</b>
                 </span>
-              )}
-            </div>
-
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <div className="rounded-[12px] bg-[var(--card-inset-bg)] px-2.5 py-2">
-                <div className="text-[10.5px] text-[var(--ui-text-muted)]">日均</div>
-                <div className="mt-0.5 truncate text-[13px] font-medium tabular-nums text-[var(--ui-text-primary)]">
-                  {formatMoney(avgDaily, { sign: 'none' })}
-                </div>
-              </div>
-              <div className="rounded-[12px] bg-[var(--card-inset-bg)] px-2.5 py-2">
-                <div className="text-[10.5px] text-[var(--ui-text-muted)]">净结余</div>
-                <div className="mt-0.5 truncate text-[13px] font-medium tabular-nums text-[var(--ui-text-primary)]">
-                  {formatMoney(rangeStats.balance)}
-                </div>
-              </div>
-              <div className="rounded-[12px] bg-[var(--card-inset-bg)] px-2.5 py-2">
-                <div className="text-[10.5px] text-[var(--ui-text-muted)]">
-                  {mode === 'expense' ? '同期收入' : '同期支出'}
-                </div>
-                <div className="mt-0.5 truncate text-[13px] font-medium tabular-nums text-[var(--ui-text-secondary)]">
-                  {formatMoney(mode === 'expense' ? rangeStats.income : rangeStats.expense, {
-                    sign: 'none',
-                  })}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 6-Month Trend Card */}
-          {trends.length > 0 && (
-            <section aria-label="近 6 个月趋势" className="bento-card p-4">
-              <SectionLabel title="近 6 个月走势" />
-              <MonthlyTrendChart data={trends} mode={mode} />
-            </section>
-          )}
-
-          {/* Monthly Budget Ring Card (only in expense mode) */}
-          {mode === 'expense' && (
-            <section aria-label="本月预算" className="bento-card p-4">
-              <SectionLabel
-                title="本月预算"
-                trailing={
-                  <button
-                    type="button"
-                    onClick={() => setBudgetSheetOpen(true)}
-                    className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ui-text-muted)] active:text-[var(--ui-text-primary)]"
+                <span>
+                  结余 <b>{formatMoney(rangeStats.balance)}</b>
+                </span>
+                <span>
+                  {mode === 'expense' ? '同期收入' : '同期支出'}{' '}
+                  <b>
+                    {formatMoney(mode === 'expense' ? rangeStats.income : rangeStats.expense, {
+                      sign: 'none',
+                    })}
+                  </b>
+                </span>
+                {mom !== null && (
+                  <span
+                    className="soft-tag tabular-nums"
+                    data-tone={
+                      mode === 'expense'
+                        ? mom > 0
+                          ? 'warning'
+                          : 'success'
+                        : mom >= 0
+                          ? 'success'
+                          : 'warning'
+                    }
                   >
-                    <Plus size={13} strokeWidth={1.8} aria-hidden="true" />
-                    <span>{budgets.length > 0 ? '管理' : '设置预算'}</span>
-                  </button>
-                }
-              />
-
-              {budgets.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setBudgetSheetOpen(true)}
-                  className="flex w-full items-center justify-between rounded-[12px] bg-[var(--card-inset-bg)] px-3.5 py-3 text-left"
-                >
-                  <span className="text-[13px] text-[var(--ui-text-muted)]">
-                    未设置月度预算，点击设定支出上限
+                    较上期 {mom >= 0 ? '+' : ''}
+                    {formatPercent(mom)}
                   </span>
-                  <ChevronRight size={15} className="text-[var(--ui-text-quaternary)]" aria-hidden="true" />
-                </button>
-              ) : (
-                <div className="flex flex-col gap-3.5">
-                  {totalBudget && (
-                    <div className="flex items-center gap-4">
-                      {/* Signature 56px Circular Budget Ring */}
-                      <div className="relative inline-flex shrink-0 items-center justify-center">
-                        <CircularProgressRing
-                          percent={totalBudget.usage_rate}
-                          size={56}
-                          strokeWidth={4.5}
-                          tone={
-                            totalBudget.status === 'exceeded'
-                              ? 'danger'
-                              : totalBudget.status === 'warning'
-                                ? 'warning'
-                                : 'lagoon'
-                          }
-                          ariaLabel={`总预算已用 ${formatPercent(totalBudget.usage_rate)}`}
-                        />
-                        <span className="pointer-events-none absolute text-[12px] font-semibold tabular-nums text-[var(--ui-text-primary)]">
-                          {Math.round(totalBudget.usage_rate)}%
-                        </span>
-                      </div>
+                )}
+              </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[14px] font-medium text-[var(--ui-text-primary)]">
-                            月度总预算
-                          </span>
-                          <span
-                            className="soft-tag"
-                            data-tone={
-                              totalBudget.status === 'exceeded'
-                                ? 'danger'
-                                : totalBudget.status === 'warning'
-                                  ? 'warning'
-                                  : 'success'
-                            }
-                          >
-                            {totalBudget.status === 'exceeded'
-                              ? '已超支'
-                              : totalBudget.status === 'warning'
-                                ? '接近上限'
-                                : '正常'}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-[13px] font-medium tabular-nums text-[var(--ui-text-primary)]">
-                          {totalBudget.remaining >= 0
-                            ? `剩余 ${formatMoney(totalBudget.remaining, { sign: 'none' })}`
-                            : `超出 ${formatMoney(Math.abs(totalBudget.remaining), { sign: 'none' })}`}
-                        </div>
-                        <div className="mt-0.5 text-[11.5px] tabular-nums text-[var(--ui-text-muted)]">
-                          已用 {formatMoney(totalBudget.spent, { sign: 'none' })} / 预算{' '}
-                          {formatMoney(totalBudget.amount, { sign: 'none' })}
-                        </div>
-                      </div>
-                    </div>
+              {/* Monthly Budget Ring Card (expense mode) */}
+              {mode === 'expense' && (
+                <>
+                  {totalBudget ? (
+                    <Button
+                      variant="ghost"
+                      className="ld-row ld-budget"
+                      onClick={() => {
+                        setBudgetCatId('total');
+                        setBudgetAmountStr(String(totalBudget.amount));
+                        setBudgetSheetOpen(true);
+                      }}
+                    >
+                      <BudgetDial
+                        percent={totalBudget.amount_cents > 0 ? totalBudget.usage_rate : 0}
+                        tone={totalBudget.status}
+                      />
+                      <span className="ld-label">
+                        每月预算 {money(totalBudget.amount_cents)}
+                        <small>
+                          {totalBudget.remaining_cents < 0 ? '已超出 ' : '剩余 '}
+                          {money(Math.abs(totalBudget.remaining_cents))}
+                        </small>
+                      </span>
+                      <ChevronRight aria-hidden="true" />
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      className="ld-row ld-budget"
+                      onClick={() => {
+                        setBudgetCatId('total');
+                        setBudgetAmountStr('');
+                        setBudgetSheetOpen(true);
+                      }}
+                    >
+                      <BudgetDial percent={0} tone="normal" />
+                      <span className="ld-label">
+                        设置预算
+                        <small>设定本月支出上限</small>
+                      </span>
+                      <ChevronRight aria-hidden="true" />
+                    </Button>
                   )}
 
                   {categoryBudgets.length > 0 && (
-                    <div className="flex flex-col gap-3 pt-3 hairline-t">
+                    <div className="mt-4 flex flex-col gap-3">
                       {categoryBudgets.map((b) => (
-                        <div key={b.id} className="flex flex-col gap-1.5">
-                          <div className="flex items-baseline justify-between gap-2 text-[13px]">
-                            <div className="flex items-baseline gap-1.5 min-w-0">
-                              <span className="truncate font-medium text-[var(--ui-text-primary)]">
-                                {b.category_name}
-                              </span>
-                              <span className="shrink-0 text-[11px] tabular-nums text-[var(--ui-text-quaternary)]">
-                                {formatPercent(b.usage_rate)}
-                              </span>
-                            </div>
-                            <span className="shrink-0 tabular-nums text-[var(--ui-text-muted)]">
-                              {formatMoney(b.spent, { sign: 'none' })} /{' '}
-                              {formatMoney(b.amount, { sign: 'none' })}
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            setBudgetCatId(String(b.category_id));
+                            setBudgetAmountStr(String(b.amount));
+                            setBudgetSheetOpen(true);
+                          }}
+                          className="w-full text-left"
+                        >
+                          <div className="ld-line text-[13px]">
+                            <span className="font-medium text-[var(--ink)]">{b.category_name}</span>
+                            <span className="text-[var(--muted)] tabular-nums">
+                              {money(b.spent_cents)} / {money(b.amount_cents)}
                             </span>
                           </div>
-                          <ProgressBar
-                            percent={b.usage_rate}
-                            tone={
+                          <span
+                            className="ld-track"
+                            data-tone={
                               b.status === 'exceeded'
                                 ? 'danger'
                                 : b.status === 'warning'
                                   ? 'warning'
-                                  : 'lagoon'
+                                  : 'pine'
                             }
-                            height={4}
-                          />
-                        </div>
+                          >
+                            <i style={{ width: `${Math.min(100, Math.max(0, b.usage_rate))}%` }} />
+                          </span>
+                        </button>
                       ))}
                     </div>
                   )}
-                </div>
+                </>
               )}
             </section>
-          )}
 
-          {/* Category Breakdown Bento Card with Stacked Composition Strip */}
-          <section aria-label="分类构成" className="bento-card pt-4">
-            <div className="px-4">
-              <SectionLabel title={mode === 'income' ? '收入分类' : '支出分类'} />
-            </div>
-            {categoryDist.length === 0 ? (
-              <EmptyState title="当前区间暂无分类数据" className="py-8" />
+            {/* Category Breakdown List (matches Demo .ld-rank) */}
+            <h2 className="ld-heading">
+              {mode === 'income' ? '收入分类' : '支出分类'}
+              <small>{txCount} 笔</small>
+            </h2>
+
+            {categoryDist.length === 0 || primaryAmount <= 0 ? (
+              <p className="ld-empty">当期暂无{mode === 'income' ? '收入' : '支出'}</p>
             ) : (
-              <div className="flex flex-col">
-                <div className="px-4 pb-2.5">
-                  <div
-                    aria-hidden="true"
-                    className="flex h-[7px] w-full gap-[2px] overflow-hidden rounded-full bg-[var(--ui-surface-panel)]"
-                  >
-                    {categoryDist.slice(0, 6).map((cat) => (
-                      <span
-                        key={cat.id}
-                        className="h-full first:rounded-l-full last:rounded-r-full"
-                        style={{
-                          width: `${Math.max(2, cat.percentage)}%`,
-                          background: getCategoryTone(cat.name, mode),
+              <div>
+                {categoryDist.map((cat) => {
+                  const expanded = expandedCategoryId === cat.id;
+                  const pct = primaryAmount > 0 ? (cat.amount / primaryAmount) * 100 : 0;
+                  const barPct = maxCatAmount > 0 ? (cat.amount / maxCatAmount) * 100 : 0;
+                  return (
+                    <div key={cat.id}>
+                      <Button
+                        variant="ghost"
+                        className="ld-row ld-rank"
+                        aria-expanded={expanded}
+                        onClick={() => {
+                          lifecycle.impactLight();
+                          setExpandedCategoryId((prev) => (prev === cat.id ? null : cat.id));
                         }}
-                      />
-                    ))}
-                  </div>
-                </div>
+                      >
+                        <CategoryGlyph name={cat.name} type={mode} size={24} />
+                        <span className="ld-label">
+                          <span className="ld-line">
+                            <span>{cat.name}</span>
+                            <small>{pct.toFixed(1)}%</small>
+                            <span className="ld-end">{formatMoney(cat.amount, { sign: 'none' })}</span>
+                          </span>
+                          <span className="ld-track">
+                            <i style={{ width: `${barPct}%` }} />
+                          </span>
+                        </span>
+                      </Button>
 
-                <div>
-                  {categoryDist.map((cat) => {
-                    const expanded = expandedCategoryId === cat.id;
-                    const toneColor = getCategoryTone(cat.name, mode);
-                    return (
-                      <div key={cat.id} className="list-row-divider">
-                        <button
-                          type="button"
-                          aria-expanded={expanded}
-                          onClick={() => {
-                            lifecycle.impactLight();
-                            setExpandedCategoryId((prev) => (prev === cat.id ? null : cat.id));
-                          }}
-                          className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-[var(--ui-surface-interactive-hover)]"
-                        >
-                          <CategoryAvatar name={cat.name} type={mode} size={34} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="truncate text-[14.5px] font-medium text-[var(--ui-text-primary)]">
-                                {cat.name}
+                      {expanded && (
+                        <div className="mb-2 rounded-[12px] bg-[var(--ui-surface-subtle)] px-3.5 py-2.5 flex flex-col gap-1.5">
+                          {cat.tags.map((tag) => (
+                            <button
+                              key={tag.id}
+                              type="button"
+                              onClick={() =>
+                                jumpToStream({
+                                  type: mode,
+                                  categoryId: cat.id,
+                                  tagId: tag.id,
+                                })
+                              }
+                              className="flex items-center justify-between gap-2 py-1 text-[13px] text-left"
+                            >
+                              <span className="truncate text-[var(--ui-text-secondary)]">
+                                {tag.name}
                               </span>
-                              <MoneyText
-                                value={formatMoney(cat.amount, { sign: 'none' })}
-                                size="md"
-                                className="shrink-0 text-[var(--ui-text-primary)]"
-                              />
-                            </div>
-                            <div className="mt-1.5 flex items-center gap-2">
-                              <div className="flex-1">
-                                <ProgressBar
-                                  percent={cat.percentage}
-                                  color={toneColor}
-                                  height={3}
-                                />
-                              </div>
-                              <span className="w-11 shrink-0 text-right text-[11px] tabular-nums text-[var(--ui-text-muted)]">
-                                {formatPercent(cat.percentage)}
+                              <span className="shrink-0 tabular-nums text-[var(--ink)]">
+                                {formatMoney(tag.amount, { sign: 'none' })}{' '}
+                                <small>{formatPercent(tag.percentage)}</small>
                               </span>
-                            </div>
-                          </div>
-                          <ChevronDown
-                            size={14}
-                            strokeWidth={1.7}
-                            className={`shrink-0 text-[var(--ui-text-quaternary)] transition-transform ${
-                              expanded ? 'rotate-180' : ''
-                            }`}
-                            aria-hidden="true"
-                          />
-                        </button>
-
-                        {expanded && (
-                          <div className="bg-[var(--card-inset-bg)] px-4 py-3 hairline-t">
-                            <div className="flex flex-col gap-2">
-                              {cat.tags.map((tag) => (
-                                <button
-                                  key={tag.id}
-                                  type="button"
-                                  onClick={() =>
-                                    jumpToStream({
-                                      type: mode,
-                                      categoryId: cat.id,
-                                      tagId: tag.id,
-                                    })
-                                  }
-                                  className="flex items-center justify-between gap-2 py-1 text-[13px] text-left active:opacity-75"
-                                >
-                                  <span className="truncate text-[var(--ui-text-secondary)]">
-                                    {tag.name}
-                                  </span>
-                                  <span className="shrink-0 tabular-nums text-[var(--ui-text-primary)]">
-                                    {formatMoney(tag.amount, { sign: 'none' })}{' '}
-                                    <span className="text-[11px] text-[var(--ui-text-muted)]">
-                                      {formatPercent(tag.percentage)}
-                                    </span>
-                                  </span>
-                                </button>
-                              ))}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  jumpToStream({ type: mode, categoryId: cat.id })
-                                }
-                                className="mt-1 inline-flex items-center gap-1 self-end text-[12px] font-medium text-[var(--ui-text-secondary)]"
-                              >
-                                <span>在流水中查看「{cat.name}」</span>
-                                <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => jumpToStream({ type: mode, categoryId: cat.id })}
+                            className="mt-1 inline-flex items-center gap-1 self-end text-[12px] font-medium text-[var(--ui-text-secondary)]"
+                          >
+                            <span>在流水中查看「{cat.name}」</span>
+                            <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
-          </section>
 
-          {/* Payment Channel Distribution Card */}
-          {paymentDist.length > 0 && (
-            <section aria-label="账户渠道分布" className="bento-card p-4">
-              <SectionLabel title={mode === 'income' ? '收款渠道' : '支付渠道'} />
-              <div className="flex flex-col">
-                {paymentDist.map((pm) => (
-                  <button
-                    key={pm.id}
-                    type="button"
-                    onClick={() =>
-                      jumpToStream({ type: mode, paymentMethodId: pm.id })
-                    }
-                    className="hairline-b last:shadow-none flex w-full items-center justify-between gap-3 py-2.5 text-left active:opacity-75"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
-                        {pm.name}
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-2">
-                        <div className="flex-1">
-                          <ProgressBar percent={pm.percentage} tone="lagoon" height={3} />
-                        </div>
-                        <span className="w-11 shrink-0 text-right text-[11px] tabular-nums text-[var(--ui-text-muted)]">
-                          {formatPercent(pm.percentage)}
+            {/* 6-Month Trend Section */}
+            {trends.length > 0 && (
+              <section aria-label="近 6 个月趋势" className="mt-6">
+                <h2 className="ld-heading">近 6 个月走势</h2>
+                <div className="ld-history">
+                  <MonthlyTrendChart data={trends} mode={mode} />
+                </div>
+              </section>
+            )}
+
+            {/* Payment Channel Distribution */}
+            {paymentDist.length > 0 && (
+              <section aria-label="账户渠道分布" className="mt-6">
+                <h2 className="ld-heading">
+                  {mode === 'income' ? '收款渠道' : '支付渠道'}
+                  <small>{paymentDist.length} 个</small>
+                </h2>
+                {paymentDist.map((pm) => {
+                  const pct = primaryAmount > 0 ? (pm.amount / primaryAmount) * 100 : 0;
+                  const barPct = maxPmAmount > 0 ? (pm.amount / maxPmAmount) * 100 : 0;
+                  return (
+                    <Button
+                      key={pm.id}
+                      variant="ghost"
+                      className="ld-row ld-rank"
+                      onClick={() => jumpToStream({ type: mode, paymentMethodId: pm.id })}
+                    >
+                      <span className="ld-label">
+                        <span className="ld-line">
+                          <span>{pm.name}</span>
+                          <small>{pct.toFixed(1)}%</small>
+                          <span className="ld-end">{formatMoney(pm.amount, { sign: 'none' })}</span>
                         </span>
-                      </div>
-                    </div>
-                    <MoneyText
-                      value={formatMoney(pm.amount, { sign: 'none' })}
-                      size="md"
-                      className="shrink-0 text-[var(--ui-text-primary)]"
-                    />
-                  </button>
-                ))}
+                        <span className="ld-track" data-tone="pine">
+                          <i style={{ width: `${barPct}%` }} />
+                        </span>
+                      </span>
+                      <ChevronRight aria-hidden="true" />
+                    </Button>
+                  );
+                })}
+              </section>
+            )}
+          </>
+        ) : null}
+      </div>
+
+      {/* Period & Month Picker Sheet */}
+      <FittedSheet
+        open={periodSheetOpen}
+        onClose={() => setPeriodSheetOpen(false)}
+        title="选择统计周期"
+      >
+        <div className="flex flex-col gap-4 pb-2">
+          <div className="flex flex-wrap gap-1.5">
+            {PRESET_LIST.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-active={preset === item.id && !pickedMonth ? 'true' : 'false'}
+                onClick={() => handlePresetSelect(item.id)}
+                className="chip-pill"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {preset === 'custom' && !pickedMonth && (
+            <div className="flex flex-col gap-2.5 rounded-[14px] bg-[var(--ui-surface-subtle)] p-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] text-[var(--muted)]">开始日期</label>
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className="mobile-input !min-h-[38px] tabular-nums"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] text-[var(--muted)]">结束日期</label>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className="mobile-input !min-h-[38px] tabular-nums"
+                  />
+                </div>
               </div>
-            </section>
+              <Button variant="solid" size="sm" onClick={applyCustomRange} className="self-end">
+                应用区间
+              </Button>
+            </div>
           )}
+
+          <div>
+            <div className="pb-1 text-[12px] font-medium text-[var(--muted)]">按自然月查看</div>
+            {recentMonths.map((mk) => (
+              <Button
+                key={mk}
+                variant="ghost"
+                className="ld-row"
+                onClick={() => handleMonthSelect(mk)}
+              >
+                <span className="ld-label">{monthName(mk)}</span>
+                {pickedMonth === mk && <Check className="ld-gain" aria-hidden="true" />}
+              </Button>
+            ))}
+          </div>
         </div>
-      ) : null}
+      </FittedSheet>
 
       {/* Dimension Filter Sheet */}
       <FittedSheet
@@ -727,7 +668,7 @@ export const StatsPage: FC = () => {
       >
         <div className="flex flex-col gap-4 pb-2">
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">分类</span>
+            <span className="text-[12px] font-medium text-[var(--muted)]">分类</span>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -759,7 +700,7 @@ export const StatsPage: FC = () => {
 
           {draftCatObj && draftCatObj.tags.length > 0 && (
             <div className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-medium text-[var(--ui-text-muted)]">标签</span>
+              <span className="text-[12px] font-medium text-[var(--muted)]">标签</span>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -784,7 +725,7 @@ export const StatsPage: FC = () => {
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 hairline-t">
+          <div className="flex justify-end gap-2 pt-3 hairline-t">
             <Button variant="subtle" size="md" onClick={clearDimFilter}>
               重置
             </Button>
@@ -803,67 +744,75 @@ export const StatsPage: FC = () => {
         locked={budgetSaving}
       >
         <div className="flex flex-col gap-4 pb-2">
-          <div className="flex flex-col gap-2.5 rounded-[14px] bg-[var(--ui-surface-subtle)] p-3">
-            <div className="grid grid-cols-2 gap-2">
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-1">
+              <label className="text-[12px] font-medium text-[var(--muted)]">预算范围</label>
               <select
-                aria-label="预算对象"
+                aria-label="预算范围"
                 value={budgetCatId}
-                onChange={(e) => setBudgetCatId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setBudgetCatId(next);
+                  const existing = budgets.find((b) =>
+                    next === 'total' ? b.category_id === null : String(b.category_id) === next
+                  );
+                  setBudgetAmountStr(existing ? String(existing.amount) : '');
+                }}
                 className="mobile-select"
               >
                 <option value="total">月度总预算</option>
-                {expenseCategories.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {c.name}
+                {expenseCategories.map((cat) => (
+                  <option key={cat.id} value={String(cat.id)}>
+                    {cat.name}
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label className="text-[12px] font-medium text-[var(--muted)]">预算金额（元）</label>
               <input
+                aria-label="预算金额"
                 type="text"
                 inputMode="decimal"
-                aria-label="预算金额"
-                placeholder="输入金额（元）"
+                placeholder="例如 5000"
                 value={budgetAmountStr}
                 onChange={(e) => setBudgetAmountStr(e.target.value.replace(/[^\d.]/g, ''))}
                 className="mobile-input tabular-nums"
               />
             </div>
+
             <Button
               variant="solid"
-              size="sm"
+              className="ld-save"
               loading={budgetSaving}
               onClick={() => void handleSaveBudget()}
-              className="self-end"
             >
               保存预算
             </Button>
           </div>
 
           {budgets.length > 0 && (
-            <div className="surface-group divide-y divide-[var(--ui-border-hairline)]">
+            <div className="pt-2 hairline-t">
+              <div className="pb-1 text-[12px] font-medium text-[var(--muted)]">已设预算</div>
               {budgets.map((b) => (
-                <div
-                  key={b.id}
-                  className="flex items-center justify-between gap-2 px-4 py-2.5 text-[14px]"
-                >
-                  <span className="font-medium text-[var(--ui-text-primary)]">
-                    {b.category_id === null ? '月度总预算' : b.category_name}
+                <div key={b.id} className="ld-setting">
+                  <span>
+                    <strong className="font-medium text-[var(--ink)]">{b.category_name}</strong>{' '}
+                    <small className="tabular-nums">
+                      {money(b.spent_cents)} / {money(b.amount_cents)}
+                    </small>
                   </span>
-                  <div className="flex items-center gap-2">
-                    <span className="tabular-nums text-[var(--ui-text-secondary)]">
-                      {formatMoney(b.amount, { sign: 'none' })}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      iconOnly
-                      aria-label={`删除 ${b.category_id === null ? '月度总预算' : b.category_name}`}
-                      disabled={budgetSaving}
-                      onClick={() => void handleDeleteBudget(b.id)}
-                    >
-                      <Trash2 size={14} strokeWidth={1.6} aria-hidden="true" />
-                    </Button>
-                  </div>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    iconOnly
+                    aria-label={`删除预算 ${b.category_name}`}
+                    disabled={budgetSaving}
+                    onClick={() => void handleDeleteBudget(b.id)}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </Button>
                 </div>
               ))}
             </div>

@@ -1,12 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
 import type { FC, ChangeEvent, FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeft,
   Bookmark,
   ChevronDown,
+  ChevronRight,
   Database,
   DollarSign,
   Download,
+  EyeOff,
   Lock,
+  PieChart,
   Plus,
   RefreshCw,
   Tag,
@@ -14,33 +19,24 @@ import {
   Upload,
   Wallet,
 } from 'lucide-react';
-import { Button, SegmentedControl } from '../ui';
+import { Button, Input, SegmentedControl } from '../ui';
 import type { SegmentedOption } from '../ui';
 import { api } from '../lib/api';
-import type { Category, CSVImportResult, PaymentMethod } from '../lib/api';
+import type { BudgetProgress, Category, CSVImportResult, PaymentMethod } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { isMyGoPlatform } from '../native/mygo';
-import { lifecycle } from '../native/lifecycle';
 import { useLedger } from '../state/LedgerContext';
+import { useMobileClient } from '../state/MobileClientContext';
 import { usePreferences } from '../state/PreferencesContext';
-import type { ThemeMode } from '../state/PreferencesContext';
 import { useSession } from '../state/SessionContext';
 import { useAppShell } from '../components/AppShell';
+import { AppearancePicker } from '../components/ledger/AppearancePicker';
 import { MobileClientSettings } from '../components/MobileClientSettings';
 import {
   ConfirmDialog,
   FittedSheet,
-  MobileHeader,
-  SectionLabel,
-  SettingRow,
   SwitchRow,
 } from '../components/primitives';
-
-const THEME_OPTIONS: readonly SegmentedOption<ThemeMode>[] = [
-  { id: 'system', label: '跟随系统' },
-  { id: 'light', label: '浅色' },
-  { id: 'dark', label: '深色' },
-];
 
 const CAT_TYPE_OPTIONS: readonly SegmentedOption<'expense' | 'income'>[] = [
   { id: 'expense', label: '支出分类' },
@@ -50,8 +46,16 @@ const CAT_TYPE_OPTIONS: readonly SegmentedOption<'expense' | 'income'>[] = [
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0beta2';
 
 export const SettingsPage: FC = () => {
-  const { logout } = useSession();
-  const { themeMode, setThemeMode, assetsHidden, setAssetsHidden } = usePreferences();
+  const { serverKey, logout } = useSession();
+  const queryClient = useQueryClient();
+  const {
+    themeMode,
+    setThemeMode,
+    assetsHidden,
+    setAssetsHidden,
+    defaultPaymentMethodId,
+    setDefaultPaymentMethodId,
+  } = usePreferences();
   const {
     categories,
     paymentMethods,
@@ -65,11 +69,26 @@ export const SettingsPage: FC = () => {
     onTransactionMutated,
     showToast,
   } = useLedger();
-  const { scrolled } = useAppShell();
+  const mobileClient = useMobileClient();
+  const { closeSettings } = useAppShell();
 
   const isMyGo = isMyGoPlatform();
 
+  // Shared monthly budget query (same queryKey as StatsPage)
+  const budgetsQuery = useQuery<BudgetProgress[]>({
+    queryKey: ['ledger', serverKey, 'budgets'],
+    queryFn: () => api.getBudgets(),
+  });
+  const totalBudget = useMemo(
+    () => (budgetsQuery.data ?? []).find((b) => b.category_id === null) ?? null,
+    [budgetsQuery.data]
+  );
+
   // Sub-sheet states
+  const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
+  const [budgetInput, setBudgetInput] = useState('');
+  const [budgetSaving, setBudgetSaving] = useState(false);
+
   const [catSheetOpen, setCatSheetOpen] = useState(false);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [templateSheetOpen, setTemplateSheetOpen] = useState(false);
@@ -120,6 +139,52 @@ export const SettingsPage: FC = () => {
     () => nonSystemCategories.reduce((sum, c) => sum + c.tags.length, 0),
     [nonSystemCategories]
   );
+
+  const resolvedDefaultPmId =
+    defaultPaymentMethodId ??
+    (mobileClient.enabled && mobileClient.settings.default_payment_method_id > 0
+      ? mobileClient.settings.default_payment_method_id
+      : null);
+
+  const defaultPmLabel =
+    paymentMethods.find((p) => p.id === resolvedDefaultPmId)?.name ??
+    paymentMethods[0]?.name ??
+    '未设置';
+
+  const handleDefaultAccountChange = (nextId: number) => {
+    const normalized = nextId > 0 ? nextId : null;
+    setDefaultPaymentMethodId(normalized);
+    if (mobileClient.enabled) {
+      void mobileClient
+        .updateSettings({ default_payment_method_id: normalized ?? 0 })
+        .catch(() => {});
+    }
+    const label = paymentMethods.find((p) => p.id === normalized)?.name;
+    if (label) showToast('success', `默认账户已设为 ${label}`);
+  };
+
+  const handleSaveMonthlyBudget = async (e: FormEvent) => {
+    e.preventDefault();
+    const val = Number(budgetInput.trim());
+    if (!Number.isFinite(val) || val <= 0) {
+      showToast('error', '请输入大于 0 的预算金额');
+      return;
+    }
+    setBudgetSaving(true);
+    try {
+      const next = await api.upsertBudget({
+        category_id: null,
+        amount: Math.round(val * 100) / 100,
+      });
+      queryClient.setQueryData(['ledger', serverKey, 'budgets'], next);
+      setBudgetSheetOpen(false);
+      showToast('success', '预算已更新');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '保存预算失败');
+    } finally {
+      setBudgetSaving(false);
+    }
+  };
 
   // Category CRUD
   const handleCreateCategory = async (e: FormEvent) => {
@@ -311,117 +376,183 @@ export const SettingsPage: FC = () => {
   };
 
   return (
-    <div className="mobile-dock-clearance">
-      <MobileHeader title="设置" scrolled={scrolled} />
+    <>
+      <header className="ld-header ld-back">
+        <Button autoFocus iconOnly variant="ghost" aria-label="返回" onClick={closeSettings}>
+          <ArrowLeft aria-hidden="true" />
+        </Button>
+        <h1>设置</h1>
+      </header>
 
-      <div className="flex flex-col gap-5 px-4 pt-1">
-        {/* Appearance & Preferences */}
-        <section aria-label="外观与偏好">
-          <SectionLabel title="外观与偏好" />
-          <div className="surface-group">
-            <div className="flex flex-col gap-2 px-4 py-3">
-              <span className="text-[14px] font-medium text-[var(--ui-text-primary)]">
-                主题外观
-              </span>
-              <SegmentedControl
-                ariaLabel="主题外观"
-                options={THEME_OPTIONS}
-                value={themeMode}
-                onValueChange={(next) => {
-                  lifecycle.impactLight();
-                  setThemeMode(next);
-                }}
-                pageLevel
-                size="sm"
-              />
-            </div>
+      <div className="ld-scroll ld-settings no-scrollbar">
+        {/* Visual 3-card Appearance Picker (matches Demo Settings) */}
+        <AppearancePicker value={themeMode} onChange={setThemeMode} />
+
+        {/* Quick Ledger Preferences (Default Account + Monthly Budget) */}
+        <section aria-label="记账偏好">
+          <h2>记账</h2>
+          <label className="ld-default">
+            <Wallet aria-hidden="true" />
+            默认账户
+            <span className="ld-end">{defaultPmLabel}</span>
+            <ChevronDown aria-hidden="true" />
+            <select
+              aria-label="默认账户"
+              value={resolvedDefaultPmId ?? paymentMethods[0]?.id ?? 0}
+              onChange={(e) => handleDefaultAccountChange(Number(e.target.value))}
+            >
+              {paymentMethods.length === 0 && <option value={0}>暂无账户</option>}
+              {paymentMethods.map((pm) => (
+                <option key={pm.id} value={pm.id}>
+                  {pm.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            className="ld-row"
+            variant="ghost"
+            onClick={() => {
+              setBudgetInput(totalBudget ? String(totalBudget.amount) : '');
+              setBudgetSheetOpen(true);
+            }}
+          >
+            <PieChart aria-hidden="true" />
+            <span className="ld-label">每月预算</span>
+            <span className="tabular-nums">
+              {totalBudget ? formatMoney(totalBudget.amount, { sign: 'none' }) : '未设置'}
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        </section>
+
+        {/* Privacy (shared with AssetsPage via PreferencesContext) */}
+        <section aria-label="隐私">
+          <h2>隐私</h2>
+          <div className="ld-privacy">
+            <EyeOff aria-hidden="true" />
             <SwitchRow
               label="隐藏资产金额"
-              description="在资产页默认遮蔽余额与净资产数字"
               checked={assetsHidden}
               onCheckedChange={setAssetsHidden}
             />
           </div>
         </section>
 
-        {/* MyGo Android Client Section (only rendered on MyGo) */}
-        <MobileClientSettings />
+        {/* MyGo Android Client Settings (only rendered on MyGo) */}
+        {isMyGo && (
+          <div className="mt-6">
+            <MobileClientSettings />
+          </div>
+        )}
 
         {/* Ledger Configuration */}
         <section aria-label="账本配置">
-          <SectionLabel title="账本配置" />
-          <div className="surface-group">
-            <SettingRow
-              icon={<Tag size={15} />}
-              label="分类与标签"
-              value={`${nonSystemCategories.length} 分类 · ${totalTagsCount} 标签`}
-              onClick={() => setCatSheetOpen(true)}
-            />
-            <SettingRow
-              icon={<Wallet size={15} />}
-              label="支付账户"
-              value={`${paymentMethods.length} 个`}
-              onClick={() => setAccountSheetOpen(true)}
-            />
-            <SettingRow
-              icon={<Bookmark size={15} />}
-              label="记账模板"
-              value={`${templates.length} 个`}
-              onClick={() => setTemplateSheetOpen(true)}
-            />
-            <SettingRow
-              icon={<DollarSign size={15} />}
-              label="美元汇率"
-              value={`¥${exchangeRate.usd_cny.toFixed(4)}`}
-              onClick={() => {
-                setRateStr(exchangeRate.usd_cny.toFixed(4));
-                setRateSheetOpen(true);
-              }}
-            />
-          </div>
+          <h2>账本配置</h2>
+          <Button className="ld-row" variant="ghost" onClick={() => setCatSheetOpen(true)}>
+            <Tag aria-hidden="true" />
+            <span className="ld-label">分类与标签</span>
+            <span className="tabular-nums">
+              {nonSystemCategories.length} 分类 · {totalTagsCount} 标签
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </Button>
+          <Button className="ld-row" variant="ghost" onClick={() => setAccountSheetOpen(true)}>
+            <Wallet aria-hidden="true" />
+            <span className="ld-label">支付账户</span>
+            <span className="tabular-nums">{paymentMethods.length} 个</span>
+            <ChevronRight aria-hidden="true" />
+          </Button>
+          <Button className="ld-row" variant="ghost" onClick={() => setTemplateSheetOpen(true)}>
+            <Bookmark aria-hidden="true" />
+            <span className="ld-label">记账模板</span>
+            <span className="tabular-nums">{templates.length} 个</span>
+            <ChevronRight aria-hidden="true" />
+          </Button>
+          <Button
+            className="ld-row"
+            variant="ghost"
+            onClick={() => {
+              setRateStr(exchangeRate.usd_cny.toFixed(4));
+              setRateSheetOpen(true);
+            }}
+          >
+            <DollarSign aria-hidden="true" />
+            <span className="ld-label">美元汇率</span>
+            <span className="tabular-nums">¥{exchangeRate.usd_cny.toFixed(4)}</span>
+            <ChevronRight aria-hidden="true" />
+          </Button>
         </section>
 
         {/* Data & Backup */}
         <section aria-label="数据与备份">
-          <SectionLabel title="数据与备份" />
-          <div className="surface-group">
-            <SettingRow
-              icon={<Upload size={15} />}
-              label="导入 CSV 账单"
-              onClick={() => {
-                setImportPreview(null);
-                setImportSheetOpen(true);
-              }}
-            />
-            <SettingRow
-              icon={<Download size={15} />}
-              label="导出与热备份"
-              value="CSV / JSON / DB"
-              onClick={() => setExportSheetOpen(true)}
-            />
-          </div>
+          <h2>数据与备份</h2>
+          <Button
+            className="ld-row"
+            variant="ghost"
+            onClick={() => {
+              setImportPreview(null);
+              setImportSheetOpen(true);
+            }}
+          >
+            <Upload aria-hidden="true" />
+            <span className="ld-label">导入 CSV 账单</span>
+            <ChevronRight aria-hidden="true" />
+          </Button>
+          <Button className="ld-row" variant="ghost" onClick={() => setExportSheetOpen(true)}>
+            <Download aria-hidden="true" />
+            <span className="ld-label">导出与热备份</span>
+            <span>CSV / JSON / DB</span>
+            <ChevronRight aria-hidden="true" />
+          </Button>
         </section>
 
         {/* Security (hidden in MyGo offline-first mode) */}
         {!isMyGo && (
           <section aria-label="安全">
-            <SectionLabel title="安全" />
-            <div className="surface-group">
-              <SettingRow
-                icon={<Lock size={15} />}
-                label="锁定账本"
-                danger
-                onClick={() => setLockConfirmOpen(true)}
-              />
-            </div>
+            <h2>安全</h2>
+            <Button
+              className="ld-row"
+              variant="ghost"
+              onClick={() => setLockConfirmOpen(true)}
+            >
+              <Lock className="text-[var(--ui-status-danger-fg)]" aria-hidden="true" />
+              <span className="ld-label text-[var(--ui-status-danger-fg)]">锁定账本</span>
+              <ChevronRight aria-hidden="true" />
+            </Button>
           </section>
         )}
 
-        {/* Quiet Version Footer */}
-        <footer className="pb-2 text-center text-[12px] text-[var(--ui-text-quaternary)] tabular-nums">
+        <footer className="pt-8 pb-2 text-center text-[12px] text-[var(--ui-text-quaternary)] tabular-nums">
           版本 v{APP_VERSION}
         </footer>
       </div>
+
+      {/* Sub-sheet: Monthly Budget */}
+      <FittedSheet
+        open={budgetSheetOpen}
+        onClose={() => setBudgetSheetOpen(false)}
+        title="每月预算"
+        locked={budgetSaving}
+      >
+        <form onSubmit={(e) => void handleSaveMonthlyBudget(e)} className="flex flex-col gap-3 pb-2">
+          <Input
+            aria-label="每月预算（元）"
+            type="number"
+            min={1}
+            step={0.01}
+            required
+            max={9999999}
+            inputMode="decimal"
+            placeholder="例如 5000"
+            value={budgetInput}
+            onChange={(e) => setBudgetInput(e.target.value)}
+          />
+          <Button variant="solid" type="submit" className="ld-save" loading={budgetSaving}>
+            保存预算
+          </Button>
+        </form>
+      </FittedSheet>
 
       {/* Sub-sheet: Categories & Tags */}
       <FittedSheet
@@ -457,7 +588,7 @@ export const SettingsPage: FC = () => {
                 添加
               </Button>
             </div>
-            <label className="inline-flex items-center gap-2 text-[12px] text-[var(--ui-text-muted)]">
+            <label className="inline-flex items-center gap-2 text-[12px] text-[var(--muted)]">
               <input
                 type="checkbox"
                 checked={newCatExclude}
@@ -481,15 +612,15 @@ export const SettingsPage: FC = () => {
                     >
                       <ChevronDown
                         size={14}
-                        className={`shrink-0 text-[var(--ui-text-muted)] transition-transform ${
+                        className={`shrink-0 text-[var(--muted)] transition-transform ${
                           expanded ? 'rotate-180' : ''
                         }`}
                         aria-hidden="true"
                       />
-                      <span className="truncate text-[14px] font-medium text-[var(--ui-text-primary)]">
+                      <span className="truncate text-[14px] font-medium text-[var(--ink)]">
                         {cat.name}
                       </span>
-                      <span className="text-[11px] text-[var(--ui-text-muted)] tabular-nums">
+                      <span className="text-[11px] text-[var(--muted)] tabular-nums">
                         {cat.tags.length}
                       </span>
                       {cat.exclude_from_stats && <span className="soft-tag">不计统计</span>}
@@ -521,14 +652,14 @@ export const SettingsPage: FC = () => {
                         {cat.tags.map((tag) => (
                           <span
                             key={tag.id}
-                            className="inline-flex items-center gap-1 rounded-full bg-[var(--ui-surface-panel)] py-1 pl-2.5 pr-1.5 text-[12px] text-[var(--ui-text-primary)]"
+                            className="inline-flex items-center gap-1 rounded-full bg-[var(--ui-surface-panel)] py-1 pl-2.5 pr-1.5 text-[12px] text-[var(--ink)]"
                           >
                             <span>{tag.name}</span>
                             <button
                               type="button"
                               aria-label={`删除标签 ${tag.name}`}
                               onClick={() => void handleDeleteTag(tag.id)}
-                              className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[var(--ui-text-muted)] hover:text-[var(--ui-status-danger-fg)]"
+                              className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[var(--muted)] hover:text-[var(--ui-status-danger-fg)]"
                             >
                               ×
                             </button>
@@ -621,7 +752,7 @@ export const SettingsPage: FC = () => {
             )}
           </form>
 
-          <div className="surface-group divide-y divide-[var(--ui-border-hairline)]">
+          <div className="surface-group divide-y divide-[var(--line)]">
             {paymentMethods.map((pm) => (
               <div key={pm.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
                 <div className="min-w-0">
@@ -629,7 +760,7 @@ export const SettingsPage: FC = () => {
                     <span className="truncate text-[14px] font-medium">{pm.name}</span>
                     <span className="soft-tag">{pm.type === 'asset' ? '资产' : '负债'}</span>
                   </div>
-                  <div className="text-[12px] text-[var(--ui-text-muted)] tabular-nums">
+                  <div className="text-[12px] text-[var(--muted)] tabular-nums">
                     初始 {formatMoney(pm.initial_balance, { sign: 'none' })}
                     {pm.type === 'liability' && pm.credit_limit > 0
                       ? ` · 额度 ${formatMoney(pm.credit_limit, { sign: 'none' })}`
@@ -659,16 +790,16 @@ export const SettingsPage: FC = () => {
       >
         <div className="flex flex-col gap-3 pb-2">
           {templates.length === 0 ? (
-            <p className="m-0 py-6 text-center text-[13px] text-[var(--ui-text-muted)]">
+            <p className="m-0 py-6 text-center text-[13px] text-[var(--muted)]">
               暂无模板，可在记一笔面板中点击「存为模板」
             </p>
           ) : (
-            <div className="surface-group divide-y divide-[var(--ui-border-hairline)]">
+            <div className="surface-group divide-y divide-[var(--line)]">
               {templates.map((tpl) => (
                 <div key={tpl.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
                   <div className="min-w-0">
                     <div className="truncate text-[14px] font-medium">{tpl.name}</div>
-                    <div className="text-[12px] text-[var(--ui-text-muted)] tabular-nums">
+                    <div className="text-[12px] text-[var(--muted)] tabular-nums">
                       {tpl.amount > 0 ? formatMoney(tpl.amount, { sign: 'none' }) : '不限金额'}
                       {tpl.category_name ? ` · ${tpl.category_name}` : ''}
                       {tpl.payment_method_name ? ` · ${tpl.payment_method_name}` : ''}
@@ -709,7 +840,7 @@ export const SettingsPage: FC = () => {
             />
           </div>
           {exchangeRate.updated_at && (
-            <p className="m-0 text-[12px] text-[var(--ui-text-muted)]">
+            <p className="m-0 text-[12px] text-[var(--muted)]">
               最近更新：{exchangeRate.updated_at.slice(0, 16).replace('T', ' ')}
             </p>
           )}
@@ -783,12 +914,12 @@ export const SettingsPage: FC = () => {
 
           {importPreview && (
             <div className="surface-panel flex flex-col gap-1.5 p-3 text-[12px]">
-              <div className="font-medium text-[var(--ui-text-primary)]">
+              <div className="font-medium text-[var(--ink)]">
                 预检通过 {importPreview.valid_rows} / {importPreview.total_rows} 行
                 {importPreview.skipped_rows > 0 ? `（跳过 ${importPreview.skipped_rows} 行）` : ''}
               </div>
               {importPreview.created_categories.length > 0 && (
-                <div className="text-[var(--ui-text-muted)]">
+                <div className="text-[var(--muted)]">
                   将自动建分类：{importPreview.created_categories.join('、')}
                 </div>
               )}
@@ -800,7 +931,7 @@ export const SettingsPage: FC = () => {
             </div>
           )}
 
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-2 pt-2 hairline-t">
             <Button
               variant="subtle"
               size="md"
@@ -808,18 +939,17 @@ export const SettingsPage: FC = () => {
               loading={importBusy && !importPreview}
               onClick={() => void handleDryRunImport()}
             >
-              预检数据
+              预检校验
             </Button>
-            {importPreview && importPreview.valid_rows > 0 && (
-              <Button
-                variant="solid"
-                size="md"
-                loading={importBusy}
-                onClick={() => void handleConfirmImport()}
-              >
-                导入 {importPreview.valid_rows} 笔
-              </Button>
-            )}
+            <Button
+              variant="solid"
+              size="md"
+              disabled={!csvText.trim() || importBusy}
+              loading={importBusy && Boolean(importPreview)}
+              onClick={() => void handleConfirmImport()}
+            >
+              确认导入
+            </Button>
           </div>
         </div>
       </FittedSheet>
@@ -831,49 +961,51 @@ export const SettingsPage: FC = () => {
         title="导出与热备份"
         locked={exportBusy !== null}
       >
-        <div className="surface-group mb-2">
-          <SettingRow
-            icon={<Download size={15} />}
-            label="导出 CSV 账单"
-            value={exportBusy === 'csv' ? '导出中…' : '.csv'}
+        <div className="flex flex-col gap-2 pb-2">
+          <Button
+            variant="ghost"
+            className="ld-row"
+            loading={exportBusy === 'csv'}
             onClick={() => void handleExport('csv')}
-          />
-          <SettingRow
-            icon={<Download size={15} />}
-            label="导出 JSON 全量快照"
-            value={exportBusy === 'json' ? '导出中…' : '.json'}
+          >
+            <Download aria-hidden="true" />
+            <span className="ld-label">
+              导出 CSV 账单
+              <small>UTF-8 编码，兼容 Excel 与重新导入</small>
+            </span>
+          </Button>
+          <Button
+            variant="ghost"
+            className="ld-row"
+            loading={exportBusy === 'json'}
             onClick={() => void handleExport('json')}
-          />
-          <SettingRow
-            icon={<Database size={15} />}
-            label="下载 SQLite 数据库热备份"
-            value={exportBusy === 'db' ? '导出中…' : '.db'}
+          >
+            <Download aria-hidden="true" />
+            <span className="ld-label">
+              导出 JSON 全量快照
+              <small>包含账单、分类、账户、订阅与模板</small>
+            </span>
+          </Button>
+          <Button
+            variant="ghost"
+            className="ld-row"
+            loading={exportBusy === 'db'}
             onClick={() => void handleExport('db')}
-          />
+          >
+            <Database aria-hidden="true" />
+            <span className="ld-label">
+              下载 SQLite 热备份
+              <small>一致性数据库文件，可直接恢复</small>
+            </span>
+          </Button>
         </div>
       </FittedSheet>
 
-      <ConfirmDialog
-        open={lockConfirmOpen}
-        title="锁定账本"
-        description="将退出当前登录状态，下次进入需要重新输入管理员密码。"
-        confirmLabel="锁定"
-        danger
-        onConfirm={() => {
-          setLockConfirmOpen(false);
-          void logout();
-        }}
-        onClose={() => setLockConfirmOpen(false)}
-      />
-
+      {/* Confirmations */}
       <ConfirmDialog
         open={deleteCatTarget !== null}
         title="删除分类"
-        description={
-          deleteCatTarget
-            ? `删除分类「${deleteCatTarget.name}」及其下属标签？已被账单引用的分类无法删除。`
-            : ''
-        }
+        description={deleteCatTarget ? `删除分类「${deleteCatTarget.name}」？若已被账单引用将无法删除。` : ''}
         confirmLabel="删除"
         danger
         busy={catBusy}
@@ -884,17 +1016,26 @@ export const SettingsPage: FC = () => {
       <ConfirmDialog
         open={deletePmTarget !== null}
         title="删除账户"
-        description={
-          deletePmTarget
-            ? `删除账户「${deletePmTarget.name}」？已被账单引用的账户无法删除。`
-            : ''
-        }
+        description={deletePmTarget ? `删除账户「${deletePmTarget.name}」？若已被账单引用将无法删除。` : ''}
         confirmLabel="删除"
         danger
         busy={accBusy}
         onConfirm={() => void handleDeleteAccount()}
         onClose={() => setDeletePmTarget(null)}
       />
-    </div>
+
+      <ConfirmDialog
+        open={lockConfirmOpen}
+        title="锁定账本"
+        description="退出当前会话并返回密码解锁页？"
+        confirmLabel="锁定"
+        danger
+        onConfirm={() => {
+          setLockConfirmOpen(false);
+          void logout();
+        }}
+        onClose={() => setLockConfirmOpen(false)}
+      />
+    </>
   );
 };

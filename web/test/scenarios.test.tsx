@@ -130,7 +130,7 @@ describe('End-to-end mobile App journeys', () => {
     await user.click(await screen.findByRole('button', { name: /餐饮/ }));
     await user.click(await screen.findByRole('button', { name: /在流水中查看「餐饮」/ }));
 
-    expect(await screen.findByRole('heading', { name: '账目流水' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '流水' })).toBeInTheDocument();
     await waitFor(() => {
       expect(api.getTransactions).toHaveBeenCalledWith(
         expect.objectContaining({ type: 'expense', categoryId: 1, all: true })

@@ -8,10 +8,10 @@ async function unlock(page: import('@playwright/test').Page) {
   await expect(pwd).toBeVisible();
   await pwd.fill(PASSWORD);
   await page.getByRole('button', { name: '解锁', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '账目流水' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '流水' })).toBeAttached();
 }
 
-test('mobile-only layout, .ui-design v3.3.0 mono metrics, and core ledger CRUD flow', async ({ page }) => {
+test('mobile-only layout, .ui-design v3.3.1 mono metrics, independent Settings, and core ledger CRUD flow', async ({ page }) => {
   const runtimeErrors: string[] = [];
   page.on('pageerror', (err) => runtimeErrors.push(`pageerror: ${err.message}`));
   page.on('console', (msg) => {
@@ -44,8 +44,8 @@ test('mobile-only layout, .ui-design v3.3.0 mono metrics, and core ledger CRUD f
 
   await page.setViewportSize({ width: 390, height: 844 });
 
-  // Navigate across all 5 mobile dock tabs
-  for (const label of ['统计', '订阅', '资产', '设置', '流水']) {
+  // Navigate across 4 primary bottom dock tabs
+  for (const label of ['统计', '订阅', '资产', '流水']) {
     await page.getByRole('button', { name: label, exact: true }).click();
     const hasOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -53,13 +53,15 @@ test('mobile-only layout, .ui-design v3.3.0 mono metrics, and core ledger CRUD f
     expect(hasOverflow, `overflow on tab ${label}`).toBe(false);
   }
 
-  // Verify version string in Settings
+  // Open independent Settings from topbar gear button & return
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '设置' })).toBeVisible();
   await expect(page.getByText(/版本 v[\w.-]+/)).toBeVisible();
-  await page.getByRole('button', { name: '流水', exact: true }).click();
+  await page.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(page.getByTestId('settings-page-host')).toBeHidden();
 
-  // Full CRUD roundtrip via mobile FAB -> RecordSheet -> search -> detail sheet -> delete
-  await page.getByRole('button', { name: '记一笔' }).click();
+  // Full CRUD roundtrip via central dock '+' -> RecordSheet -> global search -> detail sheet -> delete
+  await page.getByRole('button', { name: '记一笔', exact: true }).click();
   const sheet = page.getByTestId('record-sheet');
   await expect(sheet).toBeVisible();
   await sheet.getByLabel('金额').fill('88.80');
@@ -67,10 +69,11 @@ test('mobile-only layout, .ui-design v3.3.0 mono metrics, and core ledger CRUD f
   await sheet.getByRole('button', { name: '保存', exact: true }).click();
   await expect(sheet).toBeHidden();
 
+  await page.getByRole('button', { name: '搜索', exact: true }).click();
   const search = page.getByLabel('搜索账单');
   await search.fill('E2E验收午餐');
-  await expect(page.getByText('搜索「E2E验收午餐」')).toBeVisible();
-  const row = page.locator('button.list-row', { hasText: 'E2E验收午餐' }).first();
+  await expect(page.getByText(/全部时间搜索「E2E验收午餐」/)).toBeVisible();
+  const row = page.locator('button.ld-row', { hasText: 'E2E验收午餐' }).first();
   await expect(row).toBeVisible();
 
   await row.click();
@@ -78,8 +81,8 @@ test('mobile-only layout, .ui-design v3.3.0 mono metrics, and core ledger CRUD f
   await expect(detail).toBeVisible();
   await detail.getByRole('button', { name: '删除' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }).click();
-  await expect(page.getByText('没有匹配的账单')).toBeVisible();
-  await page.getByRole('button', { name: '清空搜索' }).click();
+  await expect(page.getByText('没有符合条件的流水')).toBeVisible();
+  await page.getByRole('button', { name: '退出搜索', exact: true }).click();
 
   expect(runtimeErrors, runtimeErrors.join('\n')).toEqual([]);
 });

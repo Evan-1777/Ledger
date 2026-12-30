@@ -2,7 +2,6 @@ import { useId } from 'react';
 import type { FC, ReactNode } from 'react';
 import {
   AlertCircle,
-  ArrowDownLeft,
   ArrowDownUp,
   ArrowLeftRight,
   Banknote,
@@ -115,28 +114,33 @@ export const MoneyText: FC<{
   );
 };
 
-/* ── Mobile Sticky Header ─────────────────────────────────────── */
+/* ── Mobile Sticky Header (aligned with Demo .ld-header) ──────── */
 export const MobileHeader: FC<{
   title: ReactNode;
   subtitle?: ReactNode;
   scrolled?: boolean;
   actions?: ReactNode;
   below?: ReactNode;
-}> = ({ title, subtitle, scrolled = false, actions, below }) => (
-  <header className="mobile-header" data-scrolled={scrolled ? 'true' : undefined}>
-    <div className="mobile-header__inner">
+  leading?: ReactNode;
+  className?: string;
+}> = ({ title, subtitle, scrolled = false, actions, below, leading, className = '' }) => (
+  <>
+    <header
+      className={`ld-header ${className}`.trim()}
+      data-scrolled={scrolled ? 'true' : undefined}
+    >
+      {leading}
       <div className="min-w-0 flex items-baseline gap-2">
-        <h1 className="mobile-header__title truncate">{title}</h1>
+        {typeof title === 'string' ? <h1 className="truncate">{title}</h1> : title}
         {subtitle && (
-          <span className="text-[12.5px] font-normal text-[var(--ui-text-muted)] truncate">
-            {subtitle}
-          </span>
+          <small className="truncate">{subtitle}</small>
         )}
       </div>
-      {actions && <div className="mobile-header__actions">{actions}</div>}
-    </div>
+      <div className="ld-end" />
+      {actions && <div className="inline-flex items-center gap-0.5 shrink-0">{actions}</div>}
+    </header>
     {below}
-  </header>
+  </>
 );
 
 /* ── Fitted Bottom Sheet with OverlayStack Back-Button Sync ──── */
@@ -148,6 +152,7 @@ export const FittedSheet: FC<{
   headerActions?: ReactNode;
   locked?: boolean;
   testId?: string;
+  className?: string;
   children: ReactNode;
 }> = ({
   open,
@@ -157,6 +162,7 @@ export const FittedSheet: FC<{
   headerActions,
   locked = false,
   testId,
+  className = '',
   children,
 }) => {
   const overlayId = useId();
@@ -178,6 +184,7 @@ export const FittedSheet: FC<{
       description={description}
       headerActions={headerActions}
       testId={testId}
+      className={`ld-sheet ${className}`.trim()}
     >
       {children}
     </Sheet>
@@ -266,15 +273,7 @@ export const OverflowMenu: FC<{
   <Menu trigger={trigger} groups={groups} align={align} />
 );
 
-/* ── Semantic Category Icon Badge (squircle, zero Chinese char icons) ── */
-const IDENTITY_TONES = [
-  'var(--ui-identity-lagoon)',
-  'var(--ui-identity-lake)',
-  'var(--ui-identity-copper)',
-  'var(--ui-identity-iris)',
-  'var(--ui-identity-berry)',
-] as const;
-
+/* ── Semantic Category Icon Glyph (restrained mono ink, zero box-in-box) ── */
 function hashKey(key: string): number {
   let h = 0;
   for (let i = 0; i < key.length; i++) {
@@ -283,31 +282,56 @@ function hashKey(key: string): number {
   return Math.abs(h);
 }
 
-export function getCategoryTone(name: string, type?: string): string {
-  if (type === 'income') return 'var(--fin-income)';
-  if (type === 'transfer') return 'var(--ui-text-secondary)';
-  if (type === 'repayment') return 'var(--ui-identity-lake)';
-  return IDENTITY_TONES[hashKey(name || 'default') % IDENTITY_TONES.length];
+export type CategoryInkTone = 'pine' | 'clay' | 'lake' | 'iris' | 'muted';
+
+export function getCategoryInkTone(name: string, type?: string): CategoryInkTone {
+  if (type === 'income') return 'pine';
+  if (type === 'repayment') return 'lake';
+  if (type === 'transfer') return 'muted';
+  if (/餐|饭|食|外卖|吃|零食|水果|咖啡|奶茶|饮品|饮料/.test(name)) return 'clay';
+  if (/交通|出行|打车|地铁|公交|油|车|旅行|机票|酒店|旅游|住|房|租/.test(name)) return 'lake';
+  if (/购物|服饰|数码|娱乐|游戏|影音|电影|演出|运动|休闲|礼|人情/.test(name)) return 'iris';
+  if (/日用|超市|百货|医疗|药|健康|学习|教育|话费|宽带|软件|订阅|水电|能源/.test(name)) {
+    return 'muted';
+  }
+  const tones: readonly CategoryInkTone[] = ['clay', 'lake', 'iris', 'muted'];
+  return tones[hashKey(name || 'default') % tones.length];
 }
 
-function pickCategoryGlyph(name: string, type?: string) {
+export function getCategoryTone(name: string, type?: string): string {
+  const ink = getCategoryInkTone(name, type);
+  switch (ink) {
+    case 'pine':
+      return 'var(--pine)';
+    case 'clay':
+      return 'var(--clay)';
+    case 'lake':
+      return 'var(--lake)';
+    case 'iris':
+      return 'var(--iris)';
+    default:
+      return 'var(--ui-text-secondary)';
+  }
+}
+
+export function pickCategoryGlyph(name: string, type?: string) {
   if (type === 'transfer') return ArrowLeftRight;
   if (type === 'repayment') return ArrowDownUp;
   if (type === 'income') {
     if (/工资|薪资|奖金/.test(name)) return Briefcase;
     if (/理财|利息|分红/.test(name)) return Banknote;
     if (/礼金|红包/.test(name)) return Gift;
-    return ArrowDownLeft;
+    return Banknote;
   }
+  if (/咖啡|奶茶|饮品|饮料/.test(name)) return Coffee;
   if (/餐|饭|食|外卖|吃|零食|水果/.test(name)) return Utensils;
-  if (/咖啡|奶茶|饮/.test(name)) return Coffee;
   if (/交通|出行|打车|地铁|公交|油|车/.test(name)) return Car;
   if (/旅行|机票|酒店|旅游/.test(name)) return Plane;
   if (/购物|服饰|日用|超市|百货|数码/.test(name)) return ShoppingBag;
   if (/住|房|租|水电|物业|家居|居家/.test(name)) return Home;
   if (/话费|宽带|通讯|软件|订阅|会员/.test(name)) return Smartphone;
-  if (/娱乐|游戏|影音|运动|休闲/.test(name)) return Gamepad2;
   if (/电影|演出/.test(name)) return Film;
+  if (/娱乐|游戏|影音|运动|休闲/.test(name)) return Gamepad2;
   if (/医疗|药|健康|体检/.test(name)) return HeartPulse;
   if (/学习|教育|书|课程/.test(name)) return BookOpen;
   if (/账单|税|手续/.test(name)) return Receipt;
@@ -317,39 +341,34 @@ function pickCategoryGlyph(name: string, type?: string) {
   return Tag;
 }
 
+/** Bare editorial Lucide glyph with restrained semantic ink (matches Demo rows & editor) */
+export const CategoryGlyph: FC<{
+  name: string;
+  type?: 'expense' | 'income' | 'transfer' | 'repayment' | string;
+  size?: number;
+  className?: string;
+}> = ({ name, type = 'expense', size = 24, className = '' }) => {
+  const Icon = pickCategoryGlyph(name, type);
+  const tone = getCategoryInkTone(name, type);
+  return (
+    <Icon
+      size={size}
+      strokeWidth={1.7}
+      data-cat-tone={tone}
+      aria-hidden="true"
+      className={`shrink-0 ${className}`.trim()}
+    />
+  );
+};
+
 export const CategoryAvatar: FC<{
   name: string;
   type?: 'expense' | 'income' | 'transfer' | 'repayment' | string;
   size?: number;
   active?: boolean;
-}> = ({ name, type = 'expense', size = 36, active = false }) => {
-  const Icon = pickCategoryGlyph(name, type);
-  const tone = getCategoryTone(name, type);
-  const radius = Math.max(8, Math.round(size * 0.3));
-
-  const bg = active
-    ? 'var(--ui-accent-solid)'
-    : type === 'transfer'
-      ? 'var(--ui-surface-panel)'
-      : `color-mix(in oklch, ${tone} 11%, transparent)`;
-  const fg = active ? 'var(--ui-accent-contrast)' : tone;
-
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex items-center justify-center shrink-0 transition-colors"
-      style={{
-        width: size,
-        height: size,
-        borderRadius: radius,
-        background: bg,
-        color: fg,
-      }}
-    >
-      <Icon size={Math.round(size * 0.48)} strokeWidth={1.65} />
-    </span>
-  );
-};
+}> = ({ name, type = 'expense', size = 24 }) => (
+  <CategoryGlyph name={name} type={type} size={size} />
+);
 
 /* ── Native-Feel Mobile Switch Row ────────────────────────────── */
 export const SwitchRow: FC<{

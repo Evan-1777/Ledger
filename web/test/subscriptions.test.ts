@@ -1,6 +1,7 @@
 import { test, describe } from 'vitest';
 import assert from 'node:assert/strict';
 import {
+  buildMonthRenewalSchedule,
   buildSubscriptionSections,
   calendarDayDiff,
   formatRenewalDate,
@@ -254,5 +255,46 @@ describe('multi-cycle subscriptions', () => {
     // June 15 is 5 days from June 10 -> in 7-day upcoming window
     assert.strictEqual(summary.upcomingCount, 1);
     assert.strictEqual(summary.upcomingCents, 12000);
+  });
+
+  test('buildMonthRenewalSchedule aligns first weekday, clamps month-end, and aggregates multiple same-day subscriptions', () => {
+    const subs = [
+      {
+        id: 1,
+        group_id: null,
+        name: 'iCloud+',
+        amount_cents: 2100,
+        amount: 21,
+        billing_day: 31,
+        billing_cycle: 'monthly' as const,
+        status: 'active' as const,
+        currency: 'CNY' as const,
+        sort_order: 1,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 2,
+        group_id: null,
+        name: 'ChatGPT',
+        amount_cents: 2000,
+        amount: 20,
+        billing_day: 28,
+        billing_cycle: 'monthly' as const,
+        status: 'active' as const,
+        currency: 'USD' as const,
+        sort_order: 2,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+    // Feb 2027: 2027-02-01 is Monday (col 1), 28 days -> both day 31 & day 28 land on Feb 28!
+    const sched = buildMonthRenewalSchedule(subs, 2027, 1, 7.25);
+    assert.strictEqual(sched.firstWeekdayCol, 1);
+    assert.strictEqual(sched.daysCount, 28);
+    const day28 = sched.byDay.get(28);
+    assert.ok(day28);
+    assert.strictEqual(day28.items.length, 2);
+    // 2100 + 2000 * 7.25 = 2100 + 14500 = 16600 cents
+    assert.strictEqual(day28.cnyTotalCents, 16600);
+    assert.strictEqual(sched.monthTotalCents, 16600);
   });
 });

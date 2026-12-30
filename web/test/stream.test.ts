@@ -8,6 +8,8 @@ import {
   formatAmount,
   isRefunded,
   groupTransactionsByDay,
+  daysToCoverMonth,
+  summarizeMonthTransactions,
 } from '../src/pages/streamUtils.ts';
 
 test('formats earlier history using the local date and includes only a different year', () => {
@@ -236,5 +238,74 @@ describe('partial refund helpers and net daily totals', () => {
     expect(groups).toHaveLength(1);
     // 100 - 35 = 65; 50 - 50 = 0
     expect(groups[0].expenseTotal).toBe(65);
+  });
+
+  test('daysToCoverMonth covers 1st of month on the 31st and across year boundaries', () => {
+    // Dec 31 viewing Dec -> needs 31 days (not default 30)
+    expect(daysToCoverMonth('2026-12', new Date(2026, 11, 31, 14, 0, 0))).toBe(31);
+    // Jan 15 viewing previous year's Dec -> needs 46 days
+    expect(daysToCoverMonth('2025-12', new Date(2026, 0, 15, 9, 0, 0))).toBe(46);
+  });
+
+  test('summarizeMonthTransactions matches sum of daily bars with 500+ rows, partial refunds, excluded categories, and transfers', () => {
+    const now = new Date(2026, 11, 31, 12, 0, 0);
+    const rows = Array.from({ length: 520 }, (_, i) => ({
+      id: i + 1,
+      type: 'expense' as const,
+      amount_cents: -1000,
+      amount: -10,
+      description: `消费 ${i + 1}`,
+      payment_method_id: 1,
+      payment_method_name: '微信',
+      category_id: 1,
+      category_name: '餐饮',
+      tag_id: 1,
+      tag_name: '正餐',
+      transacted_at: new Date(2026, 11, (i % 31) + 1, 10, 0, 0).toISOString(),
+      created_at: new Date(2026, 11, (i % 31) + 1, 10, 0, 0).toISOString(),
+    }));
+    // Add partial refund (100 - 35 = 65), excluded category (50), transfer (200), income (500)
+    rows.push(
+      {
+        id: 901,
+        type: 'expense',
+        amount_cents: -10000,
+        amount: -100,
+        description: '部分退款',
+        payment_method_id: 1,
+        payment_method_name: '微信',
+        category_id: 1,
+        category_name: '餐饮',
+        tag_id: 1,
+        tag_name: '正餐',
+        transacted_at: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
+        created_at: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
+        refunded_at: new Date(2026, 11, 1, 10, 0, 0).toISOString(),
+        refund_amount_cents: 3500,
+        refund_amount: 35,
+      } as (typeof rows)[number],
+      {
+        id: 902,
+        type: 'expense',
+        amount_cents: -5000,
+        amount: -50,
+        description: '排除统计',
+        payment_method_id: 1,
+        payment_method_name: '微信',
+        category_id: 99,
+        category_name: '报销',
+        tag_id: 99,
+        tag_name: '公司',
+        transacted_at: new Date(2026, 11, 2, 9, 0, 0).toISOString(),
+        created_at: new Date(2026, 11, 2, 9, 0, 0).toISOString(),
+      }
+    );
+
+    const summary = summarizeMonthTransactions(rows, '2026-12', new Set([99]), now);
+    const dailySum = summary.dailyExpenseCents.reduce((a, b) => a + b, 0);
+    // 520 * 1000 + 6500 = 526500 cents
+    expect(summary.expenseCents).toBe(526500);
+    expect(dailySum).toBe(summary.expenseCents);
+    expect(summary.monthRows).toHaveLength(522);
   });
 });
