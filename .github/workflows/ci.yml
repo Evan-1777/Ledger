@@ -49,8 +49,8 @@ jobs:
       - name: Vet
         run: go vet ./cmd/... ./internal/... ./web
 
-      - name: Test
-        run: go test -count=1 -p 2 -parallel 2 -timeout 120s ./cmd/... ./internal/... ./web
+      - name: Test (with race detector)
+        run: go test -race -count=1 -p 2 -parallel 2 -timeout 120s ./cmd/... ./internal/... ./web
 
   frontend:
     name: Web lint, test & build
@@ -81,7 +81,8 @@ jobs:
         run: npm test
 
       - name: Production build
-        run: npm run build
+        # tsc -b already passed in the lint step above; skip duplicate type-checking.
+        run: npx vite build
 
       - name: Upload web dist
         uses: actions/upload-artifact@v4
@@ -114,7 +115,9 @@ jobs:
           cache: true
 
       - name: Build server binary
-        run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/ledger ./cmd/server
+        run: |
+          APP_VER="$(tr -d '[:space:]' < VERSION)"
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X ledger/internal/server.Version=${APP_VER}" -o bin/ledger ./cmd/server
 
       - name: Set up Node.js 24
         uses: actions/setup-node@v4

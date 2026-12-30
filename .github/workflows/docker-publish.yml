@@ -7,7 +7,6 @@ on:
       - '**.md'
       - '.docs/**'
       - 'temp/**'
-      - 'web/android/**'
       - 'web/e2e/**'
       - 'web/test/**'
   workflow_dispatch:

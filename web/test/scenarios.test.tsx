@@ -6,13 +6,8 @@ import App from '../src/App';
 import { api } from '../src/lib/api';
 import type { Category, PaymentMethod, RangeStats, StatsSummary, Transaction } from '../src/lib/api';
 import { CACHE_KEYS, writeSnapshot } from '../src/lib/cache';
-import { isNativePlatform } from '../src/native/platform';
 import { resetHttpRuntimeCache } from '../src/native/http';
 import { tokenStorage } from '../src/native/storage';
-
-vi.mock('../src/native/platform', () => ({
-  isNativePlatform: vi.fn(() => false),
-}));
 
 const NOW = '2026-12-29T09:00:00.000Z';
 
@@ -91,7 +86,6 @@ const RANGE: RangeStats = {
 
 describe('End-to-end mobile App journeys', () => {
   beforeEach(() => {
-    vi.mocked(isNativePlatform).mockReturnValue(false);
     resetHttpRuntimeCache();
     localStorage.clear();
 
@@ -136,20 +130,5 @@ describe('End-to-end mobile App journeys', () => {
         expect.objectContaining({ type: 'expense', categoryId: 1, all: true })
       );
     });
-  });
-
-  it('enforces Native server URL HTTPS policy on login gate', async () => {
-    const user = userEvent.setup();
-    vi.mocked(isNativePlatform).mockReturnValue(true);
-
-    render(<App />);
-    const serverInput = await screen.findByLabelText('服务器地址');
-    const pwdInput = screen.getByLabelText('管理员密码');
-
-    await user.type(serverInput, 'http://ledger.example.com');
-    await user.type(pwdInput, 'secret');
-    await user.click(screen.getByRole('button', { name: '连接并解锁' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(/HTTPS/);
   });
 });

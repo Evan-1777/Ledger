@@ -3,7 +3,7 @@ name: Android
 on:
   push:
     branches:
-      - '**'
+      - 'master'
   pull_request:
     paths:
       - 'cmd/mobile/**'
@@ -107,7 +107,7 @@ jobs:
           npm ci --prefer-offline --no-audit --no-fund
           npm run lint
           npm test
-          npm run build
+          npx vite build
 
       - name: Run Go mobile & sync tests
         run: |

@@ -133,15 +133,15 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 		weekdayOffset = 6
 	}
 	weekStart := time.Date(now.Year(), now.Month(), now.Day()-weekdayOffset, 0, 0, 0, 0, loc)
-	weekEnd := weekStart.AddDate(0, 0, 7).Add(-time.Nanosecond)
+	weekEnd := weekStart.AddDate(0, 0, 7)
 
-	// Current month interval
+	// Current month interval (half-open [start, end) preserves sub-second timestamps)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
-	monthEnd := monthStart.AddDate(0, 1, 0).Add(-time.Nanosecond)
+	monthEnd := monthStart.AddDate(0, 1, 0)
 
 	// Last month interval
 	lastMonthStart := monthStart.AddDate(0, -1, 0)
-	lastMonthEnd := monthStart.Add(-time.Nanosecond)
+	lastMonthEnd := monthStart
 
 	weekStartUTC := weekStart.UTC().Format(time.RFC3339)
 	weekEndUTC := weekEnd.UTC().Format(time.RFC3339)
@@ -152,45 +152,50 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 	lastMonthStartUTC := lastMonthStart.UTC().Format(time.RFC3339)
 	lastMonthEndUTC := lastMonthEnd.UTC().Format(time.RFC3339)
 
-	// 1. Week expense
-	weekExpense, err := s.sumByType(r.Context(), "expense", weekStartUTC, weekEndUTC, statsFilter{})
+	// Compute week, current month, and last month expense/income sums in a single scan.
+	minStartUTC := lastMonthStartUTC
+	if weekStartUTC < minStartUTC {
+		minStartUTC = weekStartUTC
+	}
+	maxEndUTC := monthEndUTC
+	if weekEndUTC > maxEndUTC {
+		maxEndUTC = weekEndUTC
+	}
+	var weekExpCents, monthExpCents, lastMonthExpCents int64
+	var weekIncCents, monthIncCents, lastMonthIncCents int64
+	err := s.db.QueryRowContext(r.Context(), `
+		SELECT
+			COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'income'  AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'income'  AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'income'  AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0)
+		FROM transactions t
+		JOIN categories c ON c.id = t.category_id
+		WHERE t.transacted_at >= ? AND t.transacted_at < ? AND t.type IN ('expense', 'income') AND c.exclude_from_stats = 0
+	`,
+		weekStartUTC, weekEndUTC,
+		monthStartUTC, monthEndUTC,
+		lastMonthStartUTC, lastMonthEndUTC,
+		weekStartUTC, weekEndUTC,
+		monthStartUTC, monthEndUTC,
+		lastMonthStartUTC, lastMonthEndUTC,
+		minStartUTC, maxEndUTC,
+	).Scan(
+		&weekExpCents, &monthExpCents, &lastMonthExpCents,
+		&weekIncCents, &monthIncCents, &lastMonthIncCents,
+	)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query week expense: "+err.Error())
+		writeHandlerErr(w, err, "failed to query summary totals")
 		return
 	}
-
-	// 2. Month expense
-	monthExpense, err := s.sumByType(r.Context(), "expense", monthStartUTC, monthEndUTC, statsFilter{})
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query month expense: "+err.Error())
-		return
-	}
-
-	// 3. Last month expense
-	lastMonthExpense, err := s.sumByType(r.Context(), "expense", lastMonthStartUTC, lastMonthEndUTC, statsFilter{})
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query last month expense: "+err.Error())
-		return
-	}
-
-	// 4. Income summaries
-	weekIncome, err := s.sumByType(r.Context(), "income", weekStartUTC, weekEndUTC, statsFilter{})
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query week income: "+err.Error())
-		return
-	}
-
-	monthIncome, err := s.sumByType(r.Context(), "income", monthStartUTC, monthEndUTC, statsFilter{})
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query month income: "+err.Error())
-		return
-	}
-
-	lastMonthIncome, err := s.sumByType(r.Context(), "income", lastMonthStartUTC, lastMonthEndUTC, statsFilter{})
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query last month income: "+err.Error())
-		return
-	}
+	weekExpense := math.Abs(float64(weekExpCents)) / 100.0
+	monthExpense := math.Abs(float64(monthExpCents)) / 100.0
+	lastMonthExpense := math.Abs(float64(lastMonthExpCents)) / 100.0
+	weekIncome := math.Abs(float64(weekIncCents)) / 100.0
+	monthIncome := math.Abs(float64(monthIncCents)) / 100.0
+	lastMonthIncome := math.Abs(float64(lastMonthIncCents)) / 100.0
 
 	monthBalance := monthIncome - monthExpense
 	var savingsRate float64
@@ -201,33 +206,33 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 	// 5. Category and payment distributions (current month)
 	catDist, err := s.categoryDistribution(r.Context(), "expense", monthStartUTC, monthEndUTC, monthExpense, statsFilter{})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query category distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query category distribution")
 		return
 	}
 
 	incomeCatDist, err := s.categoryDistribution(r.Context(), "income", monthStartUTC, monthEndUTC, monthIncome, statsFilter{})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query income category distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query income category distribution")
 		return
 	}
 
 	// 6. Payment distribution (current month)
 	pmDist, err := s.paymentDistribution(r.Context(), "expense", monthStartUTC, monthEndUTC, monthExpense, statsFilter{})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query payment distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query payment distribution")
 		return
 	}
 
 	incomePmDist, err := s.paymentDistribution(r.Context(), "income", monthStartUTC, monthEndUTC, monthIncome, statsFilter{})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query income payment distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query income payment distribution")
 		return
 	}
 
 	// 7. Monthly trends (past 6 months in a single SQL scan)
 	monthlyTrends, err := s.monthlyTrends6(r.Context(), monthStart, statsFilter{})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query monthly trends: "+err.Error())
+		writeHandlerErr(w, err, "failed to query monthly trends")
 		return
 	}
 
@@ -243,7 +248,7 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 		ORDER BY pm.sort_order ASC, pm.id ASC
 	`)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query asset summary: "+err.Error())
+		writeHandlerErr(w, err, "failed to query asset summary")
 		return
 	}
 	defer portfolioRows.Close()
@@ -266,7 +271,7 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 		var name, chType string
 		var initBalCents, creditLimitCents, txSumCents, sourceRepaymentCents, sourceTransferCents int64
 		if err := portfolioRows.Scan(&id, &name, &chType, &initBalCents, &creditLimitCents, &txSumCents, &sourceRepaymentCents, &sourceTransferCents); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to scan asset row: "+err.Error())
+			writeHandlerErr(w, err, "failed to scan asset row")
 			return
 		}
 
@@ -314,7 +319,7 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := portfolioRows.Err(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "error reading asset rows: "+err.Error())
+		writeHandlerErr(w, err, "error reading asset rows")
 		return
 	}
 
@@ -410,70 +415,82 @@ func (s *Server) handleStatsRange(w http.ResponseWriter, r *http.Request) {
 	filter := statsFilter{CategoryID: categoryID, TagID: tagID}
 
 	startUTC := start.UTC().Format(time.RFC3339)
-	endUTC := end.AddDate(0, 0, 1).Add(-time.Nanosecond).UTC().Format(time.RFC3339)
-
-	expense, err := s.sumByType(r.Context(), "expense", startUTC, endUTC, filter)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query range expense: "+err.Error())
-		return
-	}
-	income, err := s.sumByType(r.Context(), "income", startUTC, endUTC, filter)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query range income: "+err.Error())
-		return
-	}
-	expenseCount, err := s.countByType(r.Context(), "expense", startUTC, endUTC, filter)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to count range expense: "+err.Error())
-		return
-	}
-	incomeCount, err := s.countByType(r.Context(), "income", startUTC, endUTC, filter)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to count range income: "+err.Error())
-		return
-	}
+	endUTC := end.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
 
 	previousStart := shiftMonthClamped(start, -1)
 	previousEnd := shiftMonthClamped(end, -1)
 	previousStartUTC := previousStart.UTC().Format(time.RFC3339)
-	previousEndUTC := previousEnd.AddDate(0, 0, 1).Add(-time.Nanosecond).UTC().Format(time.RFC3339)
+	previousEndUTC := previousEnd.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
 
-	previousExpense, err := s.sumByType(r.Context(), "expense", previousStartUTC, previousEndUTC, filter)
+	// Compute current & previous period sums and non-refunded counts in a single SQL scan.
+	minStartUTC := previousStartUTC
+	if startUTC < minStartUTC {
+		minStartUTC = startUTC
+	}
+	maxEndUTC := endUTC
+	if previousEndUTC > maxEndUTC {
+		maxEndUTC = previousEndUTC
+	}
+	filterSQL, filterArgs := filter.clause()
+	rangeArgs := []any{
+		startUTC, endUTC,
+		startUTC, endUTC,
+		startUTC, endUTC,
+		startUTC, endUTC,
+		previousStartUTC, previousEndUTC,
+		previousStartUTC, previousEndUTC,
+		minStartUTC, maxEndUTC,
+	}
+	rangeArgs = append(rangeArgs, filterArgs...)
+	var expCents, incCents, prevExpCents, prevIncCents int64
+	var expenseCount, incomeCount int
+	err = s.db.QueryRowContext(r.Context(), `
+		SELECT
+			COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'income'  AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at < ? AND t.refund_amount_cents < ABS(t.amount_cents) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'income'  AND t.transacted_at >= ? AND t.transacted_at < ? AND t.refund_amount_cents < ABS(t.amount_cents) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.type = 'income'  AND t.transacted_at >= ? AND t.transacted_at < ? THEN `+effectiveAmountSQL+` ELSE 0 END), 0)
+		FROM transactions t
+		JOIN categories c ON c.id = t.category_id
+		WHERE t.transacted_at >= ? AND t.transacted_at < ? AND t.type IN ('expense', 'income') AND c.exclude_from_stats = 0`+filterSQL,
+		rangeArgs...,
+	).Scan(&expCents, &incCents, &expenseCount, &incomeCount, &prevExpCents, &prevIncCents)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query previous expense: "+err.Error())
+		writeHandlerErr(w, err, "failed to query range totals")
 		return
 	}
-	previousIncome, err := s.sumByType(r.Context(), "income", previousStartUTC, previousEndUTC, filter)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query previous income: "+err.Error())
-		return
-	}
+	expense := math.Abs(float64(expCents)) / 100.0
+	income := math.Abs(float64(incCents)) / 100.0
+	previousExpense := math.Abs(float64(prevExpCents)) / 100.0
+	previousIncome := math.Abs(float64(prevIncCents)) / 100.0
 
 	categoryDistribution, err := s.categoryDistribution(r.Context(), "expense", startUTC, endUTC, expense, filter)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query range category distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query range category distribution")
 		return
 	}
 	incomeCategoryDistribution, err := s.categoryDistribution(r.Context(), "income", startUTC, endUTC, income, filter)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query range income category distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query range income category distribution")
 		return
 	}
 	paymentDistribution, err := s.paymentDistribution(r.Context(), "expense", startUTC, endUTC, expense, filter)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query range payment distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query range payment distribution")
 		return
 	}
 	incomePaymentDistribution, err := s.paymentDistribution(r.Context(), "income", startUTC, endUTC, income, filter)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query range income payment distribution: "+err.Error())
+		writeHandlerErr(w, err, "failed to query range income payment distribution")
 		return
 	}
 
 	monthStart := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.Local)
 	monthlyTrends, err := s.monthlyTrends6(r.Context(), monthStart, filter)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query range monthly trends: "+err.Error())
+		writeHandlerErr(w, err, "failed to query range monthly trends")
 		return
 	}
 
@@ -541,7 +558,7 @@ func (s *Server) monthlyTrends6(ctx context.Context, endMonthStart time.Time, fi
 	ends := make([]string, 6)
 	for i := 0; i < 6; i++ {
 		mStart := endMonthStart.AddDate(0, -(5 - i), 0)
-		mEnd := mStart.AddDate(0, 1, 0).Add(-time.Nanosecond)
+		mEnd := mStart.AddDate(0, 1, 0)
 		months[i] = mStart
 		starts[i] = mStart.UTC().Format(time.RFC3339)
 		ends[i] = mEnd.UTC().Format(time.RFC3339)
@@ -554,9 +571,9 @@ func (s *Server) monthlyTrends6(ctx context.Context, endMonthStart time.Time, fi
 		if i > 0 {
 			exprs.WriteString(", ")
 		}
-		exprs.WriteString(`COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at <= ? THEN ` + effectiveAmountSQL + ` ELSE 0 END), 0)`)
+		exprs.WriteString(`COALESCE(SUM(CASE WHEN t.type = 'expense' AND t.transacted_at >= ? AND t.transacted_at < ? THEN ` + effectiveAmountSQL + ` ELSE 0 END), 0)`)
 		args = append(args, starts[i], ends[i])
-		exprs.WriteString(`, COALESCE(SUM(CASE WHEN t.type = 'income' AND t.transacted_at >= ? AND t.transacted_at <= ? THEN ` + effectiveAmountSQL + ` ELSE 0 END), 0)`)
+		exprs.WriteString(`, COALESCE(SUM(CASE WHEN t.type = 'income' AND t.transacted_at >= ? AND t.transacted_at < ? THEN ` + effectiveAmountSQL + ` ELSE 0 END), 0)`)
 		args = append(args, starts[i], ends[i])
 	}
 	args = append(args, starts[0], ends[5])
@@ -567,7 +584,7 @@ func (s *Server) monthlyTrends6(ctx context.Context, endMonthStart time.Time, fi
 		SELECT `+exprs.String()+`
 		FROM transactions t
 		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type IN ('expense', 'income') AND c.exclude_from_stats = 0`+filterSQL,
+		WHERE t.transacted_at >= ? AND t.transacted_at < ? AND t.type IN ('expense', 'income') AND c.exclude_from_stats = 0`+filterSQL,
 		args...,
 	).Scan(
 		&vals[0], &vals[1], &vals[2], &vals[3], &vals[4], &vals[5],
@@ -588,38 +605,6 @@ func (s *Server) monthlyTrends6(ctx context.Context, endMonthStart time.Time, fi
 	return out, nil
 }
 
-func (s *Server) sumByType(ctx context.Context, txType, startUTC, endUTC string, filter statsFilter) (float64, error) {
-	var cents int64
-	filterSQL, filterArgs := filter.clause()
-	args := append([]any{startUTC, endUTC, txType}, filterArgs...)
-	err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(`+effectiveAmountSQL+`), 0)
-		FROM transactions t
-		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
-	`, args...).Scan(&cents)
-	if err != nil {
-		return 0, err
-	}
-	return math.Abs(float64(cents)) / 100.0, nil
-}
-
-func (s *Server) countByType(ctx context.Context, txType, startUTC, endUTC string, filter statsFilter) (int, error) {
-	var count int
-	filterSQL, filterArgs := filter.clause()
-	args := append([]any{startUTC, endUTC, txType}, filterArgs...)
-	err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM transactions t
-		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0 AND t.refund_amount_cents < ABS(t.amount_cents)`+filterSQL+`
-	`, args...).Scan(&count)
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
 func (s *Server) categoryDistribution(ctx context.Context, txType, startUTC, endUTC string, total float64, filter statsFilter) ([]CategoryStat, error) {
 	dist := make([]CategoryStat, 0)
 	index := make(map[int64]int)
@@ -630,7 +615,7 @@ func (s *Server) categoryDistribution(ctx context.Context, txType, startUTC, end
 		SELECT c.id, c.name, COALESCE(SUM(`+effectiveAmountSQL+`), 0) AS net_cents
 		FROM categories c
 		JOIN transactions t ON t.category_id = c.id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at < ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
 		GROUP BY c.id, c.name
 		HAVING ABS(net_cents) > 0
 		ORDER BY ABS(net_cents) DESC
@@ -671,7 +656,7 @@ func (s *Server) categoryDistribution(ctx context.Context, txType, startUTC, end
 		FROM tags tg
 		JOIN transactions t ON t.tag_id = tg.id
 		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at < ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
 		GROUP BY t.category_id, tg.id, tg.name
 		HAVING ABS(net_cents) > 0
 		ORDER BY ABS(net_cents) DESC
@@ -716,7 +701,7 @@ func (s *Server) paymentDistribution(ctx context.Context, txType, startUTC, endU
 		FROM payment_methods pm
 		JOIN transactions t ON t.payment_method_id = pm.id
 		JOIN categories c ON c.id = t.category_id
-		WHERE t.transacted_at >= ? AND t.transacted_at <= ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
+		WHERE t.transacted_at >= ? AND t.transacted_at < ? AND t.type = ? AND c.exclude_from_stats = 0`+filterSQL+`
 		GROUP BY pm.id, pm.name
 		HAVING ABS(net_cents) > 0
 		ORDER BY ABS(net_cents) DESC

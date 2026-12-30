@@ -1,3 +1,10 @@
+const amountNumberFormat = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export const pad2 = (n: number): string => String(n).padStart(2, '0');
+
 export interface FormattedAmount {
   sign: string;
   amountStr: string;
@@ -14,11 +21,7 @@ export function formatAmount(
   const isNeutral = isRepayment || isTransfer;
   const isExp = type === 'expense' || (!type && (amountCents ?? 0) < 0);
 
-  const absAmount = Math.abs(amount);
-  const amountStr = absAmount.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const amountStr = amountNumberFormat.format(Math.abs(amount));
   const sign = isNeutral ? '' : isExp ? '−' : '+';
   return {
     sign,
@@ -32,11 +35,7 @@ export function formatMoney(
   opts?: { sign?: 'auto' | 'none'; withCurrency?: boolean; currency?: 'CNY' | 'USD' }
 ): string {
   const sign = opts?.sign === 'none' ? '' : value < 0 ? '−' : value > 0 ? '+' : '';
-  const abs = Math.abs(value);
-  const amountStr = abs.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const amountStr = amountNumberFormat.format(Math.abs(value));
   const symbol = opts?.currency === 'USD' ? '$' : '¥';
   return `${sign}${opts?.withCurrency === false ? '' : symbol}${amountStr}`;
 }
@@ -66,8 +65,7 @@ export function resolveTone(type?: string | null): AmountTone {
 export function toLocalInputValue(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
 /** `YYYY-MM-DDTHH:mm` from a datetime-local input → ISO string (or '' when invalid) */

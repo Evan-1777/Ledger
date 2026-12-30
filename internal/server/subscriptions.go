@@ -4,9 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -41,10 +39,6 @@ const (
 	subscriptionGroupColumns = "id, name, sort_order, created_at"
 	subscriptionColumns      = "id, group_id, name, amount_cents, billing_day, billing_cycle, billing_month, status, currency, sort_order, category_id, tag_id, payment_method_id, last_recorded_at, created_at"
 )
-
-type rowScanner interface {
-	Scan(dest ...any) error
-}
 
 func scanSubscriptionGroup(row rowScanner) (SubscriptionGroup, error) {
 	var group SubscriptionGroup
@@ -95,7 +89,7 @@ func scanSubscription(row rowScanner) (Subscription, error) {
 func (s *Server) handleListSubscriptionGroups(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), "SELECT "+subscriptionGroupColumns+" FROM subscription_groups ORDER BY sort_order ASC, id ASC")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer rows.Close()
@@ -104,10 +98,14 @@ func (s *Server) handleListSubscriptionGroups(w http.ResponseWriter, r *http.Req
 	for rows.Next() {
 		group, err := scanSubscriptionGroup(rows)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "failed to scan subscription group")
 			return
 		}
 		groups = append(groups, group)
+	}
+	if err := rows.Err(); err != nil {
+		writeHandlerErr(w, err, "failed to read subscription groups")
+		return
 	}
 
 	writeJSON(w, http.StatusOK, groups)
@@ -118,8 +116,8 @@ func (s *Server) handleCreateSubscriptionGroup(w http.ResponseWriter, r *http.Re
 		Name      string `json:"name"`
 		SortOrder int    `json:"sort_order"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -134,18 +132,18 @@ func (s *Server) handleCreateSubscriptionGroup(w http.ResponseWriter, r *http.Re
 			writeJSONError(w, http.StatusBadRequest, "subscription group already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to create subscription group: "+err.Error())
+		writeHandlerErr(w, err, "failed to create subscription group")
 		return
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to retrieve id: "+err.Error())
+		writeHandlerErr(w, err, "failed to retrieve subscription group id")
 		return
 	}
 
 	group, err := scanSubscriptionGroup(s.db.QueryRowContext(r.Context(), "SELECT "+subscriptionGroupColumns+" FROM subscription_groups WHERE id = ?", id))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read subscription group: "+err.Error())
+		writeHandlerErr(w, err, "failed to read subscription group")
 		return
 	}
 
@@ -153,7 +151,7 @@ func (s *Server) handleCreateSubscriptionGroup(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleUpdateSubscriptionGroup(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
@@ -163,8 +161,8 @@ func (s *Server) handleUpdateSubscriptionGroup(w http.ResponseWriter, r *http.Re
 		Name      string `json:"name"`
 		SortOrder int    `json:"sort_order"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -179,7 +177,7 @@ func (s *Server) handleUpdateSubscriptionGroup(w http.ResponseWriter, r *http.Re
 			writeJSONError(w, http.StatusBadRequest, "subscription group already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to update subscription group: "+err.Error())
+		writeHandlerErr(w, err, "failed to update subscription group")
 		return
 	}
 	if rowsAffected, _ := res.RowsAffected(); rowsAffected == 0 {
@@ -189,7 +187,7 @@ func (s *Server) handleUpdateSubscriptionGroup(w http.ResponseWriter, r *http.Re
 
 	group, err := scanSubscriptionGroup(s.db.QueryRowContext(r.Context(), "SELECT "+subscriptionGroupColumns+" FROM subscription_groups WHERE id = ?", id))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read subscription group: "+err.Error())
+		writeHandlerErr(w, err, "failed to read subscription group")
 		return
 	}
 
@@ -197,7 +195,7 @@ func (s *Server) handleUpdateSubscriptionGroup(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleDeleteSubscriptionGroup(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
@@ -206,7 +204,7 @@ func (s *Server) handleDeleteSubscriptionGroup(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer tx.Rollback()
@@ -215,12 +213,12 @@ func (s *Server) handleDeleteSubscriptionGroup(w http.ResponseWriter, r *http.Re
      + ROW_NUMBER() OVER (ORDER BY sort_order, billing_day, id) AS position
    FROM subscriptions WHERE group_id = ?
  ) UPDATE subscriptions SET group_id = NULL, sort_order = moved.position FROM moved WHERE subscriptions.id = moved.id`, id); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	res, err := tx.ExecContext(ctx, "DELETE FROM subscription_groups WHERE id = ?", id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if affected, _ := res.RowsAffected(); affected == 0 {
@@ -228,7 +226,7 @@ func (s *Server) handleDeleteSubscriptionGroup(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
@@ -240,7 +238,7 @@ func (s *Server) handleDeleteSubscriptionGroup(w http.ResponseWriter, r *http.Re
 func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), "SELECT "+subscriptionColumns+" FROM subscriptions ORDER BY group_id IS NULL, group_id ASC, sort_order ASC, billing_day ASC, id ASC")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer rows.Close()
@@ -249,10 +247,14 @@ func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request)
 	for rows.Next() {
 		sub, err := scanSubscription(rows)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "failed to scan subscription")
 			return
 		}
 		subs = append(subs, sub)
+	}
+	if err := rows.Err(); err != nil {
+		writeHandlerErr(w, err, "failed to read subscriptions")
+		return
 	}
 
 	writeJSON(w, http.StatusOK, subs)
@@ -292,10 +294,10 @@ func normalizeSubscriptionInput(req subscriptionRequest, effectiveCycle string) 
 	if name == "" {
 		return "", nil, 0, "", nil, badRequest("name cannot be empty")
 	}
-	if req.Amount < 0.01 || req.Amount > 1000000 {
+	cents, err := toCentsChecked(req.Amount, false)
+	if err != nil || req.Amount < 0.01 || req.Amount > 1000000 {
 		return "", nil, 0, "", nil, badRequest("amount must be between 0.01 and 1000000")
 	}
-	cents := int64(math.Round(req.Amount * 100))
 	if cents <= 0 {
 		return "", nil, 0, "", nil, badRequest("amount must be at least 0.01")
 	}
@@ -414,8 +416,8 @@ func (req subscriptionRequest) currency() (string, error) {
 
 func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
 	var req subscriptionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -443,13 +445,13 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 		if errors.As(err, &brErr) {
 			writeJSONError(w, http.StatusBadRequest, brErr.Error())
 		} else {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "internal server error")
 		}
 		return
 	}
 	exists, err := s.subscriptionGroupExists(r, groupID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if !exists {
@@ -464,7 +466,7 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 		"INSERT INTO subscriptions (group_id, name, amount_cents, billing_day, billing_cycle, billing_month, status, currency, sort_order, category_id, tag_id, payment_method_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "+nextSubscriptionOrder+", ?, ?, ?) RETURNING "+subscriptionColumns,
 		groupID, name, cents, req.BillingDay, cycle, billingMonth, status, currency, groupID, catID, tagID, pmID))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
@@ -472,15 +474,15 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 
 	var req subscriptionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -496,7 +498,7 @@ func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 				writeJSONError(w, http.StatusNotFound, "subscription not found")
 				return
 			}
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "internal server error")
 			return
 		}
 	}
@@ -517,13 +519,13 @@ func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 		if errors.As(err, &brErr) {
 			writeJSONError(w, http.StatusBadRequest, brErr.Error())
 		} else {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "internal server error")
 		}
 		return
 	}
 	exists, err := s.subscriptionGroupExists(r, groupID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if !exists {
@@ -539,7 +541,7 @@ func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
@@ -547,7 +549,7 @@ func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
@@ -560,7 +562,7 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
@@ -571,11 +573,9 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 		Description     string `json:"description"`
 		TransactedAt    string `json:"transacted_at"`
 	}
-	if r.Body != nil && r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err.Error() != "EOF" {
-			writeJSONError(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
+	if err := decodeOptionalJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	catID := req.CategoryID
@@ -601,7 +601,7 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 			writeJSONError(w, http.StatusBadRequest, "category does not exist")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if catType != "expense" {
@@ -610,7 +610,7 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 	}
 	var tagOK int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM tags WHERE id = ? AND category_id = ?", *tagID, *catID).Scan(&tagOK); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if tagOK == 0 {
@@ -619,7 +619,7 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 	}
 	var pmExists int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM payment_methods WHERE id = ?", *pmID).Scan(&pmExists); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if pmExists == 0 {
@@ -634,7 +634,12 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 			writeJSONError(w, http.StatusInternalServerError, "failed to read exchange rate")
 			return
 		}
-		amountCents = int64(math.Round(float64(sub.AmountCents) * rate.USDCNY))
+		converted, err := toCentsChecked(float64(sub.AmountCents)/100.0*rate.USDCNY, false)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to convert USD amount")
+			return
+		}
+		amountCents = converted
 		if amountCents < 1 {
 			amountCents = 1
 		}
@@ -657,7 +662,7 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 
 	dbTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer dbTx.Rollback()
@@ -669,7 +674,7 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 		-amountCents, desc, *pmID, *catID, *tagID, transactedAt,
 	)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to create transaction: "+err.Error())
+		writeHandlerErr(w, err, "failed to create transaction")
 		return
 	}
 	txID, _ := res.LastInsertId()
@@ -680,18 +685,18 @@ func (s *Server) handleRecordSubscription(w http.ResponseWriter, r *http.Request
 		recordedAt, *catID, *tagID, *pmID, id,
 	))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to update subscription: "+err.Error())
+		writeHandlerErr(w, err, "failed to update subscription")
 		return
 	}
 
 	if err := dbTx.Commit(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
 	txItem, err := s.getTransactionByIDCtx(ctx, txID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
@@ -706,7 +711,7 @@ func (s *Server) handleReorderSubscriptions(w http.ResponseWriter, r *http.Reque
 		GroupID    *int64  `json:"group_id"`
 		OrderedIDs []int64 `json:"ordered_ids"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.OrderedIDs) == 0 {
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil || len(req.OrderedIDs) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "ordered_ids must be a non-empty array")
 		return
 	}
@@ -721,14 +726,14 @@ func (s *Server) handleReorderSubscriptions(w http.ResponseWriter, r *http.Reque
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer tx.Rollback()
 	if req.GroupID != nil {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM subscription_groups WHERE id = ?)", req.GroupID).Scan(&exists); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "internal server error")
 			return
 		}
 		if !exists {
@@ -738,7 +743,7 @@ func (s *Server) handleReorderSubscriptions(w http.ResponseWriter, r *http.Reque
 	}
 	var count int
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM subscriptions WHERE group_id IS ?", req.GroupID).Scan(&count); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if count != len(req.OrderedIDs) {
@@ -748,7 +753,7 @@ func (s *Server) handleReorderSubscriptions(w http.ResponseWriter, r *http.Reque
 	for i, id := range req.OrderedIDs {
 		result, err := tx.ExecContext(ctx, "UPDATE subscriptions SET sort_order = ? WHERE id = ? AND group_id IS ?", i+1, id, req.GroupID)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "internal server error")
 			return
 		}
 		if n, _ := result.RowsAffected(); n != 1 {
@@ -757,14 +762,14 @@ func (s *Server) handleReorderSubscriptions(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
 func (s *Server) handleDeleteSubscription(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
@@ -772,7 +777,7 @@ func (s *Server) handleDeleteSubscription(w http.ResponseWriter, r *http.Request
 
 	res, err := s.db.ExecContext(r.Context(), "DELETE FROM subscriptions WHERE id = ?", id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if rowsAffected, _ := res.RowsAffected(); rowsAffected == 0 {

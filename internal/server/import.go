@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -143,7 +144,7 @@ func parseAmountField(raw string) (float64, error) {
 		return 0, nil
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > maxAmountYuan {
 		return 0, fmt.Errorf("无效金额 %q", raw)
 	}
 	return v, nil
@@ -174,7 +175,7 @@ func (s *Server) handleImportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 
 	records, err := reader.ReadAll()
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid csv format: "+err.Error())
+		writeJSONError(w, http.StatusBadRequest, "invalid csv format")
 		return
 	}
 	if len(records) < 2 {
@@ -204,7 +205,7 @@ func (s *Server) handleImportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Load lookup maps for payment methods, categories, tags, and system categories.
-	pmByName, firstAssetPM, firstLiabPM, err := s.loadImportPaymentMethods(ctx)
+	pmByName, assetPMs, firstAssetPM, firstLiabPM, err := s.loadImportPaymentMethods(ctx)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to load payment methods")
 		return
@@ -314,10 +315,10 @@ func (s *Server) handleImportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 			}
 			src, ok := pmByName[strings.ToLower(sourcePmName)]
 			if !ok || src.chType != "asset" || strings.EqualFold(src.name, pmName) {
-				// Pick a distinct asset channel if available
+				// Pick a distinct asset channel deterministically by sort_order/id.
 				foundAlt := false
-				for _, cand := range pmByName {
-					if cand.chType == "asset" && !strings.EqualFold(cand.name, pmName) {
+				for _, cand := range assetPMs {
+					if !strings.EqualFold(cand.name, pmName) {
 						sourcePmName = cand.name
 						foundAlt = true
 						break
@@ -413,10 +414,12 @@ func (s *Server) handleImportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 	for _, name := range pendingCats {
 		createdCats = append(createdCats, name)
 	}
+	sort.Strings(createdCats)
 	createdTags := make([]string, 0, len(pendingTags))
 	for _, name := range pendingTags {
 		createdTags = append(createdTags, name)
 	}
+	sort.Strings(createdTags)
 
 	resp := CSVImportResponse{
 		DryRun:            dryRun,
@@ -455,12 +458,12 @@ func (s *Server) handleImportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 			if !ok {
 				// Avoid UNIQUE(name) collision if same name exists in another type
 				var existingID int64
-				if err := tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE LOWER(name) = LOWER(?)`, item.catName).Scan(&existingID); err == nil {
+				if err := tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE LOWER(name) = LOWER(?) AND type = ?`, item.catName, item.txType).Scan(&existingID); err == nil {
 					catID = existingID
 				} else {
 					res, err := tx.ExecContext(ctx, `INSERT INTO categories (name, type, exclude_from_stats, sort_order) VALUES (?, ?, 0, 99)`, item.catName, item.txType)
 					if err != nil {
-						writeJSONError(w, http.StatusInternalServerError, "failed to create category during import: "+err.Error())
+						writeHandlerErr(w, err, "failed to create category during import")
 						return
 					}
 					catID, _ = res.LastInsertId()
@@ -477,7 +480,7 @@ func (s *Server) handleImportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 				} else {
 					res, err := tx.ExecContext(ctx, `INSERT INTO tags (category_id, name, sort_order) VALUES (?, ?, 99)`, catID, item.tagName)
 					if err != nil {
-						writeJSONError(w, http.StatusInternalServerError, "failed to create tag during import: "+err.Error())
+						writeHandlerErr(w, err, "failed to create tag during import")
 						return
 					}
 					tagID, _ = res.LastInsertId()
@@ -506,7 +509,7 @@ func (s *Server) handleImportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, item.txType, item.amountCents, item.feeCents, item.refundCents, refundedAt,
 			item.description, pmID, sourcePMID, catID, tagID, item.transactedAt); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to import row %d: %v", item.rowNum, err))
+			writeHandlerErr(w, err, fmt.Sprintf("failed to import row %d", item.rowNum))
 			return
 		}
 		resp.Imported++
@@ -533,28 +536,34 @@ type importSysCat struct {
 	tagName string
 }
 
-func (s *Server) loadImportPaymentMethods(ctx context.Context) (map[string]importPM, importPM, importPM, error) {
+func (s *Server) loadImportPaymentMethods(ctx context.Context) (map[string]importPM, []importPM, importPM, importPM, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, type FROM payment_methods ORDER BY sort_order ASC, id ASC`)
 	if err != nil {
-		return nil, importPM{}, importPM{}, err
+		return nil, nil, importPM{}, importPM{}, err
 	}
 	defer rows.Close()
 
 	byName := make(map[string]importPM)
+	assetPMs := make([]importPM, 0)
 	var firstAsset, firstLiab importPM
 	for rows.Next() {
 		var pm importPM
 		if err := rows.Scan(&pm.id, &pm.name, &pm.chType); err != nil {
-			return nil, importPM{}, importPM{}, err
+			return nil, nil, importPM{}, importPM{}, err
 		}
 		byName[strings.ToLower(pm.name)] = pm
-		if pm.chType == "liability" && firstLiab.id == 0 {
-			firstLiab = pm
-		} else if pm.chType != "liability" && firstAsset.id == 0 {
-			firstAsset = pm
+		if pm.chType == "liability" {
+			if firstLiab.id == 0 {
+				firstLiab = pm
+			}
+		} else {
+			assetPMs = append(assetPMs, pm)
+			if firstAsset.id == 0 {
+				firstAsset = pm
+			}
 		}
 	}
-	return byName, firstAsset, firstLiab, rows.Err()
+	return byName, assetPMs, firstAsset, firstLiab, rows.Err()
 }
 
 func (s *Server) loadImportCategoriesAndTags(ctx context.Context) (map[string]int64, map[string]int64, importSysCat, importSysCat, error) {
@@ -574,6 +583,10 @@ func (s *Server) loadImportCategoriesAndTags(ctx context.Context) (map[string]in
 		}
 		catByKey[typ+"|"+strings.ToLower(name)] = id
 		catByID[id] = struct{ typ, name string }{typ: typ, name: name}
+	}
+	if err := cRows.Err(); err != nil {
+		cRows.Close()
+		return nil, nil, importSysCat{}, importSysCat{}, err
 	}
 	cRows.Close()
 
@@ -595,6 +608,10 @@ func (s *Server) loadImportCategoriesAndTags(ctx context.Context) (map[string]in
 			tagByKey[c.typ+"|"+strings.ToLower(c.name)+"|"+strings.ToLower(name)] = id
 		}
 	}
+	if err := tRows.Err(); err != nil {
+		tRows.Close()
+		return nil, nil, importSysCat{}, importSysCat{}, err
+	}
 	tRows.Close()
 
 	readSys := func(catKey, tagKey string) importSysCat {
@@ -608,7 +625,7 @@ func (s *Server) loadImportCategoriesAndTags(ctx context.Context) (map[string]in
 			tagName: tagNameByID[tid],
 		}
 	}
-	sysRepay := readSys("repayment_category_id", "repayment_tag_id")
-	sysTransfer := readSys("transfer_category_id", "transfer_tag_id")
+	sysRepay := readSys("system_category_repayment_id", "system_tag_repayment_id")
+	sysTransfer := readSys("system_category_transfer_id", "system_tag_transfer_id")
 	return catByKey, tagByKey, sysRepay, sysTransfer, nil
 }

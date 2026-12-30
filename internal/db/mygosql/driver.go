@@ -58,9 +58,32 @@ type txResp struct {
 }
 
 type activeTx struct {
+	mu     sync.Mutex
 	reqCh  chan txReq
 	doneCh chan error
+	done   chan struct{}
 	closed bool
+}
+
+func (a *activeTx) send(req txReq) (txResp, error) {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return txResp{}, driver.ErrBadConn
+	}
+	select {
+	case a.reqCh <- req:
+	case <-a.done:
+		a.mu.Unlock()
+		return txResp{}, driver.ErrBadConn
+	}
+	a.mu.Unlock()
+	select {
+	case resp := <-req.reply:
+		return resp, nil
+	case <-a.done:
+		return txResp{}, driver.ErrBadConn
+	}
 }
 
 type conn struct {
@@ -121,9 +144,11 @@ func (c *conn) BeginTx(ctx context.Context, _ driver.TxOptions) (driver.Tx, erro
 
 	reqCh := make(chan txReq)
 	doneCh := make(chan error, 1)
+	done := make(chan struct{})
 	startedCh := make(chan error, 1)
 
 	go func() {
+		defer close(done)
 		started := false
 		err := c.db.TransactionFunc(ctx, func(stx *sqlite.Tx) error {
 			started = true
@@ -159,18 +184,24 @@ func (c *conn) BeginTx(ctx context.Context, _ driver.TxOptions) (driver.Tx, erro
 		return nil, err
 	}
 
-	atx := &activeTx{reqCh: reqCh, doneCh: doneCh}
+	atx := &activeTx{reqCh: reqCh, doneCh: doneCh, done: done}
 	c.tx = atx
 	return &sqlTx{c: c, atx: atx}, nil
 }
 
 func (a *activeTx) finish(kind string) error {
+	a.mu.Lock()
 	if a.closed {
+		a.mu.Unlock()
 		return nil
 	}
 	a.closed = true
-	a.reqCh <- txReq{finish: kind}
+	select {
+	case a.reqCh <- txReq{finish: kind}:
+	case <-a.done:
+	}
 	close(a.reqCh)
+	a.mu.Unlock()
 	return <-a.doneCh
 }
 
@@ -212,8 +243,10 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []driver.Name
 	}
 	if tx != nil {
 		reply := make(chan txResp, 1)
-		tx.reqCh <- txReq{isQuery: false, query: query, args: goArgs, reply: reply}
-		resp := <-reply
+		resp, err := tx.send(txReq{isQuery: false, query: query, args: goArgs, reply: reply})
+		if err != nil {
+			return nil, err
+		}
 		if resp.err != nil {
 			return nil, resp.err
 		}
@@ -241,8 +274,10 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	}
 	if tx != nil {
 		reply := make(chan txResp, 1)
-		tx.reqCh <- txReq{isQuery: true, query: query, args: goArgs, reply: reply}
-		resp := <-reply
+		resp, err := tx.send(txReq{isQuery: true, query: query, args: goArgs, reply: reply})
+		if err != nil {
+			return nil, err
+		}
 		if resp.err != nil {
 			return nil, resp.err
 		}

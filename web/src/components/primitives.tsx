@@ -282,9 +282,9 @@ function hashKey(key: string): number {
   return Math.abs(h);
 }
 
-export type CategoryInkTone = 'pine' | 'clay' | 'lake' | 'iris' | 'muted';
+type CategoryInkTone = 'pine' | 'clay' | 'lake' | 'iris' | 'muted';
 
-export function getCategoryInkTone(name: string, type?: string): CategoryInkTone {
+function getCategoryInkTone(name: string, type?: string): CategoryInkTone {
   if (type === 'income') return 'pine';
   if (type === 'repayment') return 'lake';
   if (type === 'transfer') return 'muted';
@@ -298,23 +298,7 @@ export function getCategoryInkTone(name: string, type?: string): CategoryInkTone
   return tones[hashKey(name || 'default') % tones.length];
 }
 
-export function getCategoryTone(name: string, type?: string): string {
-  const ink = getCategoryInkTone(name, type);
-  switch (ink) {
-    case 'pine':
-      return 'var(--pine)';
-    case 'clay':
-      return 'var(--clay)';
-    case 'lake':
-      return 'var(--lake)';
-    case 'iris':
-      return 'var(--iris)';
-    default:
-      return 'var(--ui-text-secondary)';
-  }
-}
-
-export function pickCategoryGlyph(name: string, type?: string) {
+function pickCategoryGlyph(name: string, type?: string) {
   if (type === 'transfer') return ArrowLeftRight;
   if (type === 'repayment') return ArrowDownUp;
   if (type === 'income') {

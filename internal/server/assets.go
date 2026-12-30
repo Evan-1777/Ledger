@@ -2,10 +2,7 @@ package server
 
 import (
 	"database/sql"
-	"encoding/json"
-	"math"
 	"net/http"
-	"strconv"
 	"time"
 )
 
@@ -34,18 +31,19 @@ type NetWorthPoint struct {
 func (s *Server) handleCalibratePaymentMethod(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	id, err := parsePathID(r, "id")
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid payment method id")
 		return
 	}
 
 	var req calibrateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid json body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if math.IsNaN(req.TargetBalance) || math.IsInf(req.TargetBalance, 0) {
+	targetCents, err := toCentsChecked(req.TargetBalance, true)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid target_balance")
 		return
 	}
@@ -83,7 +81,6 @@ func (s *Server) handleCalibratePaymentMethod(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	targetCents := int64(math.Round(req.TargetBalance * 100))
 	if chType == "liability" && targetCents < 0 {
 		writeJSONError(w, http.StatusBadRequest, "liability debt cannot be negative")
 		return
@@ -152,6 +149,11 @@ func (s *Server) handleNetWorthTrend(w http.ResponseWriter, r *http.Request) {
 			curAssetsCents += initBal + txSum - srcRepay - srcTransfer
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeHandlerErr(w, err, "failed to read portfolio")
+		return
+	}
 	rows.Close()
 
 	// 2. Fetch effective cash-flow deltas in the last 5 completed months boundary window in one SQL query.
@@ -166,12 +168,9 @@ func (s *Server) handleNetWorthTrend(w http.ResponseWriter, r *http.Request) {
 	// Cutoff for month i is start of month i+1; for current month (i=5) snapshot is "now" (no rollback).
 	earliestCutoffUTC := months[1].UTC().Format(time.RFC3339)
 
-	type flowEvent struct {
-		ts              time.Time
-		assetDeltaCents int64
-		liabDeltaCents  int64
-	}
-	events := make([]flowEvent, 0)
+	// Accumulate post-cutoff deltas directly in O(1) memory without buffering every transaction row.
+	var postAssetDelta [5]int64
+	var postLiabDelta [5]int64
 
 	evRows, err := s.db.QueryContext(ctx, `
 		SELECT
@@ -187,7 +186,7 @@ func (s *Server) handleNetWorthTrend(w http.ResponseWriter, r *http.Request) {
 		WHERE t.transacted_at >= ?
 	`, earliestCutoffUTC)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to query cash flow events")
+		writeHandlerErr(w, err, "failed to query cash flow events")
 		return
 	}
 	for evRows.Next() {
@@ -202,7 +201,7 @@ func (s *Server) handleNetWorthTrend(w http.ResponseWriter, r *http.Request) {
 		)
 		if err := evRows.Scan(&tsStr, &txType, &effCents, &rawCents, &feeCents, &targetType, &sourcePMID); err != nil {
 			evRows.Close()
-			writeJSONError(w, http.StatusInternalServerError, "failed to scan cash flow event")
+			writeHandlerErr(w, err, "failed to scan cash flow event")
 			return
 		}
 		parsed, err := time.Parse(time.RFC3339, tsStr)
@@ -227,7 +226,17 @@ func (s *Server) handleNetWorthTrend(w http.ResponseWriter, r *http.Request) {
 				aDelta -= (rawCents + feeCents)
 			}
 		}
-		events = append(events, flowEvent{ts: parsed, assetDeltaCents: aDelta, liabDeltaCents: lDelta})
+		for i := 0; i < 5; i++ {
+			if !parsed.Before(months[i+1]) {
+				postAssetDelta[i] += aDelta
+				postLiabDelta[i] += lDelta
+			}
+		}
+	}
+	if err := evRows.Err(); err != nil {
+		evRows.Close()
+		writeHandlerErr(w, err, "failed to read cash flow events")
+		return
 	}
 	evRows.Close()
 
@@ -236,13 +245,8 @@ func (s *Server) handleNetWorthTrend(w http.ResponseWriter, r *http.Request) {
 		assets := curAssetsCents
 		liabs := curLiabilitiesCents
 		if i < 5 {
-			cutoff := months[i+1]
-			for _, ev := range events {
-				if !ev.ts.Before(cutoff) {
-					assets -= ev.assetDeltaCents
-					liabs -= ev.liabDeltaCents
-				}
-			}
+			assets -= postAssetDelta[i]
+			liabs -= postLiabDelta[i]
 		}
 		points = append(points, NetWorthPoint{
 			Month:            months[i].Format("2006-01"),

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -111,11 +112,11 @@ func (s *Server) handleExportTransactionsCSV(w http.ResponseWriter, r *http.Requ
 			fmt.Sprintf("%.2f", float64(refundCents)/100.0),
 			fmt.Sprintf("%.2f", float64(netCents)/100.0),
 			fmt.Sprintf("%.2f", float64(feeCents)/100.0),
-			catName,
-			tagName,
-			pmName,
-			sourcePmName,
-			description,
+			csvSafeCell(catName),
+			csvSafeCell(tagName),
+			csvSafeCell(pmName),
+			csvSafeCell(sourcePmName),
+			csvSafeCell(description),
 			refundStatus,
 		})
 	}
@@ -181,6 +182,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 		pm.CreditLimit = float64(limitCents) / 100.0
 		pms = append(pms, pm)
 	}
+	if err := pmRows.Err(); err != nil {
+		pmRows.Close()
+		writeHandlerErr(w, err, "failed to read payment methods")
+		return
+	}
 	pmRows.Close()
 
 	// 3. Categories with nested tags
@@ -207,6 +213,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 		catIdx[c.ID] = len(cats)
 		cats = append(cats, c)
 	}
+	if err := catRows.Err(); err != nil {
+		catRows.Close()
+		writeHandlerErr(w, err, "failed to read categories")
+		return
+	}
 	catRows.Close()
 
 	tagRows, err := s.db.QueryContext(ctx, `
@@ -228,6 +239,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 			cats[idx].Tags = append(cats[idx].Tags, tg)
 		}
 	}
+	if err := tagRows.Err(); err != nil {
+		tagRows.Close()
+		writeHandlerErr(w, err, "failed to read tags")
+		return
+	}
 	tagRows.Close()
 
 	// 4. Templates
@@ -245,6 +261,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		tpls = append(tpls, tpl)
+	}
+	if err := tplRows.Err(); err != nil {
+		tplRows.Close()
+		writeHandlerErr(w, err, "failed to read templates")
+		return
 	}
 	tplRows.Close()
 
@@ -266,6 +287,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		sgs = append(sgs, sg)
+	}
+	if err := sgRows.Err(); err != nil {
+		sgRows.Close()
+		writeHandlerErr(w, err, "failed to read subscription groups")
+		return
 	}
 	sgRows.Close()
 
@@ -293,6 +319,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 		}
 		sub.Amount = float64(sub.AmountCents) / 100.0
 		subs = append(subs, sub)
+	}
+	if err := subRows.Err(); err != nil {
+		subRows.Close()
+		writeHandlerErr(w, err, "failed to read subscriptions")
+		return
 	}
 	subRows.Close()
 
@@ -347,6 +378,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 		tx.RefundAmount = float64(refundCents) / 100.0
 		txs = append(txs, tx)
 	}
+	if err := txRows.Err(); err != nil {
+		txRows.Close()
+		writeHandlerErr(w, err, "failed to read transactions")
+		return
+	}
 	txRows.Close()
 
 	payload := backupPayload{
@@ -378,25 +414,23 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleExportBackupDB(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	tmpFile, err := os.CreateTemp("", "ledger-backup-*.db")
+	// Use a private 0700 temp directory so VACUUM INTO avoids TOCTOU races in shared /tmp.
+	tmpDir, err := os.MkdirTemp("", "ledger-backup-*")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to prepare backup file")
+		writeHandlerErr(w, err, "failed to prepare backup file")
 		return
 	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
-	// VACUUM INTO requires the destination file not to exist yet.
-	_ = os.Remove(tmpPath)
-	defer os.Remove(tmpPath)
+	defer os.RemoveAll(tmpDir)
+	tmpPath := filepath.Join(tmpDir, "backup.db")
 
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, tmpPath); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to create consistent database backup")
+		writeHandlerErr(w, err, "failed to create consistent database backup")
 		return
 	}
 
 	f, err := os.Open(tmpPath)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read database backup")
+		writeHandlerErr(w, err, "failed to read database backup")
 		return
 	}
 	defer f.Close()

@@ -1,4 +1,5 @@
 import type { Category } from '../lib/api';
+import { pad2 } from '../lib/format';
 
 export type StatsRangePreset = 'week' | 'month' | 'lastMonth' | 'last30' | 'custom';
 
@@ -9,8 +10,7 @@ export interface DateRange {
 }
 
 export function formatYmd(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
 function parseYmd(ymd: string): Date | null {

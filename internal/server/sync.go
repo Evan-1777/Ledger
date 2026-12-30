@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
+	stdpath "path"
 	"strconv"
 	"strings"
 	"time"
@@ -198,14 +198,36 @@ func (s *Server) bumpSyncRevision() (int64, error) {
 	return next, nil
 }
 
+func cleanSyncPath(raw string) string {
+	base := strings.SplitN(raw, "?", 2)[0]
+	if base == "" {
+		return ""
+	}
+	return stdpath.Clean(base)
+}
+
 func isSyncTrackableMutation(method, path string) bool {
 	if method != http.MethodPost && method != http.MethodPut && method != http.MethodDelete {
 		return false
 	}
-	if !strings.HasPrefix(path, "/api/") {
+	clean := cleanSyncPath(path)
+	if !strings.HasPrefix(clean, "/api/") {
 		return false
 	}
-	if strings.HasPrefix(path, "/api/auth/") || strings.HasPrefix(path, "/api/sync/") || strings.HasPrefix(path, "/api/mobile/") {
+	if strings.HasPrefix(clean, "/api/auth/") || strings.HasPrefix(clean, "/api/sync/") || strings.HasPrefix(clean, "/api/mobile/") {
+		return false
+	}
+	return true
+}
+
+// IsSyncReplayAllowed reports whether an API mutation may be queued on mobile and replayed on the VPS.
+func IsSyncReplayAllowed(method, path string) bool {
+	if !isSyncTrackableMutation(method, path) {
+		return false
+	}
+	clean := cleanSyncPath(path)
+	// Reject server-side external fetches and bulk CSV imports during offline replay.
+	if clean == "/api/exchange-rate/sync" || clean == "/api/import/transactions.csv" {
 		return false
 	}
 	return true
@@ -235,8 +257,8 @@ func (s *Server) handleSyncState(w http.ResponseWriter, r *http.Request) {
 	counts := make(map[string]int, len(tables))
 	for _, tbl := range tables {
 		var c int
-		if err := s.db.QueryRow("SELECT COUNT(*) FROM " + tbl).Scan(&c); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to query counts")
+		if err := s.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM "+tbl).Scan(&c); err != nil {
+			writeHandlerErr(w, err, "failed to query counts")
 			return
 		}
 		counts[tbl] = c
@@ -252,7 +274,7 @@ func (s *Server) handleSyncState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSyncSnapshot(w http.ResponseWriter, r *http.Request) {
 	snap, err := s.BuildSyncSnapshot()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to build snapshot: %v", err))
+		writeHandlerErr(w, err, "failed to build snapshot")
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
@@ -300,6 +322,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 			}
 			snap.Categories = append(snap.Categories, r)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		rows.Close()
 	}
 
@@ -315,6 +341,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 			}
 			snap.Tags = append(snap.Tags, r)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		rows.Close()
 	}
 
@@ -329,6 +359,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 				return nil, err
 			}
 			snap.PaymentMethods = append(snap.PaymentMethods, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
 		}
 		rows.Close()
 	}
@@ -357,6 +391,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 				r.RefundedAt = &v
 			}
 			snap.Transactions = append(snap.Transactions, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
 		}
 		rows.Close()
 	}
@@ -393,6 +431,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 			}
 			snap.TransactionTemplates = append(snap.TransactionTemplates, r)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		rows.Close()
 	}
 
@@ -407,6 +449,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 				return nil, err
 			}
 			snap.SubscriptionGroups = append(snap.SubscriptionGroups, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
 		}
 		rows.Close()
 	}
@@ -452,6 +498,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 			}
 			snap.Subscriptions = append(snap.Subscriptions, r)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		rows.Close()
 	}
 
@@ -472,6 +522,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 			}
 			snap.Budgets = append(snap.Budgets, r)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		rows.Close()
 	}
 
@@ -487,6 +541,10 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 			}
 			snap.SystemMeta[k] = v
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		rows.Close()
 	}
 
@@ -495,8 +553,12 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 
 func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	var req SyncPushRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSONBody(w, r, maxSyncPushBodyBytes, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid sync push payload")
+		return
+	}
+	if len(req.Ops) > 500 {
+		writeJSONError(w, http.StatusBadRequest, "sync push batch exceeds 500 operations")
 		return
 	}
 
@@ -512,6 +574,7 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	internalToken := createToken(s.tokenSecret, time.Now().Add(5*time.Minute).Unix())
+	appliedAny := false
 
 	for _, op := range req.Ops {
 		opID := strings.TrimSpace(op.OpID)
@@ -527,7 +590,7 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		// Strict idempotency check
 		var prevStatus int
 		var prevRemoteID int64
-		err := s.db.QueryRow("SELECT status_code, remote_id FROM sync_applied_ops WHERE op_id = ?", opID).Scan(&prevStatus, &prevRemoteID)
+		err := s.db.QueryRowContext(r.Context(), "SELECT status_code, remote_id FROM sync_applied_ops WHERE op_id = ?", opID).Scan(&prevStatus, &prevRemoteID)
 		if err == nil {
 			if op.LocalID > 0 && prevRemoteID > 0 {
 				if kind := resourceKindFromCreatePath(op.Method, op.Path); kind != "" {
@@ -543,7 +606,7 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if !isSyncTrackableMutation(op.Method, op.Path) {
+		if !IsSyncReplayAllowed(op.Method, op.Path) {
 			results = append(results, SyncOpResult{
 				OpID:       opID,
 				Status:     "failed",
@@ -556,12 +619,21 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		remappedPath := remapOpPath(op.Path, idMaps)
 		remappedBody := remapOpBody(op.Body, idMaps)
 
-		subReq := httptest.NewRequest(op.Method, remappedPath, bytes.NewReader(remappedBody))
+		subReq, reqErr := http.NewRequestWithContext(r.Context(), op.Method, remappedPath, bytes.NewReader(remappedBody))
+		if reqErr != nil {
+			results = append(results, SyncOpResult{
+				OpID:       opID,
+				Status:     "failed",
+				StatusCode: http.StatusBadRequest,
+				Error:      "invalid sync operation path",
+			})
+			continue
+		}
 		subReq.Header.Set("Authorization", "Bearer "+internalToken)
 		if len(remappedBody) > 0 {
 			subReq.Header.Set("Content-Type", "application/json")
 		}
-		rec := httptest.NewRecorder()
+		rec := NewResponseBuffer()
 		s.mux.ServeHTTP(rec, subReq)
 
 		code := rec.Code
@@ -572,11 +644,12 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 					idMaps[kind][op.LocalID] = remoteID
 				}
 			}
-			_, _ = s.db.Exec(
+			_, _ = s.db.ExecContext(
+				r.Context(),
 				"INSERT OR IGNORE INTO sync_applied_ops (op_id, status_code, remote_id, applied_at) VALUES (?, ?, ?, ?)",
 				opID, code, remoteID, time.Now().UTC().Format(time.RFC3339),
 			)
-			_, _ = s.bumpSyncRevision()
+			appliedAny = true
 			results = append(results, SyncOpResult{
 				OpID:       opID,
 				Status:     "applied",
@@ -594,6 +667,9 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if appliedAny {
+		_, _ = s.bumpSyncRevision()
+	}
 	rev, _ := s.currentSyncRevision()
 	writeJSON(w, http.StatusOK, SyncPushResponse{
 		Revision: rev,

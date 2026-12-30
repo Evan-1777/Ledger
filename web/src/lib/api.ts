@@ -2,13 +2,13 @@ import {
   ApiError,
   httpRequest,
   onUnauthorized,
+  resolveAuthToken,
   setHttpAuthToken,
-  setHttpServerUrl,
 } from '../native/http';
 import { isMyGoPlatform, mygoBridge } from '../native/mygo';
-import { serverUrlStorage, tokenStorage } from '../native/storage';
+import { tokenStorage } from '../native/storage';
 
-export { ApiError, onUnauthorized, setHttpAuthToken, setHttpServerUrl };
+export { ApiError, onUnauthorized, setHttpAuthToken };
 
 export interface PaymentMethod {
   id: number;
@@ -319,29 +319,27 @@ export interface CSVImportResult {
   preview: CSVImportPreviewRow[];
 }
 
-type AuthCallback = (authenticated: boolean) => void;
-let legacyAuthUnsub: (() => void) | null = null;
-
-export function onAuthStateChange(listener: AuthCallback): () => void {
-  legacyAuthUnsub?.();
-  legacyAuthUnsub = onUnauthorized(() => listener(false));
-  return () => {
-    legacyAuthUnsub?.();
-    legacyAuthUnsub = null;
-  };
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export const api = {
-  async login(
-    password: string,
-    baseUrlOverride?: string | null
-  ): Promise<{ token: string; expires_at: number }> {
+  async login(password: string): Promise<{ token: string; expires_at: number }> {
     return httpRequest<{ token: string; expires_at: number }>('/api/auth/login', {
       method: 'POST',
       body: { password },
       auth: false,
       notifyOnUnauthorized: false,
-      baseUrlOverride,
     });
   },
 
@@ -441,23 +439,10 @@ export const api = {
   },
 
   // Tags
-  getTags(categoryId?: number): Promise<Tag[]> {
-    return httpRequest<Tag[]>('/api/tags', {
-      query: categoryId ? { category_id: categoryId } : undefined,
-    });
-  },
-
   createTag(categoryId: number, name: string, sort_order: number): Promise<Tag> {
     return httpRequest<Tag>('/api/tags', {
       method: 'POST',
       body: { category_id: categoryId, name, sort_order },
-    });
-  },
-
-  updateTag(id: number, name: string, sort_order: number): Promise<Tag> {
-    return httpRequest<Tag>(`/api/tags/${id}`, {
-      method: 'PUT',
-      body: { name, sort_order },
     });
   },
 
@@ -579,13 +564,6 @@ export const api = {
   createTemplate(data: TransactionTemplateInput): Promise<TransactionTemplate> {
     return httpRequest<TransactionTemplate>('/api/templates', {
       method: 'POST',
-      body: data,
-    });
-  },
-
-  updateTemplate(id: number, data: TransactionTemplateInput): Promise<TransactionTemplate> {
-    return httpRequest<TransactionTemplate>(`/api/templates/${id}`, {
-      method: 'PUT',
       body: data,
     });
   },
@@ -745,9 +723,8 @@ export const api = {
       if (shared) return filename;
     }
 
-    const token = await tokenStorage.getToken();
-    const base = (await serverUrlStorage.getServerUrl())?.replace(/\/+$/, '') ?? '';
-    const res = await fetch(`${base}${cfg.path}`, {
+    const token = await resolveAuthToken();
+    const res = await fetch(cfg.path, {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
     if (!res.ok) {
@@ -757,25 +734,14 @@ export const api = {
       });
     }
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } finally {
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    downloadBlob(blob, filename);
     return filename;
   },
 
   async importTransactionsCSV(csvText: string, opts?: { dryRun?: boolean }): Promise<CSVImportResult> {
-    const token = await tokenStorage.getToken();
-    const base = (await serverUrlStorage.getServerUrl())?.replace(/\/+$/, '') ?? '';
+    const token = await resolveAuthToken();
     const qs = opts?.dryRun ? '?dry_run=1' : '';
-    const res = await fetch(`${base}/api/import/transactions.csv${qs}`, {
+    const res = await fetch(`/api/import/transactions.csv${qs}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
