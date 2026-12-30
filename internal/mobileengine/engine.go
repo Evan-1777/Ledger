@@ -223,7 +223,7 @@ func New(opts Options) (*Engine, error) {
 	}
 	version := strings.TrimSpace(opts.AppVersion)
 	if version == "" {
-		version = "1.1.0beta2"
+		version = "1.1.1"
 	}
 
 	eng := &Engine{
