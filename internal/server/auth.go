@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -23,54 +22,46 @@ type LoginResponse struct {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-
 	var req LoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid request body"})
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	match := subtle.ConstantTimeCompare([]byte(req.Password), []byte(s.adminPassword)) == 1
 	if !match {
-		time.Sleep(500 * time.Millisecond)
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid password"})
+		timer := time.NewTimer(500 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		}
+		writeJSONError(w, http.StatusUnauthorized, "invalid password")
 		return
 	}
 
 	expiresAt := time.Now().Add(30 * 24 * time.Hour).Unix()
-	token := createToken(s.tokenSecret, expiresAt)
-
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(LoginResponse{
-		Token:     token,
+	writeJSON(w, http.StatusOK, LoginResponse{
+		Token:     createToken(s.tokenSecret, expiresAt),
 		ExpiresAt: expiresAt,
 	})
 }
 
 func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-
 	token := extractBearerToken(r)
 	if token == "" || !verifyToken(s.tokenSecret, token) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "authenticated"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "authenticated"})
 }
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := extractBearerToken(r)
 		if token == "" || !verifyToken(s.tokenSecret, token) {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		next(w, r)
@@ -90,31 +81,29 @@ func extractBearerToken(r *http.Request) string {
 }
 
 func createToken(secret string, expiresAt int64) string {
-	msg := fmt.Sprintf("%d", expiresAt)
+	msg := strconv.FormatInt(expiresAt, 10)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(msg))
-	sig := hex.EncodeToString(mac.Sum(nil))
-	return fmt.Sprintf("%d.%s", expiresAt, sig)
+	return fmt.Sprintf("%s.%s", msg, hex.EncodeToString(mac.Sum(nil)))
 }
 
 func verifyToken(secret string, token string) bool {
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 {
+	expStr, sigHex, ok := strings.Cut(token, ".")
+	if !ok || strings.Contains(sigHex, ".") {
 		return false
 	}
 
-	expiresAt, err := strconv.ParseInt(parts[0], 10, 64)
+	expiresAt, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil || time.Now().Unix() > expiresAt {
+		return false
+	}
+
+	sig, err := hex.DecodeString(sigHex)
 	if err != nil {
 		return false
 	}
 
-	if time.Now().Unix() > expiresAt {
-		return false
-	}
-
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(parts[0]))
-	expectedSig := hex.EncodeToString(mac.Sum(nil))
-
-	return subtle.ConstantTimeCompare([]byte(parts[1]), []byte(expectedSig)) == 1
+	mac.Write([]byte(expStr))
+	return hmac.Equal(sig, mac.Sum(nil))
 }

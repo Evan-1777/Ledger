@@ -4,13 +4,8 @@ import { SessionProvider, useSession } from '../src/state/SessionContext';
 import { AuthGate } from '../src/components/AuthGate';
 import { ApiError, api } from '../src/lib/api';
 import { CACHE_KEYS, writeSnapshot } from '../src/lib/cache';
-import { isNativePlatform } from '../src/native/platform';
 import { resetHttpRuntimeCache } from '../src/native/http';
 import { lifecycle } from '../src/native/lifecycle';
-
-vi.mock('../src/native/platform', () => ({
-  isNativePlatform: vi.fn(() => false),
-}));
 
 let resumeHandler: (() => void) | null = null;
 
@@ -29,7 +24,6 @@ function SnapshotConsumer() {
 
 describe('SessionContext & AuthGate', () => {
   beforeEach(() => {
-    vi.mocked(isNativePlatform).mockReturnValue(false);
     resetHttpRuntimeCache();
     localStorage.clear();
     resumeHandler = null;
@@ -135,10 +129,8 @@ describe('SessionContext & AuthGate', () => {
     expect(checkSpy).toHaveBeenCalledTimes(3);
   });
 
-  test('Web mode hides server URL input; Native mode rejects public HTTP and allows LAN HTTP', async () => {
-    // Web mode
-    vi.mocked(isNativePlatform).mockReturnValue(false);
-    const { unmount } = render(
+  test('Web mode renders password gate without server URL input', async () => {
+    render(
       <SessionProvider>
         <AuthGate>
           <div>web-main</div>
@@ -147,39 +139,6 @@ describe('SessionContext & AuthGate', () => {
     );
     await waitFor(() => expect(screen.getByLabelText('管理员密码')).toBeInTheDocument());
     expect(screen.queryByLabelText('服务器地址')).not.toBeInTheDocument();
-    unmount();
-
-    // Native mode
-    vi.mocked(isNativePlatform).mockReturnValue(true);
-    const loginSpy = vi.spyOn(api, 'login').mockResolvedValue({ token: 'tok-lan', expires_at: 999999 });
-
-    render(
-      <SessionProvider>
-        <AuthGate>
-          <div>native-main</div>
-        </AuthGate>
-      </SessionProvider>
-    );
-
-    await waitFor(() => expect(screen.getByLabelText('服务器地址')).toBeInTheDocument());
-
-    fireEvent.change(screen.getByLabelText('服务器地址'), {
-      target: { value: 'http://ledger.example.com' },
-    });
-    fireEvent.change(screen.getByLabelText('管理员密码'), { target: { value: 'secret' } });
-    fireEvent.click(screen.getByRole('button', { name: '连接并解锁' }));
-
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/HTTPS/));
-    expect(loginSpy).not.toHaveBeenCalled();
-
-    fireEvent.change(screen.getByLabelText('服务器地址'), {
-      target: { value: 'http://192.168.1.10:8080' },
-    });
-    expect(screen.getByText('局域网明文连接')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '连接并解锁' }));
-    await waitFor(() => expect(screen.getByText('native-main')).toBeInTheDocument());
-    expect(loginSpy).toHaveBeenCalledWith('secret', 'http://192.168.1.10:8080');
   });
 
   test('wrong password 401 shows inline error without triggering session-expired loop', async () => {

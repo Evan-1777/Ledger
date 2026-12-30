@@ -2,7 +2,6 @@ package server
 
 import (
 	"database/sql"
-	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
@@ -145,11 +144,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		dbStatus = "not_configured"
 	}
 
-	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(HealthResponse{
+	writeJSON(w, statusCode, HealthResponse{
 		Status:  status,
 		DB:      dbStatus,
-		Version: "dev",
+		Version: Version,
 	})
 }
 
@@ -198,10 +196,19 @@ func (s *Server) serveIndexFallback(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string, file fs.File, stat fs.FileInfo) {
 	defer file.Close()
-	http.ServeContent(w, r, name, stat.ModTime(), file.(io.ReadSeeker))
+	rs, ok := file.(io.ReadSeeker)
+	if !ok {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	http.ServeContent(w, r, name, stat.ModTime(), rs)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	headers := w.Header()
+	headers.Set("X-Content-Type-Options", "nosniff")
+	headers.Set("X-Frame-Options", "DENY")
+	headers.Set("Referrer-Policy", "same-origin")
 	if isSyncTrackableMutation(r.Method, r.URL.Path) {
 		capture := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
 		s.mux.ServeHTTP(capture, r)

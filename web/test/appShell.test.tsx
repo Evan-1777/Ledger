@@ -13,19 +13,15 @@ vi.mock('../src/state/LedgerContext', () => ({
   useLedger: vi.fn(),
 }));
 
-describe('Mobile-only AppShell & Back-Button Arbitration', () => {
-  let backCallback: (() => void) | null = null;
+describe('Mobile-only AppShell & Overlay Arbitration', () => {
   const mockSetTxQuery = vi.fn();
   const mockDismissToast = vi.fn();
   const mockRefreshExchangeRate = vi.fn().mockResolvedValue(undefined);
-  const mockExitApp = vi.fn();
 
   beforeEach(() => {
-    backCallback = null;
     mockSetTxQuery.mockReset();
     mockDismissToast.mockReset();
     mockRefreshExchangeRate.mockClear();
-    mockExitApp.mockReset();
 
     vi.mocked(useLedger).mockReturnValue({
       toasts: [],
@@ -34,13 +30,6 @@ describe('Mobile-only AppShell & Back-Button Arbitration', () => {
       refreshExchangeRate: mockRefreshExchangeRate,
     } as unknown as ReturnType<typeof useLedger>);
 
-    vi.spyOn(lifecycle, 'onBackButton').mockImplementation((cb) => {
-      backCallback = cb;
-      return () => {
-        backCallback = null;
-      };
-    });
-    vi.spyOn(lifecycle, 'exitApp').mockImplementation(mockExitApp);
     vi.spyOn(lifecycle, 'bindKeyboardInset').mockImplementation(() => () => {});
     vi.spyOn(lifecycle, 'onForegroundResume').mockImplementation(() => () => {});
     vi.spyOn(lifecycle, 'impactLight').mockImplementation(() => {});
@@ -50,7 +39,7 @@ describe('Mobile-only AppShell & Back-Button Arbitration', () => {
     vi.restoreAllMocks();
   });
 
-  it('switches 4 main tabs + central entry dock, opens independent Settings, and arbitrates back button', async () => {
+  it('switches 4 main tabs + central entry dock, opens independent Settings, and dismisses overlays on Escape', async () => {
     const user = userEvent.setup();
     const TestPage = ({ tab }: { tab: NavTab }) => {
       const { openCreateRecord, jumpToStream, closeSettings } = useAppShell();
@@ -136,31 +125,21 @@ describe('Mobile-only AppShell & Back-Button Arbitration', () => {
     expect(screen.getByTestId('settings-page-host')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '页面:settings' })).toBeInTheDocument();
 
-    // Hardware back from Settings returns to stats tab
-    backCallback?.();
+    // Return from Settings restores stats tab
+    await user.click(screen.getByRole('button', { name: '返回来源页' }));
     await waitFor(() => {
       expect(screen.queryByTestId('settings-page-host')).not.toBeInTheDocument();
     });
     expect(screen.getByRole('heading', { name: '页面:stats' })).toBeInTheDocument();
 
-    // Open overlay sheet, press hardware back -> closes sheet first
+    // Open overlay sheet, press Escape -> closes sheet
     await user.click(screen.getByRole('button', { name: '打开抽屉' }));
     expect(screen.getByText('抽屉内容')).toBeInTheDocument();
-    backCallback?.();
+    await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(screen.queryByText('抽屉内容')).not.toBeInTheDocument();
     });
     expect(screen.getByRole('heading', { name: '页面:stats' })).toBeInTheDocument();
-
-    // Press back on non-stream tab -> returns to stream
-    backCallback?.();
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: '页面:stream' })).toBeInTheDocument();
-    });
-
-    // Press back on stream root -> exits app
-    backCallback?.();
-    expect(mockExitApp).toHaveBeenCalledTimes(1);
 
     // Jump to stream with query
     await user.click(screen.getByRole('button', { name: '跳流水' }));

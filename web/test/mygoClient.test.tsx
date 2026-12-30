@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { isMyGoPlatform, isNativePlatform } from '../src/native/platform';
 import {
   applyMyGoPlatformDataset,
   DEFAULT_MOBILE_SETTINGS,
+  isMyGoPlatform,
   mygoBridge,
 } from '../src/native/mygo';
 import type { MobileSyncStatus } from '../src/native/mygo';
@@ -130,7 +130,6 @@ describe('MyGo Android native bridge and redesigned client settings', () => {
 
   it('detects MyGo runtime cleanly and stamps data-platform only on MyGo', () => {
     expect(isMyGoPlatform()).toBe(true);
-    expect(isNativePlatform()).toBe(true);
     applyMyGoPlatformDataset();
     expect(document.documentElement.dataset.platform).toBe('mygo');
 

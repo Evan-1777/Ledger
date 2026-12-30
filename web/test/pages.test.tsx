@@ -162,9 +162,7 @@ describe('All 5 redesigned mobile pages integration', () => {
     localStorage.clear();
     vi.mocked(useSession).mockReturnValue({
       phase: 'authenticated',
-      serverUrl: null,
       serverKey: 'same-origin',
-      isInsecureLocalHttp: false,
       initialSnapshots: null,
       busy: false,
       loginError: null,
@@ -172,7 +170,6 @@ describe('All 5 redesigned mobile pages integration', () => {
       login: vi.fn(),
       logout: vi.fn().mockResolvedValue(undefined),
       expire: vi.fn(),
-      updateServer: vi.fn(),
       revalidate: vi.fn(),
     });
 

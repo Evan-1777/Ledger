@@ -1,10 +1,9 @@
 package server
 
 import (
+	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -43,7 +42,7 @@ type Category struct {
 func (s *Server) handleListPaymentMethods(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), "SELECT id, name, sort_order, type, initial_balance_cents, credit_limit_cents, created_at FROM payment_methods ORDER BY sort_order ASC, id ASC")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer rows.Close()
@@ -53,12 +52,16 @@ func (s *Server) handleListPaymentMethods(w http.ResponseWriter, r *http.Request
 		var pm PaymentMethod
 		var initBalCents, creditLimitCents int64
 		if err := rows.Scan(&pm.ID, &pm.Name, &pm.SortOrder, &pm.Type, &initBalCents, &creditLimitCents, &pm.CreatedAt); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "failed to scan payment method")
 			return
 		}
 		pm.InitialBalance = float64(initBalCents) / 100.0
 		pm.CreditLimit = float64(creditLimitCents) / 100.0
 		list = append(list, pm)
+	}
+	if err := rows.Err(); err != nil {
+		writeHandlerErr(w, err, "failed to read payment methods")
+		return
 	}
 
 	writeJSON(w, http.StatusOK, list)
@@ -72,8 +75,8 @@ func (s *Server) handleCreatePaymentMethod(w http.ResponseWriter, r *http.Reques
 		InitialBalance *float64 `json:"initial_balance"`
 		CreditLimit    *float64 `json:"credit_limit"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -93,20 +96,22 @@ func (s *Server) handleCreatePaymentMethod(w http.ResponseWriter, r *http.Reques
 
 	var initBalCents int64
 	if req.InitialBalance != nil {
-		if *req.InitialBalance < 0 {
-			writeJSONError(w, http.StatusBadRequest, "initial balance cannot be negative")
+		c, err := toCentsChecked(*req.InitialBalance, false)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "initial balance must be a valid non-negative number")
 			return
 		}
-		initBalCents = int64(math.Round(*req.InitialBalance * 100))
+		initBalCents = c
 	}
 
 	var creditLimitCents int64
 	if req.CreditLimit != nil {
-		if *req.CreditLimit < 0 {
-			writeJSONError(w, http.StatusBadRequest, "credit limit cannot be negative")
+		c, err := toCentsChecked(*req.CreditLimit, false)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "credit limit must be a valid non-negative number")
 			return
 		}
-		creditLimitCents = int64(math.Round(*req.CreditLimit * 100))
+		creditLimitCents = c
 	}
 
 	res, err := s.db.ExecContext(r.Context(), "INSERT INTO payment_methods (name, sort_order, type, initial_balance_cents, credit_limit_cents) VALUES (?, ?, ?, ?, ?)", req.Name, req.SortOrder, chType, initBalCents, creditLimitCents)
@@ -115,20 +120,20 @@ func (s *Server) handleCreatePaymentMethod(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusBadRequest, "payment method already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to create payment method: "+err.Error())
+		writeHandlerErr(w, err, "failed to create payment method")
 		return
 	}
 
 	id, err := res.LastInsertId()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to retrieve id: "+err.Error())
+		writeHandlerErr(w, err, "failed to retrieve id")
 		return
 	}
 	var pm PaymentMethod
 	var outInitBal, outLimit int64
 	if err := s.db.QueryRowContext(r.Context(), "SELECT id, name, sort_order, type, initial_balance_cents, credit_limit_cents, created_at FROM payment_methods WHERE id = ?", id).
 		Scan(&pm.ID, &pm.Name, &pm.SortOrder, &pm.Type, &outInitBal, &outLimit, &pm.CreatedAt); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read payment method: "+err.Error())
+		writeHandlerErr(w, err, "failed to read payment method")
 		return
 	}
 	pm.InitialBalance = float64(outInitBal) / 100.0
@@ -138,8 +143,7 @@ func (s *Server) handleCreatePaymentMethod(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleUpdatePaymentMethod(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
@@ -152,8 +156,8 @@ func (s *Server) handleUpdatePaymentMethod(w http.ResponseWriter, r *http.Reques
 		InitialBalance *float64 `json:"initial_balance"`
 		CreditLimit    *float64 `json:"credit_limit"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -171,7 +175,7 @@ func (s *Server) handleUpdatePaymentMethod(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusNotFound, "payment method not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to read existing payment method: "+err.Error())
+		writeHandlerErr(w, err, "failed to read existing payment method")
 		return
 	}
 
@@ -202,20 +206,22 @@ func (s *Server) handleUpdatePaymentMethod(w http.ResponseWriter, r *http.Reques
 
 	newInitBal := existing.initBal
 	if req.InitialBalance != nil {
-		if *req.InitialBalance < 0 {
-			writeJSONError(w, http.StatusBadRequest, "initial balance cannot be negative")
+		c, err := toCentsChecked(*req.InitialBalance, false)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "initial balance must be a valid non-negative number")
 			return
 		}
-		newInitBal = int64(math.Round(*req.InitialBalance * 100))
+		newInitBal = c
 	}
 
 	newLimit := existing.limit
 	if req.CreditLimit != nil {
-		if *req.CreditLimit < 0 {
-			writeJSONError(w, http.StatusBadRequest, "credit limit cannot be negative")
+		c, err := toCentsChecked(*req.CreditLimit, false)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "credit limit must be a valid non-negative number")
 			return
 		}
-		newLimit = int64(math.Round(*req.CreditLimit * 100))
+		newLimit = c
 	}
 
 	res, err := s.db.ExecContext(r.Context(), "UPDATE payment_methods SET name = ?, sort_order = ?, type = ?, initial_balance_cents = ?, credit_limit_cents = ? WHERE id = ?", newName, newSortOrder, newType, newInitBal, newLimit, id)
@@ -224,7 +230,7 @@ func (s *Server) handleUpdatePaymentMethod(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusBadRequest, "payment method already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to update payment method: "+err.Error())
+		writeHandlerErr(w, err, "failed to update payment method")
 		return
 	}
 	rowsAffected, _ := res.RowsAffected()
@@ -237,7 +243,7 @@ func (s *Server) handleUpdatePaymentMethod(w http.ResponseWriter, r *http.Reques
 	var outInitBal, outLimit int64
 	if err := s.db.QueryRowContext(r.Context(), "SELECT id, name, sort_order, type, initial_balance_cents, credit_limit_cents, created_at FROM payment_methods WHERE id = ?", id).
 		Scan(&pm.ID, &pm.Name, &pm.SortOrder, &pm.Type, &outInitBal, &outLimit, &pm.CreatedAt); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read payment method: "+err.Error())
+		writeHandlerErr(w, err, "failed to read payment method")
 		return
 	}
 	pm.InitialBalance = float64(outInitBal) / 100.0
@@ -247,8 +253,7 @@ func (s *Server) handleUpdatePaymentMethod(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleDeletePaymentMethod(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
@@ -257,7 +262,7 @@ func (s *Server) handleDeletePaymentMethod(w http.ResponseWriter, r *http.Reques
 	var count int
 	err = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM transactions WHERE payment_method_id = ? OR source_payment_method_id = ?", id, id).Scan(&count)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if count > 0 {
@@ -267,7 +272,7 @@ func (s *Server) handleDeletePaymentMethod(w http.ResponseWriter, r *http.Reques
 
 	res, err := s.db.ExecContext(r.Context(), "DELETE FROM payment_methods WHERE id = ?", id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	rowsAffected, _ := res.RowsAffected()
@@ -284,7 +289,7 @@ func (s *Server) handleDeletePaymentMethod(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 	catRows, err := s.db.QueryContext(r.Context(), "SELECT id, name, sort_order, type, exclude_from_stats, created_at FROM categories ORDER BY sort_order ASC, id ASC")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer catRows.Close()
@@ -297,17 +302,21 @@ func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 		var excludeFromStats int
 		cat.Tags = make([]Tag, 0)
 		if err := catRows.Scan(&cat.ID, &cat.Name, &cat.SortOrder, &cat.Type, &excludeFromStats, &cat.CreatedAt); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "internal server error")
 			return
 		}
 		cat.ExcludeFromStats = excludeFromStats != 0
 		catIndex[cat.ID] = len(categories)
 		categories = append(categories, cat)
 	}
+	if err := catRows.Err(); err != nil {
+		writeHandlerErr(w, err, "failed to read categories")
+		return
+	}
 
 	tagRows, err := s.db.QueryContext(r.Context(), "SELECT id, category_id, name, sort_order, created_at FROM tags ORDER BY sort_order ASC, id ASC")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "failed to query tags")
 		return
 	}
 	defer tagRows.Close()
@@ -315,12 +324,16 @@ func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 	for tagRows.Next() {
 		var tag Tag
 		if err := tagRows.Scan(&tag.ID, &tag.CategoryID, &tag.Name, &tag.SortOrder, &tag.CreatedAt); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "failed to scan tag")
 			return
 		}
 		if idx, ok := catIndex[tag.CategoryID]; ok {
 			categories[idx].Tags = append(categories[idx].Tags, tag)
 		}
+	}
+	if err := tagRows.Err(); err != nil {
+		writeHandlerErr(w, err, "failed to read tags")
+		return
 	}
 
 	writeJSON(w, http.StatusOK, categories)
@@ -333,8 +346,8 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 		Type             *string `json:"type"`
 		ExcludeFromStats *bool   `json:"exclude_from_stats"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -360,13 +373,13 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "category already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to create category: "+err.Error())
+		writeHandlerErr(w, err, "failed to create category")
 		return
 	}
 
 	id, err := res.LastInsertId()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to retrieve id: "+err.Error())
+		writeHandlerErr(w, err, "failed to retrieve id")
 		return
 	}
 	var cat Category
@@ -374,7 +387,7 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 	cat.Tags = make([]Tag, 0)
 	if err := s.db.QueryRowContext(r.Context(), "SELECT id, name, sort_order, type, exclude_from_stats, created_at FROM categories WHERE id = ?", id).
 		Scan(&cat.ID, &cat.Name, &cat.SortOrder, &cat.Type, &exclude, &cat.CreatedAt); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read category: "+err.Error())
+		writeHandlerErr(w, err, "failed to read category")
 		return
 	}
 	cat.ExcludeFromStats = exclude != 0
@@ -382,17 +395,29 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, cat)
 }
 
+func (s *Server) isProtectedSystemID(ctx context.Context, id int64, keyA, keyB string) (bool, error) {
+	var count int
+	err := s.db.QueryRowContext(
+		ctx,
+		"SELECT COUNT(1) FROM system_meta WHERE key IN (?, ?) AND value = ?",
+		keyA, keyB, strconv.FormatInt(id, 10),
+	).Scan(&count)
+	return count > 0, err
+}
+
 func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 
-	var isSysCat int
-	_ = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM system_meta WHERE key IN ('system_category_repayment_id', 'system_category_transfer_id') AND value = ?", strconv.FormatInt(id, 10)).Scan(&isSysCat)
-	if isSysCat > 0 {
+	isSysCat, err := s.isProtectedSystemID(r.Context(), id, "system_category_repayment_id", "system_category_transfer_id")
+	if err != nil {
+		writeHandlerErr(w, err, "internal server error")
+		return
+	}
+	if isSysCat {
 		writeJSONError(w, http.StatusBadRequest, "系统内置分类不可修改或删除")
 		return
 	}
@@ -403,8 +428,8 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		Type             *string `json:"type"`
 		ExcludeFromStats *bool   `json:"exclude_from_stats"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -421,7 +446,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "category not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to read existing category: "+err.Error())
+		writeHandlerErr(w, err, "failed to read existing category")
 		return
 	}
 
@@ -461,7 +486,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "category already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to update category: "+err.Error())
+		writeHandlerErr(w, err, "failed to update category")
 		return
 	}
 	rowsAffected, _ := res.RowsAffected()
@@ -475,7 +500,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 	cat.Tags = make([]Tag, 0)
 	if err := s.db.QueryRowContext(r.Context(), "SELECT id, name, sort_order, type, exclude_from_stats, created_at FROM categories WHERE id = ?", id).
 		Scan(&cat.ID, &cat.Name, &cat.SortOrder, &cat.Type, &exclude, &cat.CreatedAt); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read category: "+err.Error())
+		writeHandlerErr(w, err, "failed to read category")
 		return
 	}
 	cat.ExcludeFromStats = exclude != 0
@@ -484,16 +509,18 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 
-	var isSysCat int
-	_ = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM system_meta WHERE key IN ('system_category_repayment_id', 'system_category_transfer_id') AND value = ?", strconv.FormatInt(id, 10)).Scan(&isSysCat)
-	if isSysCat > 0 {
+	isSysCat, err := s.isProtectedSystemID(r.Context(), id, "system_category_repayment_id", "system_category_transfer_id")
+	if err != nil {
+		writeHandlerErr(w, err, "internal server error")
+		return
+	}
+	if isSysCat {
 		writeJSONError(w, http.StatusBadRequest, "系统内置分类不可修改或删除")
 		return
 	}
@@ -502,7 +529,7 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 	var catTransCount int
 	err = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM transactions WHERE category_id = ?", id).Scan(&catTransCount)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if catTransCount > 0 {
@@ -514,7 +541,7 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 	var tagTransCount int
 	err = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM transactions WHERE tag_id IN (SELECT id FROM tags WHERE category_id = ?)", id).Scan(&tagTransCount)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if tagTransCount > 0 {
@@ -525,19 +552,19 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 	// In single transaction, delete tags and category
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM tags WHERE category_id = ?", id); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
 	res, err := tx.ExecContext(r.Context(), "DELETE FROM categories WHERE id = ?", id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	rowsAffected, _ := res.RowsAffected()
@@ -547,7 +574,7 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := tx.Commit(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 
@@ -573,7 +600,7 @@ func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	defer rows.Close()
@@ -582,10 +609,14 @@ func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var tag Tag
 		if err := rows.Scan(&tag.ID, &tag.CategoryID, &tag.Name, &tag.SortOrder, &tag.CreatedAt); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "failed to scan tag")
 			return
 		}
 		tags = append(tags, tag)
+	}
+	if err := rows.Err(); err != nil {
+		writeHandlerErr(w, err, "failed to read tags")
+		return
 	}
 
 	writeJSON(w, http.StatusOK, tags)
@@ -597,8 +628,8 @@ func (s *Server) handleCreateTag(w http.ResponseWriter, r *http.Request) {
 		Name       string `json:"name"`
 		SortOrder  int    `json:"sort_order"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -617,19 +648,19 @@ func (s *Server) handleCreateTag(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "tag already exists in this category")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to create tag: "+err.Error())
+		writeHandlerErr(w, err, "failed to create tag")
 		return
 	}
 
 	id, err := res.LastInsertId()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to retrieve id: "+err.Error())
+		writeHandlerErr(w, err, "failed to retrieve id")
 		return
 	}
 	var tag Tag
 	if err := s.db.QueryRowContext(r.Context(), "SELECT id, category_id, name, sort_order, created_at FROM tags WHERE id = ?", id).
 		Scan(&tag.ID, &tag.CategoryID, &tag.Name, &tag.SortOrder, &tag.CreatedAt); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read tag: "+err.Error())
+		writeHandlerErr(w, err, "failed to read tag")
 		return
 	}
 
@@ -637,16 +668,18 @@ func (s *Server) handleCreateTag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 
-	var isSysTag int
-	_ = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM system_meta WHERE key IN ('system_tag_repayment_id', 'system_tag_transfer_id') AND value = ?", strconv.FormatInt(id, 10)).Scan(&isSysTag)
-	if isSysTag > 0 {
+	isSysTag, err := s.isProtectedSystemID(r.Context(), id, "system_tag_repayment_id", "system_tag_transfer_id")
+	if err != nil {
+		writeHandlerErr(w, err, "internal server error")
+		return
+	}
+	if isSysTag {
 		writeJSONError(w, http.StatusBadRequest, "系统内置标签不可修改或删除")
 		return
 	}
@@ -655,8 +688,8 @@ func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 		Name      string `json:"name"`
 		SortOrder int    `json:"sort_order"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -671,7 +704,7 @@ func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "duplicate tag name or invalid update")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to update tag: "+err.Error())
+		writeHandlerErr(w, err, "failed to update tag")
 		return
 	}
 	rowsAffected, _ := res.RowsAffected()
@@ -683,7 +716,7 @@ func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 	var tag Tag
 	if err := s.db.QueryRowContext(r.Context(), "SELECT id, category_id, name, sort_order, created_at FROM tags WHERE id = ?", id).
 		Scan(&tag.ID, &tag.CategoryID, &tag.Name, &tag.SortOrder, &tag.CreatedAt); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to read tag: "+err.Error())
+		writeHandlerErr(w, err, "failed to read tag")
 		return
 	}
 
@@ -691,16 +724,18 @@ func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteTag(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 
-	var isSysTag int
-	_ = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM system_meta WHERE key IN ('system_tag_repayment_id', 'system_tag_transfer_id') AND value = ?", strconv.FormatInt(id, 10)).Scan(&isSysTag)
-	if isSysTag > 0 {
+	isSysTag, err := s.isProtectedSystemID(r.Context(), id, "system_tag_repayment_id", "system_tag_transfer_id")
+	if err != nil {
+		writeHandlerErr(w, err, "internal server error")
+		return
+	}
+	if isSysTag {
 		writeJSONError(w, http.StatusBadRequest, "系统内置标签不可修改或删除")
 		return
 	}
@@ -708,7 +743,7 @@ func (s *Server) handleDeleteTag(w http.ResponseWriter, r *http.Request) {
 	var count int
 	err = s.db.QueryRowContext(r.Context(), "SELECT COUNT(1) FROM transactions WHERE tag_id = ?", id).Scan(&count)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	if count > 0 {
@@ -718,7 +753,7 @@ func (s *Server) handleDeleteTag(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.db.ExecContext(r.Context(), "DELETE FROM tags WHERE id = ?", id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "internal server error")
 		return
 	}
 	rowsAffected, _ := res.RowsAffected()
@@ -728,36 +763,4 @@ func (s *Server) handleDeleteTag(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
-}
-
-// Helpers
-func writeJSON(w http.ResponseWriter, statusCode int, data any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(data)
-}
-
-func writeJSONError(w http.ResponseWriter, statusCode int, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
-}
-
-func isUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "unique")
-}
-
-type badRequestError struct {
-	msg string
-}
-
-func (e *badRequestError) Error() string {
-	return e.msg
-}
-
-func badRequest(msg string) error {
-	return &badRequestError{msg: msg}
 }

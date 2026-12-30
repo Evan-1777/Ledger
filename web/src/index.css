@@ -1162,10 +1162,6 @@ button.ld-row > svg:last-child {
 }
 
 /* ── Hairlines & Quiet Containers (Sub-sheets & Client Settings) ── */
-.hairline-b {
-  box-shadow: inset 0 -1px 0 var(--line);
-}
-
 .hairline-t {
   box-shadow: inset 0 1px 0 var(--line);
 }

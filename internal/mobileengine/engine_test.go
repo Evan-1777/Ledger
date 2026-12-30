@@ -155,11 +155,38 @@ func TestValidateServerURLPolicy(t *testing.T) {
 	if u, lan, err := ValidateServerURL("192.168.1.10:8080/"); err != nil || !lan || u != "http://192.168.1.10:8080" {
 		t.Fatalf("LAN URL mismatch: u=%q lan=%v err=%v", u, lan, err)
 	}
+	if u, lan, err := ValidateServerURL("http://[::ffff:127.0.0.1]:8080/"); err != nil || !lan || u != "http://[::ffff:127.0.0.1]:8080" {
+		t.Fatalf("IPv4-mapped IPv6 loopback mismatch: u=%q lan=%v err=%v", u, lan, err)
+	}
 	if _, _, err := ValidateServerURL("http://ledger.example.com"); err == nil {
 		t.Fatalf("expected public HTTP URL to be rejected")
 	}
 	if u, lan, err := ValidateServerURL("ledger.example.com"); err != nil || lan || u != "https://ledger.example.com" {
 		t.Fatalf("public default HTTPS mismatch: u=%q lan=%v err=%v", u, lan, err)
+	}
+}
+
+func TestEnqueueOutboxMonotonicSeq(t *testing.T) {
+	eng, err := New(Options{
+		DBPath:  filepath.Join(t.TempDir(), "seq.db"),
+		Secrets: NewMemorySecretStore(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer eng.Close()
+
+	for i := 0; i < 3; i++ {
+		if err := eng.enqueueOutbox(http.MethodPost, "/api/transactions", []byte(`{}`), int64(i+1)); err != nil {
+			t.Fatalf("enqueueOutbox %d: %v", i, err)
+		}
+	}
+	items, err := eng.GetOutbox()
+	if err != nil || len(items) != 3 {
+		t.Fatalf("expected 3 outbox items, got %d err=%v", len(items), err)
+	}
+	if items[0].Seq != 1 || items[1].Seq != 2 || items[2].Seq != 3 {
+		t.Fatalf("expected monotonic seq 1,2,3 got %d,%d,%d", items[0].Seq, items[1].Seq, items[2].Seq)
 	}
 }
 
@@ -173,10 +200,100 @@ func TestShouldQueueMutation(t *testing.T) {
 	if shouldQueueMutation(http.MethodPost, "/api/import/transactions.csv?dry_run=1") {
 		t.Fatalf("expected CSV dry_run preview not to queue into outbox")
 	}
+	if shouldQueueMutation(http.MethodPost, "/api/import/transactions.csv") {
+		t.Fatalf("expected CSV bulk import not to queue into outbox")
+	}
+	if shouldQueueMutation(http.MethodPost, "/api/exchange-rate/sync") {
+		t.Fatalf("expected exchange rate sync not to queue into outbox")
+	}
+	if shouldQueueMutation(http.MethodPost, "/api/./exchange-rate//sync/") {
+		t.Fatalf("expected dot-segment exchange rate sync not to queue into outbox")
+	}
 	if shouldQueueMutation(http.MethodPost, "/api/mobile/sync") {
 		t.Fatalf("expected /api/mobile/* not to queue")
 	}
 	if shouldQueueMutation(http.MethodGet, "/api/transactions") {
 		t.Fatalf("expected GET not to queue")
+	}
+}
+
+func TestSyncNowPreservesFailedOutboxAndChunksPush(t *testing.T) {
+	var pushSizes []int
+	snapshotCalls := 0
+	mockVPS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/sync/push":
+			var req server.SyncPushRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			pushSizes = append(pushSizes, len(req.Ops))
+			results := make([]server.SyncOpResult, len(req.Ops))
+			for i, op := range req.Ops {
+				results[i] = server.SyncOpResult{OpID: op.OpID, Status: "applied", StatusCode: 200}
+			}
+			_ = json.NewEncoder(w).Encode(server.SyncPushResponse{Revision: 9, Results: results})
+		case "/api/sync/state":
+			_ = json.NewEncoder(w).Encode(server.SyncStateResponse{Revision: 99})
+		case "/api/sync/snapshot":
+			snapshotCalls++
+			http.Error(w, "snapshot should not be pulled when failed ops remain", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockVPS.Close()
+
+	eng, err := New(Options{
+		DBPath:  filepath.Join(t.TempDir(), "chunk.db"),
+		Secrets: NewMemorySecretStore(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer eng.Close()
+
+	if err := eng.setSecret("server_url", mockVPS.URL); err != nil {
+		t.Fatalf("set server_url: %v", err)
+	}
+	if err := eng.setSecret("server_token", "tok"); err != nil {
+		t.Fatalf("set server_token: %v", err)
+	}
+
+	// Insert 1 failed op and 505 pending ops to test chunking and snapshot-overwrite protection.
+	if _, err := eng.db.Exec(
+		"INSERT INTO mobile_sync_outbox (op_id, seq, method, path, body, local_id, status, last_error, created_at, updated_at) VALUES ('failed-1', 0, 'POST', '/api/transactions', '{}', 0, 'failed', 'bad', '2026-12-30T00:00:00Z', '2026-12-30T00:00:00Z')",
+	); err != nil {
+		t.Fatalf("insert failed op: %v", err)
+	}
+	tx, err := eng.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	for i := 1; i <= 505; i++ {
+		if _, err := tx.Exec(
+			"INSERT INTO mobile_sync_outbox (op_id, seq, method, path, body, local_id, status, last_error, created_at, updated_at) VALUES (?, ?, 'POST', '/api/transactions', '{}', 0, 'pending', '', '2026-12-30T00:00:00Z', '2026-12-30T00:00:00Z')",
+			"p-"+string(rune('0'+(i/100)%10))+string(rune('0'+(i/10)%10))+string(rune('0'+i%10)), i,
+		); err != nil {
+			t.Fatalf("insert pending op %d: %v", i, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	if _, err := eng.SyncNow(context.Background(), true, true, "manual"); err != nil {
+		t.Fatalf("SyncNow failed: %v", err)
+	}
+	if len(pushSizes) != 2 || pushSizes[0] != 500 || pushSizes[1] != 5 {
+		t.Fatalf("expected push chunks [500, 5], got %v", pushSizes)
+	}
+	if snapshotCalls != 0 {
+		t.Fatalf("expected 0 snapshot pulls while failed op remains, got %d", snapshotCalls)
+	}
+	items, err := eng.GetOutbox()
+	if err != nil || len(items) != 1 || items[0].OpID != "failed-1" || items[0].Status != "failed" {
+		t.Fatalf("expected only failed-1 preserved, got %+v err=%v", items, err)
 	}
 }

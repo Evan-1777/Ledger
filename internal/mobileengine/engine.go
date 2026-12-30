@@ -12,7 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -174,6 +174,8 @@ type Engine struct {
 	secrets       SecretStore
 	httpClient    *http.Client
 	onSyncChanged func(SyncStatus)
+	lifeCtx       context.Context
+	lifeCancel    context.CancelFunc
 
 	mu             sync.RWMutex
 	network        NetworkState
@@ -226,6 +228,7 @@ func New(opts Options) (*Engine, error) {
 		version = "1.1.1"
 	}
 
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	eng := &Engine{
 		dbPath:        opts.DBPath,
 		db:            database,
@@ -235,6 +238,8 @@ func New(opts Options) (*Engine, error) {
 		secrets:       secrets,
 		httpClient:    client,
 		onSyncChanged: opts.OnSyncChanged,
+		lifeCtx:       lifeCtx,
+		lifeCancel:    lifeCancel,
 		network:       NetworkState{Online: true, Metered: false},
 		settings:      DefaultMobileSettings(),
 	}
@@ -282,9 +287,12 @@ func initMobileTables(database *sql.DB) error {
 
 func issueLocalToken(srv *server.Server, password string) (string, error) {
 	body, _ := json.Marshal(map[string]string{"password": password})
-	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
 	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
+	rec := server.NewResponseBuffer()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		return "", fmt.Errorf("local login failed (%d): %s", rec.Code, rec.Body.String())
@@ -299,6 +307,11 @@ func issueLocalToken(srv *server.Server, password string) (string, error) {
 }
 
 func (e *Engine) Close() error {
+	if e.lifeCancel != nil {
+		e.lifeCancel()
+	}
+	e.syncMu.Lock()
+	defer e.syncMu.Unlock()
 	if e.db != nil {
 		_, _ = e.db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
 		return e.db.Close()
@@ -379,7 +392,7 @@ func (e *Engine) SetNetworkState(state NetworkState) {
 	e.notifySyncChanged()
 	if wasOffline && state.Online && auto {
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(e.lifeCtx, 20*time.Second)
 			defer cancel()
 			_, _ = e.SyncNow(ctx, false, false, "network-online")
 		}()
@@ -468,13 +481,21 @@ func (e *Engine) HTTPHandler() http.Handler {
 		}
 
 		if shouldQueueMutation(r.Method, r.URL.RequestURI()) {
+			const maxMutationBodyBytes int64 = 5 << 20
 			var bodyBytes []byte
 			if r.Body != nil {
-				bodyBytes, _ = io.ReadAll(r.Body)
+				var readErr error
+				bodyBytes, readErr = io.ReadAll(io.LimitReader(r.Body, maxMutationBodyBytes+1))
+				if readErr != nil || int64(len(bodyBytes)) > maxMutationBodyBytes {
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.WriteHeader(http.StatusRequestEntityTooLarge)
+					_, _ = w.Write([]byte(`{"error":"request body too large"}`))
+					return
+				}
 				r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 			}
 
-			rec := httptest.NewRecorder()
+			rec := server.NewResponseBuffer()
 			e.localServer.ServeHTTP(rec, r)
 
 			for k, vals := range rec.Header() {
@@ -491,7 +512,7 @@ func (e *Engine) HTTPHandler() http.Handler {
 				e.notifySyncChanged()
 				if e.GetSettings().AutoSync {
 					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						ctx, cancel := context.WithTimeout(e.lifeCtx, 15*time.Second)
 						defer cancel()
 						_, _ = e.SyncNow(ctx, false, false, "mutation")
 					}()
@@ -505,17 +526,14 @@ func (e *Engine) HTTPHandler() http.Handler {
 }
 
 func shouldQueueMutation(method, requestURI string) bool {
-	if method != http.MethodPost && method != http.MethodPut && method != http.MethodDelete {
+	if !server.IsSyncReplayAllowed(method, requestURI) {
 		return false
 	}
-	if !strings.HasPrefix(requestURI, "/api/") {
-		return false
-	}
-	if strings.HasPrefix(requestURI, "/api/auth/") || strings.HasPrefix(requestURI, "/api/sync/") || strings.HasPrefix(requestURI, "/api/mobile/") {
-		return false
-	}
-	if strings.Contains(requestURI, "dry_run=1") || strings.Contains(requestURI, "dry_run=true") {
-		return false
+	if u, err := url.ParseRequestURI(requestURI); err == nil {
+		dryRun := u.Query().Get("dry_run")
+		if dryRun == "1" || strings.EqualFold(dryRun, "true") {
+			return false
+		}
 	}
 	return true
 }
@@ -533,15 +551,10 @@ func extractJSONID(body []byte) int64 {
 func (e *Engine) enqueueOutbox(method, path string, body []byte, localID int64) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	opID := uuid.NewString()
-	var nextSeq int64
-	_ = e.db.QueryRow("SELECT COALESCE(MAX(seq), 0) + 1 FROM mobile_sync_outbox").Scan(&nextSeq)
-	if nextSeq < 1 {
-		nextSeq = 1
-	}
 	_, err := e.db.Exec(
 		`INSERT INTO mobile_sync_outbox (op_id, seq, method, path, body, local_id, status, last_error, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`,
-		opID, nextSeq, method, path, string(body), localID, now, now,
+		 SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, 'pending', '', ?, ? FROM mobile_sync_outbox`,
+		opID, method, path, string(body), localID, now, now,
 	)
 	return err
 }
@@ -564,7 +577,7 @@ func (e *Engine) handleMobileAPI(w http.ResponseWriter, r *http.Request) {
 		writeOK(e.GetSettings())
 	case r.Method == http.MethodPut && r.URL.Path == "/api/mobile/settings":
 		var req MobileSettings
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			writeErr(http.StatusBadRequest, "无效的客户端设置参数")
 			return
 		}
@@ -578,7 +591,7 @@ func (e *Engine) handleMobileAPI(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ServerURL string `json:"server_url"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
 		res, err := e.TestServerConnection(r.Context(), req.ServerURL)
 		if err != nil {
 			writeErr(http.StatusBadGateway, err.Error())
@@ -599,7 +612,7 @@ func (e *Engine) handleMobileAPI(w http.ResponseWriter, r *http.Request) {
 			ServerURL string `json:"server_url"`
 			Password  string `json:"password"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			writeErr(http.StatusBadRequest, "无效的连接请求")
 			return
 		}
@@ -619,7 +632,7 @@ func (e *Engine) handleMobileAPI(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ForcePull bool `json:"force_pull"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
 		st, err := e.SyncNow(r.Context(), req.ForcePull, true, "manual")
 		if err != nil {
 			writeErr(http.StatusBadGateway, err.Error())

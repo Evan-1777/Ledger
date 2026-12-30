@@ -106,7 +106,7 @@ jobs:
         run: |
           mkdir -p dist-release
           archive="ledger-${VERSION}-${GOOS}-${GOARCH}.tar.gz"
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "dist-release/ledger" ./cmd/server
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X ledger/internal/server.Version=${VERSION}" -o "dist-release/ledger" ./cmd/server
           tar -C dist-release -czf "dist-release/${archive}" ledger
           rm -f dist-release/ledger
 

@@ -282,35 +282,37 @@ func migrateAndSeed(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func migrateCategoriesColumns(tx *sql.Tx) error {
-	rows, err := tx.Query("PRAGMA table_info(categories)")
+func tableColumns(tx *sql.Tx, table string) (map[string]bool, error) {
+	rows, err := tx.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
-		return fmt.Errorf("failed to inspect categories table info: %w", err)
+		return nil, fmt.Errorf("failed to inspect %s table info: %w", table, err)
 	}
 	defer rows.Close()
 
-	hasType := false
-	hasExcludeFromStats := false
+	cols := make(map[string]bool)
 	for rows.Next() {
 		var cid int
 		var name, colType string
 		var notNull, pk int
 		var dfltValue sql.NullString
 		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
-			return fmt.Errorf("failed to scan table_info: %w", err)
+			return nil, fmt.Errorf("failed to scan %s table_info: %w", table, err)
 		}
-		switch name {
-		case "type":
-			hasType = true
-		case "exclude_from_stats":
-			hasExcludeFromStats = true
-		}
+		cols[name] = true
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("error iterating table_info: %w", err)
+		return nil, fmt.Errorf("error iterating %s table_info: %w", table, err)
+	}
+	return cols, nil
+}
+
+func migrateCategoriesColumns(tx *sql.Tx) error {
+	cols, err := tableColumns(tx, "categories")
+	if err != nil {
+		return err
 	}
 
-	if !hasType {
+	if !cols["type"] {
 		if _, err := tx.Exec("ALTER TABLE categories ADD COLUMN type TEXT NOT NULL DEFAULT 'expense'"); err != nil {
 			return fmt.Errorf("failed to add column type to categories: %w", err)
 		}
@@ -323,7 +325,7 @@ func migrateCategoriesColumns(tx *sql.Tx) error {
 			return fmt.Errorf("failed to backfill 债务偿还 type: %w", err)
 		}
 	}
-	if !hasExcludeFromStats {
+	if !cols["exclude_from_stats"] {
 		if _, err := tx.Exec("ALTER TABLE categories ADD COLUMN exclude_from_stats INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("failed to add column exclude_from_stats to categories: %w", err)
 		}
@@ -333,48 +335,22 @@ func migrateCategoriesColumns(tx *sql.Tx) error {
 }
 
 func migratePaymentMethodsColumns(tx *sql.Tx) error {
-	rows, err := tx.Query("PRAGMA table_info(payment_methods)")
+	cols, err := tableColumns(tx, "payment_methods")
 	if err != nil {
-		return fmt.Errorf("failed to inspect payment_methods table info: %w", err)
-	}
-	defer rows.Close()
-
-	hasType := false
-	hasInitialBalance := false
-	hasCreditLimit := false
-
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dfltValue sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
-			return fmt.Errorf("failed to scan table_info: %w", err)
-		}
-		switch name {
-		case "type":
-			hasType = true
-		case "initial_balance_cents":
-			hasInitialBalance = true
-		case "credit_limit_cents":
-			hasCreditLimit = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("error iterating table_info: %w", err)
+		return err
 	}
 
-	if !hasType {
+	if !cols["type"] {
 		if _, err := tx.Exec("ALTER TABLE payment_methods ADD COLUMN type TEXT NOT NULL DEFAULT 'asset'"); err != nil {
 			return fmt.Errorf("failed to add column type: %w", err)
 		}
 	}
-	if !hasInitialBalance {
+	if !cols["initial_balance_cents"] {
 		if _, err := tx.Exec("ALTER TABLE payment_methods ADD COLUMN initial_balance_cents INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("failed to add column initial_balance_cents: %w", err)
 		}
 	}
-	if !hasCreditLimit {
+	if !cols["credit_limit_cents"] {
 		if _, err := tx.Exec("ALTER TABLE payment_methods ADD COLUMN credit_limit_cents INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("failed to add column credit_limit_cents: %w", err)
 		}
@@ -384,42 +360,16 @@ func migratePaymentMethodsColumns(tx *sql.Tx) error {
 }
 
 func migrateTransactionsColumns(tx *sql.Tx) error {
-	rows, err := tx.Query("PRAGMA table_info(transactions)")
+	cols, err := tableColumns(tx, "transactions")
 	if err != nil {
-		return fmt.Errorf("failed to inspect transactions table info: %w", err)
+		return err
 	}
-	defer rows.Close()
 
-	hasType := false
-	hasSourcePM := false
-	hasFeeCents := false
-	hasRefundedAt := false
-	hasRefundAmountCents := false
-
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dfltValue sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
-			return fmt.Errorf("failed to scan transactions table_info: %w", err)
-		}
-		switch name {
-		case "type":
-			hasType = true
-		case "source_payment_method_id":
-			hasSourcePM = true
-		case "fee_cents":
-			hasFeeCents = true
-		case "refunded_at":
-			hasRefundedAt = true
-		case "refund_amount_cents":
-			hasRefundAmountCents = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("error iterating transactions table_info: %w", err)
-	}
+	hasType := cols["type"]
+	hasSourcePM := cols["source_payment_method_id"]
+	hasFeeCents := cols["fee_cents"]
+	hasRefundedAt := cols["refunded_at"]
+	hasRefundAmountCents := cols["refund_amount_cents"]
 
 	if !hasType {
 		if _, err := tx.Exec("ALTER TABLE transactions ADD COLUMN type TEXT NOT NULL DEFAULT 'expense'"); err != nil {
@@ -627,60 +577,38 @@ func ensureTransactionsFTS(tx *sql.Tx) error {
 }
 
 func ensureSystemRepaymentCategory(tx *sql.Tx) error {
-	if _, err := tx.Exec("INSERT OR IGNORE INTO categories (name, sort_order, type) VALUES ('债务偿还', 999, 'system')"); err != nil {
-		return fmt.Errorf("failed to ensure system repayment category: %w", err)
-	}
-	var catID int64
-	if err := tx.QueryRow("SELECT id FROM categories WHERE name = '债务偿还'").Scan(&catID); err != nil {
-		return fmt.Errorf("failed to get system repayment category id: %w", err)
-	}
-	if _, err := tx.Exec("UPDATE categories SET type = 'system', exclude_from_stats = 1 WHERE id = ?", catID); err != nil {
-		return fmt.Errorf("failed to ensure system repayment category type: %w", err)
-	}
-
-	if _, err := tx.Exec("INSERT OR IGNORE INTO tags (category_id, name, sort_order) VALUES (?, '负债还款', 1)", catID); err != nil {
-		return fmt.Errorf("failed to ensure system repayment tag: %w", err)
-	}
-	var tagID int64
-	if err := tx.QueryRow("SELECT id FROM tags WHERE category_id = ? AND name = '负债还款'", catID).Scan(&tagID); err != nil {
-		return fmt.Errorf("failed to get system repayment tag id: %w", err)
-	}
-
-	if _, err := tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('system_category_repayment_id', ?)", strconv.FormatInt(catID, 10)); err != nil {
-		return fmt.Errorf("failed to persist system_category_repayment_id: %w", err)
-	}
-	if _, err := tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('system_tag_repayment_id', ?)", strconv.FormatInt(tagID, 10)); err != nil {
-		return fmt.Errorf("failed to persist system_tag_repayment_id: %w", err)
-	}
-
-	return nil
+	return ensureSystemCategory(tx, "债务偿还", "负债还款", 999, "system_category_repayment_id", "system_tag_repayment_id")
 }
 
 func ensureSystemTransferCategory(tx *sql.Tx) error {
-	if _, err := tx.Exec("INSERT OR IGNORE INTO categories (name, sort_order, type) VALUES ('账户转账', 998, 'system')"); err != nil {
-		return fmt.Errorf("failed to ensure system transfer category: %w", err)
+	return ensureSystemCategory(tx, "账户转账", "资金互转", 998, "system_category_transfer_id", "system_tag_transfer_id")
+}
+
+func ensureSystemCategory(tx *sql.Tx, catName, tagName string, sortOrder int, metaCatKey, metaTagKey string) error {
+	if _, err := tx.Exec("INSERT OR IGNORE INTO categories (name, sort_order, type) VALUES (?, ?, 'system')", catName, sortOrder); err != nil {
+		return fmt.Errorf("failed to ensure system category %s: %w", catName, err)
 	}
 	var catID int64
-	if err := tx.QueryRow("SELECT id FROM categories WHERE name = '账户转账'").Scan(&catID); err != nil {
-		return fmt.Errorf("failed to get system transfer category id: %w", err)
+	if err := tx.QueryRow("SELECT id FROM categories WHERE name = ?", catName).Scan(&catID); err != nil {
+		return fmt.Errorf("failed to get system category id for %s: %w", catName, err)
 	}
 	if _, err := tx.Exec("UPDATE categories SET type = 'system', exclude_from_stats = 1 WHERE id = ?", catID); err != nil {
-		return fmt.Errorf("failed to ensure system transfer category type: %w", err)
+		return fmt.Errorf("failed to ensure system category type for %s: %w", catName, err)
 	}
 
-	if _, err := tx.Exec("INSERT OR IGNORE INTO tags (category_id, name, sort_order) VALUES (?, '资金互转', 1)", catID); err != nil {
-		return fmt.Errorf("failed to ensure system transfer tag: %w", err)
+	if _, err := tx.Exec("INSERT OR IGNORE INTO tags (category_id, name, sort_order) VALUES (?, ?, 1)", catID, tagName); err != nil {
+		return fmt.Errorf("failed to ensure system tag %s: %w", tagName, err)
 	}
 	var tagID int64
-	if err := tx.QueryRow("SELECT id FROM tags WHERE category_id = ? AND name = '资金互转'", catID).Scan(&tagID); err != nil {
-		return fmt.Errorf("failed to get system transfer tag id: %w", err)
+	if err := tx.QueryRow("SELECT id FROM tags WHERE category_id = ? AND name = ?", catID, tagName).Scan(&tagID); err != nil {
+		return fmt.Errorf("failed to get system tag id for %s: %w", tagName, err)
 	}
 
-	if _, err := tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('system_category_transfer_id', ?)", strconv.FormatInt(catID, 10)); err != nil {
-		return fmt.Errorf("failed to persist system_category_transfer_id: %w", err)
+	if _, err := tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES (?, ?)", metaCatKey, strconv.FormatInt(catID, 10)); err != nil {
+		return fmt.Errorf("failed to persist %s: %w", metaCatKey, err)
 	}
-	if _, err := tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('system_tag_transfer_id', ?)", strconv.FormatInt(tagID, 10)); err != nil {
-		return fmt.Errorf("failed to persist system_tag_transfer_id: %w", err)
+	if _, err := tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES (?, ?)", metaTagKey, strconv.FormatInt(tagID, 10)); err != nil {
+		return fmt.Errorf("failed to persist %s: %w", metaTagKey, err)
 	}
 
 	return nil

@@ -1,4 +1,5 @@
 import type { Category, PaymentMethod, Transaction, TransactionQuery } from '../lib/api';
+import { pad2 } from '../lib/format';
 
 export const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
@@ -9,12 +10,11 @@ export interface DayInfo {
 
 export function getDayInfo(dateStr: string, baseDate: Date = new Date()): DayInfo {
   try {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const todayStr = `${baseDate.getFullYear()}-${pad(baseDate.getMonth() + 1)}-${pad(baseDate.getDate())}`;
+    const todayStr = `${baseDate.getFullYear()}-${pad2(baseDate.getMonth() + 1)}-${pad2(baseDate.getDate())}`;
 
     const yesterday = new Date(baseDate);
     yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = `${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())}`;
+    const yesterdayStr = `${yesterday.getFullYear()}-${pad2(yesterday.getMonth() + 1)}-${pad2(yesterday.getDate())}`;
 
     const parts = dateStr.split('-');
     if (parts.length === 3) {
@@ -67,8 +67,7 @@ export function formatTime(isoStr: string): string {
   try {
     const d = new Date(isoStr);
     if (Number.isNaN(d.getTime())) return '';
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   } catch {
     return '';
   }
@@ -181,13 +180,11 @@ export function getNetEffectiveAmount(item: {
 export function toLocalDateKey(isoStr: string): string {
   const d = new Date(isoStr);
   if (Number.isNaN(d.getTime())) return isoStr.slice(0, 10);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
 export function toLocalMonthKey(date: Date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}`;
 }
 
 /** Number of local calendar days from target YYYY-MM-01 through today (inclusive). */

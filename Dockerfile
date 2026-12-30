@@ -18,7 +18,9 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS backend-builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
+ARG VITE_APP_VERSION=
 WORKDIR /app
+COPY VERSION /app/VERSION
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
@@ -28,8 +30,9 @@ COPY web/embed.go ./web/
 COPY --from=frontend-builder /app/web/dist ./web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
+    APP_VER="${VITE_APP_VERSION:-$(tr -d '[:space:]' < /app/VERSION)}" && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /app/ledger ./cmd/server
+    go build -trimpath -ldflags="-s -w -X ledger/internal/server.Version=${APP_VER}" -o /app/ledger ./cmd/server
 
 # ---- 生产运行阶段 ----
 FROM alpine:3.21

@@ -2,11 +2,7 @@ package server
 
 import (
 	"database/sql"
-	"encoding/json"
-	"errors"
-	"math"
 	"net/http"
-	"strconv"
 	"strings"
 )
 
@@ -105,16 +101,17 @@ func (s *Server) normalizeTemplateRequest(r *http.Request, req *templateRequest)
 	if txType != "expense" && txType != "income" && txType != "repayment" && txType != "transfer" {
 		return "", "", 0, 0, badRequest("invalid transaction type")
 	}
-	if req.Amount < 0 {
-		return "", "", 0, 0, badRequest("amount cannot be negative")
+	amountCents, err := toCentsChecked(req.Amount, false)
+	if err != nil {
+		return "", "", 0, 0, badRequest("invalid amount: " + err.Error())
 	}
-	if req.Fee < 0 {
-		return "", "", 0, 0, badRequest("fee cannot be negative")
+	feeRawCents, err := toCentsChecked(req.Fee, false)
+	if err != nil {
+		return "", "", 0, 0, badRequest("invalid fee: " + err.Error())
 	}
-	amountCents := int64(math.Round(req.Amount * 100))
 	feeCents := int64(0)
 	if txType == "transfer" {
-		feeCents = int64(math.Round(req.Fee * 100))
+		feeCents = feeRawCents
 	}
 	req.Description = strings.TrimSpace(req.Description)
 	if req.PaymentMethodID != nil && *req.PaymentMethodID <= 0 {
@@ -174,7 +171,7 @@ func (s *Server) normalizeTemplateRequest(r *http.Request, req *templateRequest)
 func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), templateSelectSQL+" ORDER BY tpl.sort_order ASC, tpl.id ASC")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "failed to list templates")
 		return
 	}
 	defer rows.Close()
@@ -183,28 +180,27 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		tpl, err := scanTemplate(rows)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeHandlerErr(w, err, "failed to scan template")
 			return
 		}
 		list = append(list, tpl)
+	}
+	if err := rows.Err(); err != nil {
+		writeHandlerErr(w, err, "failed to read templates")
+		return
 	}
 	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 	var req templateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	name, txType, amountCents, feeCents, err := s.normalizeTemplateRequest(r, &req)
 	if err != nil {
-		var brErr *badRequestError
-		if errors.As(err, &brErr) {
-			writeJSONError(w, http.StatusBadRequest, brErr.Error())
-		} else {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-		}
+		writeHandlerErr(w, err, "failed to validate template")
 		return
 	}
 
@@ -213,37 +209,32 @@ func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, name, txType, amountCents, feeCents, req.Description, req.PaymentMethodID, req.SourcePaymentMethodID, req.CategoryID, req.TagID, req.SortOrder)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to create template: "+err.Error())
+		writeHandlerErr(w, err, "failed to create template")
 		return
 	}
 	id, _ := res.LastInsertId()
 	tpl, err := scanTemplate(s.db.QueryRowContext(r.Context(), templateSelectSQL+" WHERE tpl.id = ?", id))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "failed to read template")
 		return
 	}
 	writeJSON(w, http.StatusCreated, tpl)
 }
 
 func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 	var req templateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	name, txType, amountCents, feeCents, err := s.normalizeTemplateRequest(r, &req)
 	if err != nil {
-		var brErr *badRequestError
-		if errors.As(err, &brErr) {
-			writeJSONError(w, http.StatusBadRequest, brErr.Error())
-		} else {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-		}
+		writeHandlerErr(w, err, "failed to validate template")
 		return
 	}
 	res, err := s.db.ExecContext(r.Context(), `
@@ -252,7 +243,7 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		WHERE id = ?
 	`, name, txType, amountCents, feeCents, req.Description, req.PaymentMethodID, req.SourcePaymentMethodID, req.CategoryID, req.TagID, req.SortOrder, id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "failed to update template")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -261,21 +252,21 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	tpl, err := scanTemplate(s.db.QueryRowContext(r.Context(), templateSelectSQL+" WHERE tpl.id = ?", id))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "failed to read template")
 		return
 	}
 	writeJSON(w, http.StatusOK, tpl)
 }
 
 func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 	res, err := s.db.ExecContext(r.Context(), "DELETE FROM transaction_templates WHERE id = ?", id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeHandlerErr(w, err, "failed to delete template")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

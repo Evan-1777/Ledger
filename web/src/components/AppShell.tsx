@@ -222,23 +222,8 @@ export const AppShell: FC<{
     };
   }, [refreshExchangeRate]);
 
-  // Hardware / gesture back button arbitration: overlays -> settings -> stream -> exit
   const mainTabRef = useRef(mainTab);
   mainTabRef.current = mainTab;
-  useEffect(() => {
-    return lifecycle.onBackButton(() => {
-      if (overlayStack?.dismissTop()) return;
-      if (settingsOpenRef.current) {
-        closeSettings();
-        return;
-      }
-      if (mainTabRef.current !== 'stream') {
-        setMainTabState('stream');
-        return;
-      }
-      lifecycle.exitApp();
-    });
-  }, [overlayStack, closeSettings]);
 
   const openCreateRecord = useCallback(
     (preset?: {

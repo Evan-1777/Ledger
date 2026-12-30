@@ -1,7 +1,5 @@
-import { CapacitorHttp } from '@capacitor/core';
 import { isMyGoPlatform } from './mygo';
-import { isNativePlatform } from './platform';
-import { serverUrlStorage, tokenStorage } from './storage';
+import { tokenStorage } from './storage';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -34,7 +32,6 @@ export interface HttpRequestOptions {
   auth?: boolean;
   notifyOnUnauthorized?: boolean;
   timeoutMs?: number;
-  baseUrlOverride?: string | null;
 }
 
 type UnauthorizedListener = () => void;
@@ -54,37 +51,23 @@ function emitUnauthorized(): void {
 }
 
 let cachedToken: string | null | undefined = undefined;
-let cachedServerUrl: string | null | undefined = undefined;
 
 export function setHttpAuthToken(token: string | null): void {
   cachedToken = token;
 }
 
-export function setHttpServerUrl(url: string | null): void {
-  cachedServerUrl = url;
-}
-
 export function resetHttpRuntimeCache(): void {
   cachedToken = undefined;
-  cachedServerUrl = undefined;
 }
 
-async function resolveToken(): Promise<string | null> {
+export async function resolveAuthToken(): Promise<string | null> {
   if (cachedToken !== undefined) return cachedToken;
   const stored = await tokenStorage.getToken();
   cachedToken = stored;
   return stored;
 }
 
-async function resolveServerUrl(override?: string | null): Promise<string | null> {
-  if (override !== undefined) return override;
-  if (cachedServerUrl !== undefined) return cachedServerUrl;
-  const stored = await serverUrlStorage.getServerUrl();
-  cachedServerUrl = stored;
-  return stored;
-}
-
-export function buildRequestUrl(path: string, query?: QueryParams, baseUrl?: string | null): string {
+export function buildRequestUrl(path: string, query?: QueryParams): string {
   const params = new URLSearchParams();
   if (query) {
     for (const [key, value] of Object.entries(query)) {
@@ -95,11 +78,9 @@ export function buildRequestUrl(path: string, query?: QueryParams, baseUrl?: str
   }
   const qs = params.toString();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const fullPath = qs
+  return qs
     ? `${normalizedPath}${normalizedPath.includes('?') ? '&' : '?'}${qs}`
     : normalizedPath;
-  if (!baseUrl) return fullPath;
-  return `${baseUrl.replace(/\/+$/, '')}${fullPath}`;
 }
 
 export function parseResponsePayload(data: unknown): { parsed: unknown; isJson: boolean } {
@@ -139,7 +120,6 @@ export async function httpRequest<T>(path: string, opts: HttpRequestOptions = {}
     auth = true,
     notifyOnUnauthorized = true,
     timeoutMs = 15000,
-    baseUrlOverride,
   } = opts;
 
   const headers: Record<string, string> = {
@@ -149,68 +129,34 @@ export async function httpRequest<T>(path: string, opts: HttpRequestOptions = {}
     headers['Content-Type'] = 'application/json';
   }
   if (auth) {
-    const token = await resolveToken();
+    const token = await resolveAuthToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
   }
 
-  // MyGo Android serves /api/* locally over same-origin custom scheme backed by embedded SQLite;
-  // only Capacitor uses CapacitorHttp against a remote server URL.
-  const useCapacitorHttp = !isMyGoPlatform() && isNativePlatform();
+  const url = buildRequestUrl(path, query);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let status: number;
-  let rawData: unknown;
-
-  if (useCapacitorHttp) {
-    const baseUrl = await resolveServerUrl(baseUrlOverride);
-    if (!baseUrl) {
-      throw new ApiError({
-        status: 0,
-        isNetworkError: true,
-        message: '请先配置服务器地址',
-      });
-    }
-    const url = buildRequestUrl(path, query, baseUrl);
-    try {
-      const response = await CapacitorHttp.request({
-        url,
-        method,
-        headers,
-        data: body,
-        connectTimeout: timeoutMs,
-        readTimeout: timeoutMs,
-      });
-      status = response.status;
-      rawData = response.data;
-    } catch {
-      throw new ApiError({
-        status: 0,
-        isNetworkError: true,
-        message: '网络连接失败或超时，请检查网络或服务器地址',
-      });
-    }
-  } else {
-    const url = buildRequestUrl(path, query, baseUrlOverride ?? null);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(url, {
-        method,
-        headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: controller.signal,
-      });
-      status = response.status;
-      rawData = await response.text().catch(() => '');
-    } catch {
-      throw new ApiError({
-        status: 0,
-        isNetworkError: true,
-        message: '网络连接失败或超时，请稍后重试',
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+  let rawData: string;
+  try {
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    status = response.status;
+    rawData = await response.text().catch(() => '');
+  } catch {
+    throw new ApiError({
+      status: 0,
+      isNetworkError: true,
+      message: '网络连接失败或超时，请稍后重试',
+    });
+  } finally {
+    clearTimeout(timer);
   }
 
   const { parsed } = parseResponsePayload(rawData);

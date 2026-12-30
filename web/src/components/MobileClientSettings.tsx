@@ -17,6 +17,7 @@ import { mygoBridge } from '../native/mygo';
 import type { DefaultEntryType } from '../native/mygo';
 import { useLedger } from '../state/LedgerContext';
 import { useMobileClient } from '../state/MobileClientContext';
+import { downloadBlob } from '../lib/api';
 import {
   ConfirmDialog,
   FittedSheet,
@@ -181,18 +182,8 @@ export const MobileClientSettings: FC = () => {
       }
       const jsonText = await exportLocalBackup();
       const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
       const filename = `ledger-local-backup-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.json`;
-      try {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } finally {
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      downloadBlob(blob, filename);
       showToast('success', `已导出 ${filename}`);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '导出本地备份失败');

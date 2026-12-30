@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -58,17 +58,15 @@ func isPrivateOrLocalHost(host string) bool {
 	if h == "" {
 		return false
 	}
-	if h == "localhost" || h == "::1" || strings.HasSuffix(h, ".local") {
+	if h == "localhost" || strings.HasSuffix(h, ".local") {
 		return true
 	}
-	ip := net.ParseIP(h)
-	if ip == nil {
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
 		return false
 	}
-	if ip.IsLoopback() || ip.IsPrivate() {
-		return true
-	}
-	return false
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
 }
 
 func (e *Engine) getSecret(key string) (string, error) {
@@ -126,7 +124,7 @@ func (e *Engine) ConnectServer(ctx context.Context, rawURL, password string) (Sy
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
 		return e.GetSyncStatus(), errors.New("管理员密码错误")
 	}
@@ -219,8 +217,8 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 	}
 
 	// Check remaining pending/failed ops before pulling snapshot so local unpushed edits are never overwritten.
-	var remainingPending int
-	_ = e.db.QueryRow("SELECT COUNT(*) FROM mobile_sync_outbox WHERE status = 'pending'").Scan(&remainingPending)
+	var remainingUnsynced int
+	_ = e.db.QueryRow("SELECT COUNT(*) FROM mobile_sync_outbox WHERE status IN ('pending', 'failed')").Scan(&remainingUnsynced)
 
 	state, err := e.fetchRemoteState(ctx, serverURL, token)
 	if err != nil {
@@ -240,7 +238,7 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 	}
 
 	pulled := false
-	if remainingPending == 0 && (forcePull || localRev == 0 || state.Revision != localRev) {
+	if remainingUnsynced == 0 && (forcePull || localRev == 0 || state.Revision != localRev) {
 		snap, err := e.fetchRemoteSnapshot(ctx, serverURL, token)
 		if err != nil {
 			e.setSyncError(err.Error())
@@ -280,6 +278,8 @@ func (e *Engine) setSyncError(msg string) {
 	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('last_sync_error', ?)", msg)
 }
 
+const maxSyncPushBatchSize = 500
+
 func (e *Engine) pushPendingOutbox(ctx context.Context, serverURL, token string) (int, error) {
 	rows, err := e.db.Query(`SELECT op_id, method, path, body, local_id FROM mobile_sync_outbox WHERE status = 'pending' ORDER BY seq ASC`)
 	if err != nil {
@@ -305,52 +305,82 @@ func (e *Engine) pushPendingOutbox(ctx context.Context, serverURL, token string)
 			LocalID: localID,
 		})
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
 	rows.Close()
 	if len(ops) == 0 {
 		return 0, nil
 	}
 
-	payload, _ := json.Marshal(server.SyncPushRequest{Ops: ops})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/api/sync/push", bytes.NewReader(payload))
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := e.httpClient.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("推送离线变更失败：%w", err)
-	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusUnauthorized {
-		return 0, errors.New("云端会话已过期，请在客户端设置重新连接服务器")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, fmt.Errorf("云端同步推送失败 (HTTP %d)", resp.StatusCode)
-	}
-
-	var pushResp server.SyncPushResponse
-	if err := json.Unmarshal(bodyBytes, &pushResp); err != nil {
-		return 0, fmt.Errorf("解析同步推送结果失败：%w", err)
-	}
-
 	pushed := 0
-	now := time.Now().UTC().Format(time.RFC3339)
-	for _, res := range pushResp.Results {
-		switch res.Status {
-		case "applied", "duplicate":
-			_, _ = e.db.Exec("DELETE FROM mobile_sync_outbox WHERE op_id = ?", res.OpID)
-			pushed++
-		default:
-			_, _ = e.db.Exec(
-				"UPDATE mobile_sync_outbox SET status = 'failed', last_error = ?, updated_at = ? WHERE op_id = ?",
-				res.Error, now, res.OpID,
-			)
+	for start := 0; start < len(ops); start += maxSyncPushBatchSize {
+		end := start + maxSyncPushBatchSize
+		if end > len(ops) {
+			end = len(ops)
 		}
+		batch := ops[start:end]
+
+		payload, _ := json.Marshal(server.SyncPushRequest{Ops: batch})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/api/sync/push", bytes.NewReader(payload))
+		if err != nil {
+			return pushed, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+
+		resp, err := e.httpClient.Do(req)
+		if err != nil {
+			return pushed, fmt.Errorf("推送离线变更失败：%w", err)
+		}
+		bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 5<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			return pushed, fmt.Errorf("读取同步推送结果失败：%w", readErr)
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			return pushed, errors.New("云端会话已过期，请在客户端设置重新连接服务器")
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return pushed, fmt.Errorf("云端同步推送失败 (HTTP %d)", resp.StatusCode)
+		}
+
+		var pushResp server.SyncPushResponse
+		if err := json.Unmarshal(bodyBytes, &pushResp); err != nil {
+			return pushed, fmt.Errorf("解析同步推送结果失败：%w", err)
+		}
+
+		tx, err := e.db.Begin()
+		if err != nil {
+			return pushed, err
+		}
+		batchPushed := 0
+		now := time.Now().UTC().Format(time.RFC3339)
+		for _, res := range pushResp.Results {
+			switch res.Status {
+			case "applied", "duplicate":
+				if _, err := tx.Exec("DELETE FROM mobile_sync_outbox WHERE op_id = ?", res.OpID); err != nil {
+					_ = tx.Rollback()
+					return pushed, err
+				}
+				batchPushed++
+			default:
+				if _, err := tx.Exec(
+					"UPDATE mobile_sync_outbox SET status = 'failed', last_error = ?, updated_at = ? WHERE op_id = ?",
+					res.Error, now, res.OpID,
+				); err != nil {
+					_ = tx.Rollback()
+					return pushed, err
+				}
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			_ = tx.Rollback()
+			return pushed, err
+		}
+		pushed += batchPushed
 	}
 	return pushed, nil
 }
@@ -375,7 +405,7 @@ func (e *Engine) fetchRemoteState(ctx context.Context, serverURL, token string) 
 		return nil, fmt.Errorf("查询云端状态失败 (HTTP %d)", resp.StatusCode)
 	}
 	var st server.SyncStateResponse
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&st); err != nil {
 		return nil, err
 	}
 	return &st, nil
@@ -401,7 +431,7 @@ func (e *Engine) fetchRemoteSnapshot(ctx context.Context, serverURL, token strin
 		return nil, fmt.Errorf("拉取云端快照失败 (HTTP %d)", resp.StatusCode)
 	}
 	var snap server.SyncSnapshot
-	if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&snap); err != nil {
 		return nil, err
 	}
 	return &snap, nil
@@ -630,7 +660,7 @@ func (e *Engine) TestServerConnection(ctx context.Context, rawURL string) (Conne
 		return ConnectionTestResult{}, fmt.Errorf("健康检查失败 (HTTP %d)", resp.StatusCode)
 	}
 	var health server.HealthResponse
-	_ = json.NewDecoder(resp.Body).Decode(&health)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&health)
 	return ConnectionTestResult{
 		OK:            health.Status == "ok",
 		URL:           normalized,

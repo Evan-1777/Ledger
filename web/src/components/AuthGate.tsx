@@ -1,35 +1,16 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import type { FC, FormEvent, ReactNode } from 'react';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Button } from '../ui';
-import { isMyGoPlatform } from '../native/mygo';
-import { isNativePlatform } from '../native/platform';
-import { validateServerUrlPolicy } from '../native/serverUrl';
 import { useSession } from '../state/SessionContext';
 import { BrandMark } from './primitives';
 
 export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
-  const { phase, serverUrl, busy, loginError, clearLoginError, login } = useSession();
+  const { phase, busy, loginError, clearLoginError, login } = useSession();
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
-  const [rawServerUrl, setRawServerUrl] = useState(serverUrl ?? '');
   const passwordId = useId();
-  const serverId = useId();
   const errorId = useId();
-
-  const needsServerUrl = !isMyGoPlatform() && isNativePlatform();
-  let showLanBadge = false;
-  if (needsServerUrl && rawServerUrl.trim()) {
-    try {
-      showLanBadge = validateServerUrlPolicy(rawServerUrl).isInsecureLocalHttp;
-    } catch {
-      showLanBadge = false;
-    }
-  }
-
-  useEffect(() => {
-    if (serverUrl) setRawServerUrl(serverUrl);
-  }, [serverUrl]);
 
   if (phase === 'authenticated') {
     return <>{children}</>;
@@ -54,7 +35,7 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    const ok = await login(password, needsServerUrl ? rawServerUrl : undefined);
+    const ok = await login(password);
     if (ok) {
       setPassword('');
     }
@@ -73,36 +54,6 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
             </div>
 
             <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4" noValidate>
-              {needsServerUrl && (
-                <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor={serverId}
-                    className="text-[12px] font-medium text-[var(--ui-text-secondary)]"
-                  >
-                    服务器地址
-                  </label>
-                  <input
-                    id={serverId}
-                    type="url"
-                    inputMode="url"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    value={rawServerUrl}
-                    onChange={(e) => {
-                      setRawServerUrl(e.target.value);
-                      if (loginError) clearLoginError();
-                    }}
-                    placeholder="https://ledger.example.com"
-                    className="mobile-input"
-                  />
-                  {showLanBadge && (
-                    <span className="soft-tag self-start" data-tone="warning">
-                      局域网明文连接
-                    </span>
-                  )}
-                </div>
-              )}
-
               <div className="flex flex-col gap-1.5">
                 <label
                   htmlFor={passwordId}
@@ -157,7 +108,7 @@ export const AuthGate: FC<{ children: ReactNode }> = ({ children }) => {
                 loading={busy}
                 className="mt-1 w-full !h-[42px]"
               >
-                {needsServerUrl ? '连接并解锁' : '解锁'}
+                解锁
               </Button>
             </form>
           </div>

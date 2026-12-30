@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"github.com/egoist/mygo/protocol"
 
 	"ledger/internal/mobileengine"
+	"ledger/internal/server"
 	"ledger/web"
 )
 
@@ -225,21 +225,34 @@ func (b *MobileBridge) ShareExport(kind string) error {
 	default:
 		return errors.New("不支持的导出格式")
 	}
-	req := httptest.NewRequest(http.MethodGet, path, nil)
-	rec := httptest.NewRecorder()
+	req, err := http.NewRequest(http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	rec := server.NewResponseBuffer()
 	eng.HTTPHandler().ServeHTTP(rec, req)
 	if rec.Code < 200 || rec.Code >= 300 {
 		return errors.New("生成导出文件失败")
 	}
+	tmpDir, err := os.MkdirTemp("", "ledger-export-*")
+	if err != nil {
+		return err
+	}
 	filename := prefix + "-" + time.Now().Format("20060102") + "." + ext
-	tmpPath := filepath.Join(os.TempDir(), filename)
+	tmpPath := filepath.Join(tmpDir, filename)
 	if err := os.WriteFile(tmpPath, rec.Body.Bytes(), 0o600); err != nil {
+		_ = os.RemoveAll(tmpDir)
 		return err
 	}
 	return mygo.Share(mygo.ShareOptions{
 		Files: []string{tmpPath},
 		Title: filename,
 	})
+}
+
+func (b *MobileBridge) hapticsEnabled() bool {
+	eng, err := b.engine()
+	return err != nil || eng.GetSettings().HapticsEnabled
 }
 
 // ClearSyncLogs clears local sync diagnostic logs.
@@ -253,38 +266,30 @@ func (b *MobileBridge) ClearSyncLogs() error {
 
 // ImpactLight triggers light haptic feedback when enabled in client settings.
 func (b *MobileBridge) ImpactLight() {
-	eng, err := b.engine()
-	if err == nil && !eng.GetSettings().HapticsEnabled {
-		return
+	if b.hapticsEnabled() {
+		mygo.Haptics.Light()
 	}
-	mygo.Haptics.Light()
 }
 
 // ImpactSelection triggers selection haptic feedback when enabled in client settings.
 func (b *MobileBridge) ImpactSelection() {
-	eng, err := b.engine()
-	if err == nil && !eng.GetSettings().HapticsEnabled {
-		return
+	if b.hapticsEnabled() {
+		mygo.Haptics.Selection()
 	}
-	mygo.Haptics.Selection()
 }
 
 // ImpactSuccess triggers success haptic feedback when enabled in client settings.
 func (b *MobileBridge) ImpactSuccess() {
-	eng, err := b.engine()
-	if err == nil && !eng.GetSettings().HapticsEnabled {
-		return
+	if b.hapticsEnabled() {
+		mygo.Haptics.Success()
 	}
-	mygo.Haptics.Success()
 }
 
 // ImpactError triggers error haptic feedback when enabled in client settings.
 func (b *MobileBridge) ImpactError() {
-	eng, err := b.engine()
-	if err == nil && !eng.GetSettings().HapticsEnabled {
-		return
+	if b.hapticsEnabled() {
+		mygo.Haptics.Error()
 	}
-	mygo.Haptics.Error()
 }
 
 // SetStatusBar updates Android system bar icon appearance and window canvas color.

@@ -2,10 +2,8 @@ package server
 
 import (
 	"database/sql"
-	"encoding/json"
 	"math"
 	"net/http"
-	"strconv"
 	"time"
 )
 
@@ -62,6 +60,11 @@ func (s *Server) handleListBudgets(w http.ResponseWriter, r *http.Request) {
 		}
 		spentByCat[catID] = cents
 		totalSpentCents += cents
+	}
+	if err := spendRows.Err(); err != nil {
+		spendRows.Close()
+		writeHandlerErr(w, err, "failed to read monthly spend")
+		return
 	}
 	spendRows.Close()
 
@@ -136,12 +139,12 @@ func (s *Server) handleUpsertBudget(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	var req upsertBudgetRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid json body")
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	amountCents := int64(math.Round(req.Amount * 100))
-	if amountCents <= 0 {
+	amountCents, err := toCentsChecked(req.Amount, false)
+	if err != nil || amountCents <= 0 {
 		writeJSONError(w, http.StatusBadRequest, "amount must be greater than 0")
 		return
 	}
@@ -199,8 +202,8 @@ func (s *Server) handleUpsertBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteBudget(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	id, err := parsePathID(r, "id")
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid budget id")
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"time"
@@ -56,7 +57,7 @@ func (s *Server) handleUpdateExchangeRate(w http.ResponseWriter, r *http.Request
 	var req struct {
 		USDCNY float64 `json:"usd_cny"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !validUSDCNY(req.USDCNY) {
+	if err := decodeJSONBody(w, r, maxJSONBodyBytes, &req); err != nil || !validUSDCNY(req.USDCNY) {
 		writeJSONError(w, http.StatusBadRequest, "usd_cny must be a number between 1 and 100")
 		return
 	}
@@ -98,7 +99,7 @@ func fetchExchangeRate(ctx context.Context) (float64, error) {
 			CNY float64 `json:"CNY"`
 		} `json:"rates"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
 		return 0, err
 	}
 	if data.Result != "success" || !validUSDCNY(data.Rates.CNY) {

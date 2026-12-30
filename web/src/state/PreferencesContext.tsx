@@ -76,30 +76,6 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const hasMountedRef = useRef(false);
 
   useEffect(() => {
-    let active = true;
-    void Promise.all([
-      kvStorage.get(THEME_KEY),
-      kvStorage.get(ASSETS_HIDDEN_KEY),
-      kvStorage.get(DEFAULT_PM_KEY),
-    ]).then(([storedTheme, storedHidden, storedPm]) => {
-      if (!active) return;
-      if (storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system') {
-        setThemeModeState(storedTheme);
-      }
-      if (storedHidden === '1' || storedHidden === '0') {
-        setAssetsHiddenState(storedHidden === '1');
-      }
-      if (storedPm !== null) {
-        const parsed = Number(storedPm);
-        setDefaultPmIdState(Number.isInteger(parsed) && parsed > 0 ? parsed : null);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const handler = (e: MediaQueryListEvent) => setSystemDark(e.matches);
@@ -110,7 +86,7 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
 
-  // Sync .ui-design v2.0.0 mono theme attributes with zero-flash theme switching
+  // Sync .ui-design v3.3.0 mono theme attributes with zero-flash theme switching
   useEffect(() => {
     const root = document.documentElement;
     const shouldSuppressTransitions = hasMountedRef.current;
