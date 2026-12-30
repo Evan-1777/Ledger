@@ -1,6 +1,6 @@
 # 01 色彩、反厚重边界、字体与视觉编码
 
-本规范提取自 Kettu（桌面端 `tokens.css` / `theme.css` / `scrollbars.css` 及移动端 `KettuAI/ios`、`KettuAI/android` 源码）、AppFlowy 移动端、Linear 2026 改版、Vercel Geist、Raycast、Claude 与 Radix Colors。【必须】通用色彩、控件尺寸、圆角与阴影使用 `tokens/tokens.css` 或 `tokens/tokens.json` 的语义值。插画与数据图形可按内容推导局部尺寸和主题色阶，不改写通用控件。
+本规范提取自 Kettu（桌面端 `tokens.css` / `theme.css` / `scrollbars.css` 及移动端 `KettuAI/ios`、`KettuAI/android` 源码）、AppFlowy 移动端、Linear 2026 改版、Vercel Geist、Raycast 与 Radix Colors。【必须】通用色彩、控件尺寸、圆角与阴影使用 `tokens/tokens.css` 或 `tokens/tokens.json` 的语义值。插画与数据图形可按内容推导局部尺寸和主题色阶，不改写通用控件。
 
 ## 1. 字体组合与克制字重
 
@@ -25,21 +25,21 @@
 
 ## 2. 主题与颜色职责【必须】
 
-主题参考第三方对 [OpenAI](https://www.shadcn.io/design/openai) 与 [Claude](https://www.shadcn.io/design/claude) 页面的采样。以下色值是本项目选择，含自行扩展的暗色。[ChatGPT 外观说明](https://help.openai.com/en/articles/11958281-updating-your-visual-experience-on-chatgpt)列出中性与彩色强调选项，部分界面有独立用色。[Claude 外观说明](https://support.claude.com/en/articles/8887527-customizing-your-appearance-settings)说明主题和字体选项，不能据此推断每个动作都用珊瑚色。
+主题名只描述配色。已有项目沿用当前主题，新项目按品牌与内容选择。两种主题均支持浅色与深色；布局和交互按实际任务决定。
 
 | 主题 | 浅色画布 / 文字 / 分隔线 | 深色画布 / 面板 | 主按钮及悬停色 |
 |---|---|---|---|
-| ChatGPT 风格 `mono` | `#FFFFFF` / `#000000` / `#E5E7EB` | `#1F1F1F` / `#292929` | 浅色黑底白字，悬停 `#303030`。深色浅灰底黑字，悬停 `#F1F1F1` |
-| Claude 风格 `warm` | `#FAF9F5` / `#141413` / `#E6DFD8` | `#181715` / `#252320` | `#CC785C` 配白字，悬停或按下为 `#A9583E`。浅色禁用态用 `#E6DFD8` 配 `#6C6A64` |
+| 中性灰 `mono` | `#FFFFFF` / `#000000` / `#E5E7EB` | `#1F1F1F` / `#292929` | 浅色黑底白字，悬停 `#303030`。深色浅灰底黑字，悬停 `#F1F1F1` |
+| 暖米色 `warm` | `#FAF9F5` / `#141413` / `#E6DFD8` | `#181715` / `#252320` | `#CC785C` 配白字，悬停或按下为 `#A9583E`。浅色禁用态用 `#E6DFD8` 配 `#6C6A64` |
 
 ### 常用组件
 
-| 用途 | ChatGPT 风格 | Claude 风格 |
+| 用途 | 中性灰 | 暖米色 |
 |---|---|---|
 | 标准文字按钮 | 高 36px，圆角 40px | 高 40px，圆角 8px |
 | 单行输入 | 高 40px，胶囊形 | 高 40px，圆角 8px，珊瑚色焦点 |
 | 内容卡片 / 多行创作框 | 圆角 6px / 24px | 圆角 12px / 16px |
-| 独立创作标题 | OpenAI Sans 或 Inter，28px / 500 | Copernicus 或 Tiempos Headline，中文回退宋体，28px / 400 |
+| 独立创作标题 | 无衬线字体，按主题字体栈回退，28px / 500 | Copernicus 或 Tiempos Headline，中文回退宋体，28px / 400 |
 
 标准按钮左右各留 20px，文字 14px / 500。图标按钮保持正圆。建议项用 32px 高的描边胶囊，静态标签使用柔底。输入聚焦时边线变色，外侧增加 3px、15% 透明度的同色光环。校验错误优先显示错误色。主题形状取自 `shape.action`、`shape.content` 和 `shape.prompt`，创作标题读取 `headline.family` 与 `headline.weight`。保留紧凑工具栏、同心弹层和移动端触控尺寸。
 
@@ -54,7 +54,7 @@
 ### 文字层次与深色层深【必须】
 
 - 主文字用于标题、正文与当前项，次文字用于副标签与非激活导航，辅助文字用于时间和计数。逐级降低强调，避免将辅助信息加黑。
-- 先核对参考色值，再检查实际背景。自动化检查以 3:1 为基线，覆盖正文、次文字、辅助文字、主按钮、危险提示及焦点。Claude 珊瑚底白字约为 3.28:1。对小字有更高可读性要求时，可通过强调色覆写改用深珊瑚底。
+- 先核对参考色值，再检查实际背景。自动化检查以 3:1 为基线，覆盖正文、次文字、辅助文字、主按钮、危险提示及焦点。暖米色主题的珊瑚底白字约为 3.28:1。对小字有更高可读性要求时，可通过强调色覆写改用深珊瑚底。
 - **深色正向层深严格递增**：`shell < canvas < subtle < panel < elevated < interactiveHover < interactiveActive`。禁止靠加黑阴影弥补层级混乱。
 
 ## 3. 反厚重原则与同心几何【必须】
