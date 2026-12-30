@@ -64,13 +64,13 @@ test('mobile-only layout, .ui-design v3.3.1 mono metrics, independent Settings, 
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '记一笔', exact: true }).click();
   const sheet = page.getByTestId('record-sheet');
   await expect(sheet).toBeVisible();
-  await sheet.getByLabel('金额').fill('88.80');
-  await sheet.getByLabel('用途说明').fill('E2E验收午餐');
+  await sheet.getByLabel('金额', { exact: true }).fill('88.80');
+  await sheet.getByLabel('用途说明', { exact: true }).fill('E2E验收午餐');
   await sheet.getByRole('button', { name: '保存', exact: true }).click();
   await expect(sheet).toBeHidden();
 
   await page.getByRole('button', { name: '搜索', exact: true }).click();
-  const search = page.getByLabel('搜索账单');
+  const search = page.getByLabel('搜索账单', { exact: true });
   await search.fill('E2E验收午餐');
   await expect(page.getByText(/全部时间搜索「E2E验收午餐」/)).toBeVisible();
   const row = page.locator('button.ld-row', { hasText: 'E2E验收午餐' }).first();
@@ -79,7 +79,7 @@ test('mobile-only layout, .ui-design v3.3.1 mono metrics, independent Settings, 
   await row.click();
   const detail = page.getByTestId('tx-detail-sheet');
   await expect(detail).toBeVisible();
-  await detail.getByRole('button', { name: '删除' }).click();
+  await detail.getByRole('button', { name: '删除', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }).click();
   await expect(page.getByText('没有符合条件的流水')).toBeVisible();
   await page.getByRole('button', { name: '退出搜索', exact: true }).click();
