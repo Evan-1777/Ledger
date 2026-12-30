@@ -61,7 +61,7 @@ test('mobile-only layout, .ui-design v3.3.1 mono metrics, independent Settings, 
   await expect(page.getByTestId('settings-page-host')).toBeHidden();
 
   // Full CRUD roundtrip via central dock '+' -> RecordSheet -> global search -> detail sheet -> delete
-  await page.getByRole('button', { name: '记一笔', exact: true }).click();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '记一笔', exact: true }).click();
   const sheet = page.getByTestId('record-sheet');
   await expect(sheet).toBeVisible();
   await sheet.getByLabel('金额').fill('88.80');
