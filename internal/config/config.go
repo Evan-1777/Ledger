@@ -1,8 +1,6 @@
 package config
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"log"
 	"os"
 	"strings"
@@ -35,12 +33,8 @@ func Load() *Config {
 		log.Println("[SECURITY WARNING] LEDGER_ADMIN_PASSWORD not set, using default password 'admin123'. Please set LEDGER_ADMIN_PASSWORD in production!")
 	}
 
-	tokenSecret := os.Getenv("LEDGER_TOKEN_SECRET")
-	if tokenSecret == "" {
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		tokenSecret = hex.EncodeToString(b)
-	}
+	// Keep empty when unset so cmd/server loads or generates a persisted secret in SQLite.
+	tokenSecret := strings.TrimSpace(os.Getenv("LEDGER_TOKEN_SECRET"))
 
 	return &Config{
 		Port:          port,

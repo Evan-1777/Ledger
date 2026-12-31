@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Button, SegmentedControl, TooltipProvider } from '../src/ui';
 import { OverlayStackProvider } from '../src/components/OverlayStack';
+import { PreferencesProvider } from '../src/state/PreferencesContext';
 import {
   BrandMark,
   CategoryAvatar,
@@ -153,5 +155,94 @@ describe('Mobile UI primitives & charts', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: '关闭提示' }));
     expect(onDismiss).toHaveBeenCalledWith('t1');
+  });
+
+  it('syncs theme-color and status bar scrim across nested sheet and dialog without breaking LIFO or suppressing transitions', async () => {
+    const callSpy = vi.fn().mockResolvedValue(undefined);
+    (window as unknown as { mygo?: { call: typeof callSpy; on: () => () => void } }).mygo = {
+      call: callSpy,
+      on: () => () => {},
+    };
+
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'theme-color');
+    meta.setAttribute('content', '#ffffff');
+    document.head.appendChild(meta);
+
+    const Harness = () => {
+      const [sheetOpen, setSheetOpen] = useState(false);
+      const [confirmOpen, setConfirmOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setSheetOpen(true)}>
+            打开抽屉
+          </button>
+          <FittedSheet open={sheetOpen} onClose={() => setSheetOpen(false)} title="同步设置">
+            <button type="button" onClick={() => setConfirmOpen(true)}>
+              打开确认框
+            </button>
+          </FittedSheet>
+          <ConfirmDialog
+            open={confirmOpen}
+            title="解绑服务器"
+            description="确定解绑？"
+            onConfirm={() => setConfirmOpen(false)}
+            onClose={() => setConfirmOpen(false)}
+          />
+        </div>
+      );
+    };
+
+    try {
+      render(
+        <OverlayStackProvider>
+          <PreferencesProvider>
+            <Harness />
+          </PreferencesProvider>
+        </OverlayStackProvider>
+      );
+
+      await waitFor(() => {
+        expect(callSpy).toHaveBeenLastCalledWith('MobileBridge.SetStatusBar', 'light', 'none');
+      });
+      expect(meta.getAttribute('content')).toBe('#ffffff');
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+
+      fireEvent.click(screen.getByRole('button', { name: '打开抽屉' }));
+      await waitFor(() => {
+        expect(callSpy).toHaveBeenLastCalledWith('MobileBridge.SetStatusBar', 'light', 'top');
+      });
+      expect(meta.getAttribute('content')).toBe('#cccccc');
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+
+      fireEvent.click(screen.getByRole('button', { name: '打开确认框' }));
+      await waitFor(() => {
+        expect(callSpy).toHaveBeenLastCalledWith('MobileBridge.SetStatusBar', 'light', 'both');
+      });
+      expect(meta.getAttribute('content')).toBe('#cccccc');
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+
+      // First Escape must close only the top ConfirmDialog, leaving FittedSheet open.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        expect(callSpy).toHaveBeenLastCalledWith('MobileBridge.SetStatusBar', 'light', 'top');
+      });
+      expect(meta.getAttribute('content')).toBe('#cccccc');
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+
+      // Second Escape closes FittedSheet and restores status bar.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(callSpy).toHaveBeenLastCalledWith('MobileBridge.SetStatusBar', 'light', 'none');
+      });
+      expect(meta.getAttribute('content')).toBe('#ffffff');
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+    } finally {
+      meta.remove();
+      delete (window as unknown as { mygo?: unknown }).mygo;
+    }
   });
 });

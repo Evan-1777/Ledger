@@ -216,8 +216,12 @@ describe('native/lifecycle keyboard inset & MyGo bridge forwarding', () => {
     const lightSpy = vi.spyOn(mygoBridge, 'impactLight');
     const barSpy = vi.spyOn(mygoBridge, 'setStatusBar');
     lifecycle.impactLight();
-    await lifecycle.syncStatusBar('light');
+    await lifecycle.syncStatusBar('light', 'top');
+    await lifecycle.syncStatusBar('dark', 'both');
     expect(lightSpy).toHaveBeenCalledTimes(1);
-    expect(barSpy).toHaveBeenCalledWith('light');
+    expect(barSpy).toHaveBeenNthCalledWith(1, 'light', 'top');
+    expect(barSpy).toHaveBeenNthCalledWith(2, 'dark', 'both');
+    expect(callSpy).toHaveBeenCalledWith('MobileBridge.SetStatusBar', 'light', 'top');
+    expect(callSpy).toHaveBeenCalledWith('MobileBridge.SetStatusBar', 'dark', 'both');
   });
 });

@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"ledger/internal/db"
 	"ledger/internal/server"
@@ -295,5 +299,156 @@ func TestSyncNowPreservesFailedOutboxAndChunksPush(t *testing.T) {
 	items, err := eng.GetOutbox()
 	if err != nil || len(items) != 1 || items[0].OpID != "failed-1" || items[0].Status != "failed" {
 		t.Fatalf("expected only failed-1 preserved, got %+v err=%v", items, err)
+	}
+}
+
+func TestTokenRefreshLegacyFallbackExpirySuppressionAndSnapshotRedaction(t *testing.T) {
+	var refreshCalls atomic.Int32
+	var stateCalls atomic.Int32
+	var return404 atomic.Bool
+	var return401 atomic.Bool
+	var lastAuth atomic.Value
+	lastAuth.Store("")
+
+	newExp := time.Now().Add(30 * 24 * time.Hour).Unix()
+	refreshedToken := fmt.Sprintf("%d.refreshed-sig", newExp)
+	expiringToken := fmt.Sprintf("%d.old-sig", time.Now().Add(2*24*time.Hour).Unix())
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/auth/refresh", func(w http.ResponseWriter, r *http.Request) {
+		refreshCalls.Add(1)
+		if return404.Load() {
+			http.NotFound(w, r)
+			return
+		}
+		if return401.Load() {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": refreshedToken, "expires_at": newExp})
+	})
+	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": refreshedToken, "expires_at": newExp})
+	})
+	mux.HandleFunc("POST /api/sync/push", func(w http.ResponseWriter, r *http.Request) {
+		lastAuth.Store(r.Header.Get("Authorization"))
+		if return401.Load() {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		var req server.SyncPushRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		results := make([]server.SyncOpResult, 0, len(req.Ops))
+		for _, op := range req.Ops {
+			results = append(results, server.SyncOpResult{OpID: op.OpID, Status: "applied", StatusCode: http.StatusCreated})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(server.SyncPushResponse{Revision: 2, Results: results})
+	})
+	mux.HandleFunc("GET /api/sync/state", func(w http.ResponseWriter, r *http.Request) {
+		stateCalls.Add(1)
+		lastAuth.Store(r.Header.Get("Authorization"))
+		if return401.Load() {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(server.SyncStateResponse{Revision: 2})
+	})
+	mux.HandleFunc("GET /api/sync/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(server.SyncSnapshot{
+			Revision: 2,
+			SystemMeta: map[string]string{
+				"auth_token_secret": "must-never-persist",
+				"sync_revision":     "2",
+			},
+		})
+	})
+	mockVPS := httptest.NewServer(mux)
+	defer mockVPS.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "mobile_refresh.db")
+	secrets := NewMemorySecretStore()
+	eng, err := New(Options{DBPath: dbPath, Secrets: secrets})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_ = eng.setSecret("server_url", mockVPS.URL)
+	_ = eng.setSecret("server_token", expiringToken)
+
+	// 1. Expiring token triggers silent refresh and persists new token; snapshot ignores auth_*.
+	if _, err := eng.SyncNow(context.Background(), true, false, "interval"); err != nil {
+		t.Fatalf("SyncNow refresh failed: %v", err)
+	}
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("expected 1 refresh call, got %d", refreshCalls.Load())
+	}
+	if got, _ := eng.getSecret("server_token"); got != refreshedToken {
+		t.Fatalf("expected refreshed token persisted, got %q", got)
+	}
+	if gotAuth, _ := lastAuth.Load().(string); gotAuth != "Bearer "+refreshedToken {
+		t.Fatalf("expected sync to use refreshed token, got %q", gotAuth)
+	}
+	var leaked int
+	_ = eng.db.QueryRow("SELECT COUNT(*) FROM system_meta WHERE key LIKE 'auth_%'").Scan(&leaked)
+	if leaked != 0 {
+		t.Fatalf("expected no auth_* keys in local system_meta, got %d", leaked)
+	}
+
+	// 2. Legacy server returning 404 on refresh degrades silently without failing sync.
+	return404.Store(true)
+	_ = eng.setSecret("server_token", expiringToken)
+	if _, err := eng.SyncNow(context.Background(), false, true, "manual"); err != nil {
+		t.Fatalf("legacy 404 refresh should not fail sync: %v", err)
+	}
+	if got, _ := eng.getSecret("server_token"); got != expiringToken {
+		t.Fatalf("expected original token kept on 404 fallback, got %q", got)
+	}
+
+	// 3. 401 marks session_expired persistently and suppresses background sync retries.
+	return404.Store(false)
+	return401.Store(true)
+	_ = eng.setSecret("server_token", strconv.FormatInt(time.Now().Add(20*24*time.Hour).Unix(), 10)+".valid-window")
+	if _, err := eng.SyncNow(context.Background(), false, true, "manual"); err == nil {
+		t.Fatalf("expected error on 401")
+	}
+	if !eng.GetSyncStatus().SessionExpired {
+		t.Fatalf("expected SessionExpired=true after 401")
+	}
+	_ = eng.Close()
+
+	eng2, err := New(Options{DBPath: dbPath, Secrets: secrets})
+	if err != nil {
+		t.Fatalf("reopen New: %v", err)
+	}
+	defer eng2.Close()
+	if !eng2.GetSyncStatus().SessionExpired {
+		t.Fatalf("expected SessionExpired persisted across restart")
+	}
+
+	callsBefore := stateCalls.Load()
+	if _, err := eng2.SyncNow(context.Background(), false, false, "interval"); err != nil {
+		t.Fatalf("suppressed background sync should return nil error, got %v", err)
+	}
+	if stateCalls.Load() != callsBefore {
+		t.Fatalf("expected background sync suppressed when session expired")
+	}
+
+	// 4. Re-authenticating via ConnectServer directly (without DisconnectServer) clears expiry and flushes outbox.
+	return401.Store(false)
+	if _, err := eng2.db.Exec(
+		"INSERT INTO mobile_sync_outbox (op_id, seq, method, path, body, local_id, status, last_error, created_at, updated_at) VALUES ('queued-1', 1, 'POST', '/api/transactions', '{}', 0, 'pending', '', '2026-12-31T00:00:00Z', '2026-12-31T00:00:00Z')",
+	); err != nil {
+		t.Fatalf("seed outbox: %v", err)
+	}
+	st, err := eng2.ConnectServer(context.Background(), mockVPS.URL, "admin-pass")
+	if err != nil {
+		t.Fatalf("ConnectServer recovery failed: %v", err)
+	}
+	if st.SessionExpired || st.PendingOps != 0 || !st.Connected {
+		t.Fatalf("expected recovered status without pending ops, got %+v", st)
 	}
 }

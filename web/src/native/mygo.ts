@@ -27,6 +27,8 @@ export function applyMyGoPlatformDataset(): void {
   }
 }
 
+export type OverlayScrimMode = 'none' | 'top' | 'both';
+
 export type DefaultEntryType = 'expense' | 'income' | 'transfer' | 'repayment';
 
 export interface MobileClientSettings {
@@ -67,6 +69,7 @@ export interface MobileSyncStatus {
   platform: string;
   app_version: string;
   connected: boolean;
+  session_expired?: boolean;
   server_url: string;
   insecure_local: boolean;
   online: boolean;
@@ -301,10 +304,10 @@ export const mygoBridge = {
     }
   },
 
-  setStatusBar(theme: 'light' | 'dark'): void {
+  setStatusBar(theme: 'light' | 'dark', scrim: OverlayScrimMode = 'none'): void {
     const rt = getMyGoRuntime();
     if (rt) {
-      void rt.call('MobileBridge.SetStatusBar', theme).catch(() => {});
+      void rt.call('MobileBridge.SetStatusBar', theme, scrim).catch(() => {});
     }
   },
 

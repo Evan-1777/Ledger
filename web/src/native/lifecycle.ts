@@ -1,4 +1,5 @@
 import { isMyGoPlatform, mygoBridge } from './mygo';
+import type { OverlayScrimMode } from './mygo';
 
 export const lifecycle = {
   onInteractionInterrupted(callback: () => void): () => void {
@@ -41,8 +42,8 @@ export const lifecycle = {
     if (isMyGoPlatform()) mygoBridge.impactError();
   },
 
-  async syncStatusBar(theme: 'light' | 'dark'): Promise<void> {
-    if (isMyGoPlatform()) mygoBridge.setStatusBar(theme);
+  async syncStatusBar(theme: 'light' | 'dark', scrim: OverlayScrimMode = 'none'): Promise<void> {
+    if (isMyGoPlatform()) mygoBridge.setStatusBar(theme, scrim);
   },
 
   bindKeyboardInset(): () => void {

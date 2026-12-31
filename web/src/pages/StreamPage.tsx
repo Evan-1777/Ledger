@@ -440,6 +440,10 @@ export const StreamPage: FC = () => {
     if (mobileClient.syncing) {
       label = '同步中';
       Icon = RefreshCw;
+    } else if (st.connected && st.session_expired) {
+      label = '会话过期';
+      tone = 'danger';
+      Icon = CloudOff;
     } else if (st.failed_ops > 0) {
       label = `失败 ${st.failed_ops}`;
       tone = 'danger';
@@ -465,7 +469,7 @@ export const StreamPage: FC = () => {
       <button
         type="button"
         onClick={() => {
-          if (st.connected && !mobileClient.syncing) {
+          if (st.connected && !st.session_expired && !mobileClient.syncing) {
             void mobileClient.syncNow(false).catch(() => {});
           } else {
             setActiveTab('settings');
