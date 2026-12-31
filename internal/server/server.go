@@ -45,6 +45,7 @@ func (s *Server) routes() {
 	// Auth routes
 	s.mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	s.mux.HandleFunc("GET /api/auth/check", s.handleAuthCheck)
+	s.mux.HandleFunc("POST /api/auth/refresh", s.requireAuth(s.handleAuthRefresh))
 
 	// Payment Methods routes
 	s.mux.HandleFunc("GET /api/payment-methods", s.requireAuth(s.handleListPaymentMethods))

@@ -43,7 +43,7 @@ const CAT_TYPE_OPTIONS: readonly SegmentedOption<'expense' | 'income'>[] = [
   { id: 'income', label: '收入分类' },
 ];
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.1';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.1-Fix';
 
 export const SettingsPage: FC = () => {
   const { serverKey, logout } = useSession();

@@ -17,6 +17,10 @@ import (
 	"ledger/internal/server"
 )
 
+const tokenRefreshWindow = 15 * 24 * time.Hour
+
+var errSessionExpired = errors.New("云端会话已过期，请重新验证密码以恢复同步")
+
 // ValidateServerURL normalizes raw server URL and enforces HTTPS on public hosts while allowing HTTP on private LAN/localhost.
 func ValidateServerURL(raw string) (string, bool, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -145,6 +149,7 @@ func (e *Engine) ConnectServer(ctx context.Context, rawURL, password string) (Sy
 	if err := e.setSecret("server_token", loginResp.Token); err != nil {
 		return e.GetSyncStatus(), fmt.Errorf("保存凭据失败：%w", err)
 	}
+	e.setSessionExpired(false)
 
 	e.notifySyncChanged()
 	return e.SyncNow(ctx, true, true, "connect")
@@ -157,8 +162,10 @@ func (e *Engine) DisconnectServer() error {
 	e.mu.Lock()
 	e.remoteRevision = 0
 	e.lastSyncError = ""
+	e.sessionExpired = false
 	e.mu.Unlock()
 	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('last_sync_error', '')")
+	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('session_expired', '0')")
 	e.notifySyncChanged()
 	return nil
 }
@@ -180,7 +187,12 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 	e.mu.RLock()
 	netState := e.network
 	settings := e.settings
+	expired := e.sessionExpired
 	e.mu.RUnlock()
+
+	if !manual && expired {
+		return e.GetSyncStatus(), nil
+	}
 
 	if !netState.Online {
 		msg := "当前处于离线状态，变更已暂存本地队列"
@@ -209,10 +221,16 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 		e.notifySyncChanged()
 	}()
 
+	refreshedToken, err := e.refreshTokenIfNeeded(ctx, serverURL, token)
+	if err != nil {
+		e.handleSyncFailure(trigger, 0, err)
+		return e.GetSyncStatus(), err
+	}
+	token = refreshedToken
+
 	pushedCount, err := e.pushPendingOutbox(ctx, serverURL, token)
 	if err != nil {
-		e.setSyncError(err.Error())
-		e.recordSyncLog(trigger, pushedCount, false, "error", err.Error())
+		e.handleSyncFailure(trigger, pushedCount, err)
 		return e.GetSyncStatus(), err
 	}
 
@@ -222,8 +240,7 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 
 	state, err := e.fetchRemoteState(ctx, serverURL, token)
 	if err != nil {
-		e.setSyncError(err.Error())
-		e.recordSyncLog(trigger, pushedCount, false, "error", err.Error())
+		e.handleSyncFailure(trigger, pushedCount, err)
 		return e.GetSyncStatus(), err
 	}
 
@@ -241,13 +258,11 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 	if remainingUnsynced == 0 && (forcePull || localRev == 0 || state.Revision != localRev) {
 		snap, err := e.fetchRemoteSnapshot(ctx, serverURL, token)
 		if err != nil {
-			e.setSyncError(err.Error())
-			e.recordSyncLog(trigger, pushedCount, false, "error", err.Error())
+			e.handleSyncFailure(trigger, pushedCount, err)
 			return e.GetSyncStatus(), err
 		}
 		if err := e.applyRemoteSnapshot(snap); err != nil {
-			e.setSyncError(err.Error())
-			e.recordSyncLog(trigger, pushedCount, false, "error", err.Error())
+			e.handleSyncFailure(trigger, pushedCount, err)
 			return e.GetSyncStatus(), err
 		}
 		pulled = true
@@ -257,9 +272,11 @@ func (e *Engine) SyncNow(ctx context.Context, forcePull, manual bool, trigger st
 	e.mu.Lock()
 	e.lastSyncAt = now
 	e.lastSyncError = ""
+	e.sessionExpired = false
 	e.mu.Unlock()
 	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('last_sync_at', ?)", now)
 	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('last_sync_error', '')")
+	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('session_expired', '0')")
 
 	msg := fmt.Sprintf("推送 %d 条", pushedCount)
 	if pulled {
@@ -276,6 +293,79 @@ func (e *Engine) setSyncError(msg string) {
 	e.lastSyncError = msg
 	e.mu.Unlock()
 	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('last_sync_error', ?)", msg)
+}
+
+func (e *Engine) setSessionExpired(expired bool) {
+	e.mu.Lock()
+	e.sessionExpired = expired
+	e.mu.Unlock()
+	flag := "0"
+	if expired {
+		flag = "1"
+	}
+	_, _ = e.db.Exec("INSERT OR REPLACE INTO mobile_client_settings (key, value) VALUES ('session_expired', ?)", flag)
+}
+
+func (e *Engine) handleSyncFailure(trigger string, pushedCount int, err error) {
+	if errors.Is(err, errSessionExpired) {
+		e.setSessionExpired(true)
+	}
+	e.setSyncError(err.Error())
+	e.recordSyncLog(trigger, pushedCount, false, "error", err.Error())
+}
+
+func parseTokenExpiry(token string) (time.Time, bool) {
+	expStr, _, ok := strings.Cut(token, ".")
+	if !ok {
+		return time.Time{}, false
+	}
+	expUnix, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil || expUnix <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(expUnix, 0), true
+}
+
+func (e *Engine) refreshTokenIfNeeded(ctx context.Context, serverURL, token string) (string, error) {
+	exp, ok := parseTokenExpiry(token)
+	if !ok {
+		return token, nil
+	}
+	remaining := time.Until(exp)
+	if remaining <= 0 || remaining >= tokenRefreshWindow {
+		return token, nil
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/api/auth/refresh", nil)
+	if err != nil {
+		return token, nil
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := e.httpClient.Do(req)
+	if err != nil {
+		return token, nil
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return "", errSessionExpired
+	}
+	if resp.StatusCode != http.StatusOK {
+		return token, nil
+	}
+
+	var refreshed struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&refreshed); err != nil || refreshed.Token == "" {
+		return token, nil
+	}
+	if err := e.setSecret("server_token", refreshed.Token); err != nil {
+		return token, nil
+	}
+	return refreshed.Token, nil
 }
 
 const maxSyncPushBatchSize = 500
@@ -341,7 +431,7 @@ func (e *Engine) pushPendingOutbox(ctx context.Context, serverURL, token string)
 			return pushed, fmt.Errorf("读取同步推送结果失败：%w", readErr)
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
-			return pushed, errors.New("云端会话已过期，请在客户端设置重新连接服务器")
+			return pushed, errSessionExpired
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return pushed, fmt.Errorf("云端同步推送失败 (HTTP %d)", resp.StatusCode)
@@ -399,7 +489,7 @@ func (e *Engine) fetchRemoteState(ctx context.Context, serverURL, token string) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, errors.New("云端会话已过期，请重新连接服务器")
+		return nil, errSessionExpired
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("查询云端状态失败 (HTTP %d)", resp.StatusCode)
@@ -425,7 +515,7 @@ func (e *Engine) fetchRemoteSnapshot(ctx context.Context, serverURL, token strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, errors.New("云端会话已过期，请重新连接服务器")
+		return nil, errSessionExpired
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("拉取云端快照失败 (HTTP %d)", resp.StatusCode)
@@ -539,6 +629,9 @@ func (e *Engine) applyRemoteSnapshot(snap *server.SyncSnapshot) error {
 	}
 
 	for k, v := range snap.SystemMeta {
+		if strings.HasPrefix(k, "auth_") {
+			continue
+		}
 		if _, err := tx.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES (?, ?)", k, v); err != nil {
 			return fmt.Errorf("upsert system_meta %s: %w", k, err)
 		}

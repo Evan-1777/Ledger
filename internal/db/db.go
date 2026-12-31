@@ -1,7 +1,9 @@
 package db
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -612,4 +614,32 @@ func ensureSystemCategory(tx *sql.Tx, catName, tagName string, sortOrder int, me
 	}
 
 	return nil
+}
+
+// EnsureAuthTokenSecret returns the persisted HMAC token secret from system_meta,
+// generating and storing a 32-byte random hex secret if none exists yet.
+func EnsureAuthTokenSecret(database *sql.DB) (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("failed to generate auth token secret: %w", err)
+	}
+	candidate := hex.EncodeToString(b)
+
+	if _, err := database.Exec(
+		"INSERT OR IGNORE INTO system_meta (key, value) VALUES ('auth_token_secret', ?)",
+		candidate,
+	); err != nil {
+		return "", fmt.Errorf("failed to persist auth token secret: %w", err)
+	}
+
+	var secret string
+	if err := database.QueryRow(
+		"SELECT value FROM system_meta WHERE key = 'auth_token_secret'",
+	).Scan(&secret); err != nil {
+		return "", fmt.Errorf("failed to read auth token secret: %w", err)
+	}
+	if secret == "" {
+		return "", fmt.Errorf("persisted auth token secret is empty")
+	}
+	return secret, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/protocol"
 
+	"ledger/internal/mobilebar"
 	"ledger/internal/mobileengine"
 	"ledger/internal/server"
 	"ledger/web"
@@ -292,26 +293,40 @@ func (b *MobileBridge) ImpactError() {
 	}
 }
 
-// SetStatusBar updates Android system bar icon appearance and window canvas color.
-func (b *MobileBridge) SetStatusBar(theme string) {
+// SetStatusBar updates Android system bar icon appearance, window canvas color,
+// and modal scrim overlays across system bar insets.
+func (b *MobileBridge) SetStatusBar(theme, scrim string) {
 	win := b.window()
+	var scrimColor uint32
 	switch theme {
 	case "dark":
 		mygo.SystemBars.SetStyle(mygo.BarStyleLight)
 		if win != nil {
 			_ = win.SetBackgroundColor("#1f1f1f")
 		}
+		scrimColor = 0xB8171717
 	case "light":
 		mygo.SystemBars.SetStyle(mygo.BarStyleDark)
 		if win != nil {
 			_ = win.SetBackgroundColor("#ffffff")
 		}
+		scrimColor = 0x33000000
 	default:
 		mygo.SystemBars.SetStyle(mygo.BarStyleAuto)
 		if win != nil {
 			_ = win.SetBackgroundColor("light-dark(#ffffff, #1f1f1f)")
 		}
 	}
+
+	var topARGB, bottomARGB uint32
+	switch scrim {
+	case "top":
+		topARGB = scrimColor
+	case "both":
+		topARGB = scrimColor
+		bottomARGB = scrimColor
+	}
+	_ = mobilebar.SetScrim(context.Background(), topARGB, bottomARGB, true)
 }
 
 func initMobileEngine(dataDir string) (*mobileengine.Engine, error) {
@@ -324,7 +339,7 @@ func initMobileEngine(dataDir string) (*mobileengine.Engine, error) {
 	}
 	version := mygo.App.Version()
 	if version == "" {
-		version = "1.1.1"
+		version = "1.1.1-Fix"
 	}
 	return mobileengine.New(mobileengine.Options{
 		DBPath:     filepath.Join(dataDir, "ledger_mobile.db"),

@@ -2,14 +2,14 @@
   "name": "Ledger",
   "slug": "ledger",
   "identifier": "com.evan1777.ledger",
-  "version": "1.1.1",
+  "version": "1.1.1-Fix",
   "main": "./cmd/mobile",
   "out": "dist-mobile",
   "icon": "resources/icon.png",
   "android": {
     "identifier": "com.evan1777.ledger",
     "minSdk": 26,
-    "versionCode": 10104,
+    "versionCode": 10105,
     "abis": ["arm64", "amd64"],
     "adaptiveIcon": {
       "foreground": "resources/icon-foreground.png",

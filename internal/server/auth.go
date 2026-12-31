@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const authTokenTTL = 30 * 24 * time.Hour
+
 type LoginRequest struct {
 	Password string `json:"password"`
 }
@@ -41,7 +43,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expiresAt := time.Now().Add(30 * 24 * time.Hour).Unix()
+	expiresAt := time.Now().Add(authTokenTTL).Unix()
+	writeJSON(w, http.StatusOK, LoginResponse{
+		Token:     createToken(s.tokenSecret, expiresAt),
+		ExpiresAt: expiresAt,
+	})
+}
+
+func (s *Server) handleAuthRefresh(w http.ResponseWriter, r *http.Request) {
+	expiresAt := time.Now().Add(authTokenTTL).Unix()
 	writeJSON(w, http.StatusOK, LoginResponse{
 		Token:     createToken(s.tokenSecret, expiresAt),
 		ExpiresAt: expiresAt,
@@ -88,6 +98,9 @@ func createToken(secret string, expiresAt int64) string {
 }
 
 func verifyToken(secret string, token string) bool {
+	if secret == "" {
+		return false
+	}
 	expStr, sigHex, ok := strings.Cut(token, ".")
 	if !ok || strings.Contains(sigHex, ".") {
 		return false

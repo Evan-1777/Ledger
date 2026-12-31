@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"ledger/internal/db"
 )
@@ -136,5 +138,126 @@ func TestSyncStateSnapshotAndIdempotentPush(t *testing.T) {
 	}
 	if len(snap.Transactions) != 1 || snap.Transactions[0].Description != "离线咖啡" {
 		t.Fatalf("unexpected snapshot transactions: %+v", snap.Transactions)
+	}
+}
+
+func TestAuthSecretPersistenceRefreshAndSnapshotRedaction(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "auth_persist.db")
+	database, err := db.InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+
+	secret1, err := db.EnsureAuthTokenSecret(database)
+	if err != nil {
+		t.Fatalf("EnsureAuthTokenSecret #1: %v", err)
+	}
+	if len(secret1) != 64 {
+		t.Fatalf("expected 64-char hex secret, got len=%d", len(secret1))
+	}
+
+	srv1 := New(database, nil, "admin-pass", secret1)
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"password":"admin-pass"}`))
+	loginRec := httptest.NewRecorder()
+	srv1.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login status = %d, body = %s", loginRec.Code, loginRec.Body.String())
+	}
+	var loginResp LoginResponse
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &loginResp); err != nil {
+		t.Fatalf("decode login response: %v", err)
+	}
+
+	// Simulate restart with the same SQLite database.
+	if err := database.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	database2, err := db.InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("reopen InitDB: %v", err)
+	}
+	defer database2.Close()
+
+	secret2, err := db.EnsureAuthTokenSecret(database2)
+	if err != nil {
+		t.Fatalf("EnsureAuthTokenSecret #2: %v", err)
+	}
+	if secret2 != secret1 {
+		t.Fatalf("expected persisted secret %q, got %q", secret1, secret2)
+	}
+
+	srv2 := New(database2, nil, "admin-pass", secret2)
+
+	// Old token must still work after restart.
+	for _, path := range []string{"/api/auth/check", "/api/sync/state"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+loginResp.Token)
+		rec := httptest.NewRecorder()
+		srv2.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s after restart status = %d, body = %s", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Refresh with valid token returns 200 and a usable token.
+	refreshReq := httptest.NewRequest(http.MethodPost, "/api/auth/refresh", nil)
+	refreshReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	refreshRec := httptest.NewRecorder()
+	srv2.ServeHTTP(refreshRec, refreshReq)
+	if refreshRec.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d, body = %s", refreshRec.Code, refreshRec.Body.String())
+	}
+	var refreshResp LoginResponse
+	if err := json.Unmarshal(refreshRec.Body.Bytes(), &refreshResp); err != nil {
+		t.Fatalf("decode refresh response: %v", err)
+	}
+	if refreshResp.Token == "" || refreshResp.ExpiresAt <= time.Now().Unix() {
+		t.Fatalf("unexpected refresh response: %+v", refreshResp)
+	}
+
+	checkRefreshed := httptest.NewRequest(http.MethodGet, "/api/auth/check", nil)
+	checkRefreshed.Header.Set("Authorization", "Bearer "+refreshResp.Token)
+	checkRec := httptest.NewRecorder()
+	srv2.ServeHTTP(checkRec, checkRefreshed)
+	if checkRec.Code != http.StatusOK {
+		t.Fatalf("refreshed token check status = %d", checkRec.Code)
+	}
+
+	// Invalid refresh requests return 401.
+	expiredToken := createToken(secret2, time.Now().Add(-time.Hour).Unix())
+	for name, tok := range map[string]string{
+		"missing":  "",
+		"tampered": loginResp.Token + "x",
+		"expired":  expiredToken,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/refresh", nil)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rec := httptest.NewRecorder()
+		srv2.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("refresh (%s) expected 401, got %d", name, rec.Code)
+		}
+	}
+
+	// Empty secret must never verify any token.
+	forgedEmpty := createToken("", time.Now().Add(time.Hour).Unix())
+	if verifyToken("", forgedEmpty) {
+		t.Fatalf("verifyToken accepted token signed with empty secret")
+	}
+
+	// Snapshot must exclude auth_* keys from system_meta.
+	if _, err := database2.Exec("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('auth_extra_secret', 'should-not-leak')"); err != nil {
+		t.Fatalf("insert auth_extra_secret: %v", err)
+	}
+	snap, err := srv2.BuildSyncSnapshot()
+	if err != nil {
+		t.Fatalf("BuildSyncSnapshot: %v", err)
+	}
+	for k := range snap.SystemMeta {
+		if strings.HasPrefix(k, "auth_") {
+			t.Fatalf("BuildSyncSnapshot leaked auth key %q", k)
+		}
 	}
 }

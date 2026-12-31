@@ -203,4 +203,75 @@ describe('MyGo Android native bridge and redesigned client settings', () => {
       expect(document.documentElement.dataset.compactMobile).toBe('true');
     });
   });
+
+  it('shows inline re-login only when session is expired and reconnects without disconnecting', async () => {
+    const expiredStatus: MobileSyncStatus = {
+      ...sampleStatus,
+      session_expired: true,
+      last_sync_error: '云端会话已过期，请重新验证密码以恢复同步',
+    };
+
+    let currentStatus = sampleStatus;
+    mockCall.mockImplementation(async (method: string, ...args: unknown[]) => {
+      switch (method) {
+        case 'MobileBridge.GetStatus':
+          return currentStatus;
+        case 'MobileBridge.GetSettings':
+          return DEFAULT_MOBILE_SETTINGS;
+        case 'MobileBridge.GetOutbox':
+          return [];
+        case 'MobileBridge.GetSyncLogs':
+          return [];
+        case 'MobileBridge.ConnectServer':
+          currentStatus = { ...sampleStatus, session_expired: false, last_sync_error: '', pending_ops: 0 };
+          return currentStatus;
+        default:
+          return args[0] ?? null;
+      }
+    });
+
+    // Healthy connected state omits inline re-login form.
+    const { unmount } = render(
+      <OverlayStackProvider>
+        <MobileClientProvider>
+          <MobileClientSettings />
+        </MobileClientProvider>
+      </OverlayStackProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByText('已绑定同步服务器')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /云端服务器与同步/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '立即同步' })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: '重新登录' })).not.toBeInTheDocument();
+    unmount();
+
+    // Expired state renders danger summary, reconnect CTA, and inline password re-auth form.
+    currentStatus = expiredStatus;
+    render(
+      <OverlayStackProvider>
+        <MobileClientProvider>
+          <MobileClientSettings />
+        </MobileClientProvider>
+      </OverlayStackProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByText('会话已过期')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '重连' }));
+    const passInput = await screen.findByPlaceholderText('输入管理密码重新验证');
+    fireEvent.change(passInput, { target: { value: 'new-pass-123' } });
+    fireEvent.click(screen.getByRole('button', { name: '重新登录' }));
+
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        'MobileBridge.ConnectServer',
+        sampleStatus.server_url,
+        'new-pass-123'
+      );
+    });
+    expect(mockCall).not.toHaveBeenCalledWith('MobileBridge.DisconnectServer');
+  });
 });

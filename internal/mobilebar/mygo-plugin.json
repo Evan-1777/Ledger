@@ -1,0 +1,9 @@
+{
+  "mobile": {
+    "id": "statusbar_scrim",
+    "android": {
+      "sources": ["android/*.kt"],
+      "class": "StatusBarScrimPlugin"
+    }
+  }
+}

@@ -529,8 +529,8 @@ func (s *Server) BuildSyncSnapshot() (*SyncSnapshot, error) {
 		rows.Close()
 	}
 
-	// system_meta
-	if rows, err := tx.Query("SELECT key, value FROM system_meta"); err != nil {
+	// system_meta (exclude server-only auth secrets such as auth_token_secret)
+	if rows, err := tx.Query("SELECT key, value FROM system_meta WHERE key NOT LIKE 'auth_%'"); err != nil {
 		return nil, err
 	} else {
 		for rows.Next() {

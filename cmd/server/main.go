@@ -26,12 +26,20 @@ func main() {
 	defer database.Close()
 	log.Printf("database initialized at: %s", cfg.DBPath)
 
+	tokenSecret := cfg.TokenSecret
+	if tokenSecret == "" {
+		tokenSecret, err = db.EnsureAuthTokenSecret(database)
+		if err != nil {
+			log.Fatalf("failed to ensure auth token secret: %v", err)
+		}
+	}
+
 	distFS, err := web.DistFS()
 	if err != nil {
 		log.Fatalf("failed to load embedded static assets: %v", err)
 	}
 
-	appServer := server.New(database, distFS, cfg.AdminPassword, cfg.TokenSecret)
+	appServer := server.New(database, distFS, cfg.AdminPassword, tokenSecret)
 
 	var handler http.Handler = appServer
 	if cfg.CORSOrigin != "" {

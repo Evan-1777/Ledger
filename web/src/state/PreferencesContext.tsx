@@ -10,6 +10,7 @@ import {
 import type { FC, ReactNode } from 'react';
 import { kvStorage } from '../native/storage';
 import { lifecycle } from '../native/lifecycle';
+import { useOverlayScrimMode } from '../components/OverlayStack';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -85,6 +86,7 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
 
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
+  const scrimMode = useOverlayScrimMode();
 
   // Sync .ui-design v3.3.0 mono theme attributes with zero-flash theme switching
   useEffect(() => {
@@ -105,9 +107,6 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
     root.style.colorScheme = resolvedTheme;
     const bg = resolvedTheme === 'dark' ? '#1f1f1f' : '#ffffff';
     root.style.backgroundColor = bg;
-    const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute('content', bg);
-    void lifecycle.syncStatusBar(resolvedTheme);
     if (shouldSuppressTransitions) {
       void root.offsetHeight;
       const raf = window.requestAnimationFrame(() => {
@@ -119,6 +118,22 @@ export const PreferencesProvider: FC<{ children: ReactNode }> = ({ children }) =
       };
     }
   }, [themeMode, resolvedTheme]);
+
+  // Keep browser theme-color and Android system-bar scrim synchronized without suppressing overlay motion.
+  useEffect(() => {
+    const hasScrim = scrimMode !== 'none';
+    const barColor =
+      resolvedTheme === 'dark'
+        ? hasScrim
+          ? '#191919'
+          : '#1f1f1f'
+        : hasScrim
+          ? '#cccccc'
+          : '#ffffff';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    meta?.setAttribute('content', barColor);
+    void lifecycle.syncStatusBar(resolvedTheme, scrimMode);
+  }, [resolvedTheme, scrimMode]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     setThemeModeState(mode);

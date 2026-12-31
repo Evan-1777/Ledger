@@ -139,6 +139,7 @@ type SyncStatus struct {
 	Platform        string `json:"platform"`
 	AppVersion      string `json:"app_version"`
 	Connected       bool   `json:"connected"`
+	SessionExpired  bool   `json:"session_expired"`
 	ServerURL       string `json:"server_url"`
 	InsecureLocal   bool   `json:"insecure_local"`
 	Online          bool   `json:"online"`
@@ -180,6 +181,7 @@ type Engine struct {
 	mu             sync.RWMutex
 	network        NetworkState
 	syncing        bool
+	sessionExpired bool
 	remoteRevision int64
 	lastSyncAt     string
 	lastSyncError  string
@@ -225,7 +227,7 @@ func New(opts Options) (*Engine, error) {
 	}
 	version := strings.TrimSpace(opts.AppVersion)
 	if version == "" {
-		version = "1.1.1"
+		version = "1.1.1-Fix"
 	}
 
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
@@ -341,6 +343,10 @@ func (e *Engine) loadPersistedState() {
 	if err := e.db.QueryRow("SELECT value FROM mobile_client_settings WHERE key = 'last_sync_error'").Scan(&lastErr); err == nil {
 		e.lastSyncError = lastErr
 	}
+	var expiredFlag string
+	if err := e.db.QueryRow("SELECT value FROM mobile_client_settings WHERE key = 'session_expired'").Scan(&expiredFlag); err == nil {
+		e.sessionExpired = expiredFlag == "1"
+	}
 }
 
 func sanitizeSettings(s MobileSettings) MobileSettings {
@@ -435,6 +441,7 @@ func (e *Engine) GetSyncStatus() SyncStatus {
 		Platform:        "mygo-android",
 		AppVersion:      e.appVersion,
 		Connected:       connected,
+		SessionExpired:  connected && e.sessionExpired,
 		ServerURL:       serverURL,
 		InsecureLocal:   insecureLocal,
 		Online:          e.network.Online,

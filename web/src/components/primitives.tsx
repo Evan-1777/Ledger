@@ -168,6 +168,7 @@ export const FittedSheet: FC<{
   const overlayId = useId();
   useOverlayRegistration({
     id: `sheet-${overlayId}`,
+    kind: 'sheet',
     active: open,
     locked,
     onDismiss: onClose,
@@ -216,6 +217,7 @@ export const ConfirmDialog: FC<{
   const overlayId = useId();
   useOverlayRegistration({
     id: `confirm-${overlayId}`,
+    kind: 'dialog',
     active: open,
     locked: busy,
     onDismiss: onClose,

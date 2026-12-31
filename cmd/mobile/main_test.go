@@ -65,9 +65,10 @@ func TestMobileBridgeHeadless(t *testing.T) {
 	if err := bridge.ShareExport("invalid"); err == nil {
 		t.Fatalf("expected ShareExport with invalid kind to return error")
 	}
-	bridge.SetStatusBar("dark")
-	bridge.SetStatusBar("light")
-	bridge.SetStatusBar("system")
+	bridge.SetStatusBar("dark", "none")
+	bridge.SetStatusBar("light", "top")
+	bridge.SetStatusBar("light", "both")
+	bridge.SetStatusBar("system", "")
 
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:           "Ledger",
@@ -76,9 +77,10 @@ func TestMobileBridgeHeadless(t *testing.T) {
 	})
 	defer win.Close()
 	bridge.setWindow(win)
-	bridge.SetStatusBar("dark")
-	bridge.SetStatusBar("light")
-	bridge.SetStatusBar("system")
+	bridge.SetStatusBar("dark", "none")
+	bridge.SetStatusBar("light", "top")
+	bridge.SetStatusBar("light", "both")
+	bridge.SetStatusBar("system", "")
 
 	// Verify local HTTPHandler responds to /api/health, /api/auth/check, and /api/mobile/status
 	h := eng.HTTPHandler()

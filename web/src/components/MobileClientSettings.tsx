@@ -90,6 +90,7 @@ export const MobileClientSettings: FC = () => {
 
   const [serverUrl, setServerUrl] = useState('');
   const [password, setPassword] = useState('');
+  const [reconnectPassword, setReconnectPassword] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [pinging, setPinging] = useState(false);
   const [pingMsg, setPingMsg] = useState<string | null>(null);
@@ -99,12 +100,14 @@ export const MobileClientSettings: FC = () => {
   if (!enabled) return null;
 
   const connected = Boolean(status?.connected);
+  const sessionExpired = Boolean(connected && status?.session_expired);
   const pendingCount = status?.pending_ops ?? 0;
   const failedCount = status?.failed_ops ?? 0;
 
   const openSyncSheet = () => {
     setServerUrl(status?.server_url ?? '');
     setPassword('');
+    setReconnectPassword('');
     setPingMsg(null);
     setSyncSheetOpen(true);
   };
@@ -144,6 +147,25 @@ export const MobileClientSettings: FC = () => {
       showToast('success', '已连接服务器并完成同步');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '连接服务器失败');
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleReconnect = async (e: FormEvent) => {
+    e.preventDefault();
+    const targetUrl = status?.server_url ?? '';
+    if (!targetUrl || !reconnectPassword.trim()) {
+      showToast('error', '请输入管理员密码');
+      return;
+    }
+    setConnecting(true);
+    try {
+      await connectServer(targetUrl, reconnectPassword.trim());
+      setReconnectPassword('');
+      showToast('success', '会话已恢复并完成同步');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : '重新登录失败');
     } finally {
       setConnecting(false);
     }
@@ -193,11 +215,13 @@ export const MobileClientSettings: FC = () => {
   };
 
   const syncSummaryText = connected
-    ? failedCount > 0
-      ? `失败 ${failedCount}`
-      : pendingCount > 0
-        ? `待同步 ${pendingCount}`
-        : '已连接'
+    ? sessionExpired
+      ? '会话已过期'
+      : failedCount > 0
+        ? `失败 ${failedCount}`
+        : pendingCount > 0
+          ? `待同步 ${pendingCount}`
+          : '已连接'
     : '仅本地';
 
   return (
@@ -212,18 +236,18 @@ export const MobileClientSettings: FC = () => {
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
             style={{
               background: connected
-                ? failedCount > 0
+                ? sessionExpired || failedCount > 0
                   ? 'var(--ui-status-danger-bg)'
                   : 'var(--ui-status-success-bg)'
                 : 'var(--ui-surface-panel)',
               color: connected
-                ? failedCount > 0
+                ? sessionExpired || failedCount > 0
                   ? 'var(--ui-status-danger-fg)'
                   : 'var(--ui-status-success-fg)'
                 : 'var(--ui-text-secondary)',
             }}
           >
-            {connected ? <Cloud size={16} strokeWidth={1.7} /> : <CloudOff size={16} strokeWidth={1.7} />}
+            {connected && !sessionExpired ? <Cloud size={16} strokeWidth={1.7} /> : <CloudOff size={16} strokeWidth={1.7} />}
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -245,15 +269,21 @@ export const MobileClientSettings: FC = () => {
         </div>
 
         {connected ? (
-          <Button
-            variant="subtle"
-            size="sm"
-            loading={syncing}
-            onClick={() => void handleSync(false)}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            同步
-          </Button>
+          sessionExpired ? (
+            <Button variant="solid" size="sm" onClick={openSyncSheet}>
+              重连
+            </Button>
+          ) : (
+            <Button
+              variant="subtle"
+              size="sm"
+              loading={syncing}
+              onClick={() => void handleSync(false)}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              同步
+            </Button>
+          )
         ) : (
           <Button variant="solid" size="sm" onClick={openSyncSheet}>
             连接
@@ -308,9 +338,35 @@ export const MobileClientSettings: FC = () => {
                   {status.last_sync_error}
                 </p>
               )}
+              {sessionExpired && (
+                <form
+                  onSubmit={(e) => void handleReconnect(e)}
+                  className="flex flex-col gap-2 pt-1"
+                >
+                  <label
+                    htmlFor="mobile-reconnect-password"
+                    className="text-[12px] font-medium text-[var(--ui-text-muted)]"
+                  >
+                    管理员密码
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="mobile-reconnect-password"
+                      type="password"
+                      placeholder="输入管理密码重新验证"
+                      value={reconnectPassword}
+                      onChange={(e) => setReconnectPassword(e.target.value)}
+                      className="mobile-input min-w-0 flex-1"
+                    />
+                    <Button type="submit" variant="solid" size="sm" loading={connecting} className="shrink-0">
+                      重新登录
+                    </Button>
+                  </div>
+                </form>
+              )}
               <div className="flex flex-wrap gap-2 pt-1">
                 <Button
-                  variant="solid"
+                  variant={sessionExpired ? 'subtle' : 'solid'}
                   size="sm"
                   loading={syncing}
                   onClick={() => void handleSync(false)}
